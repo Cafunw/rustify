@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "标准",
+ "Normal|size": "标准",
  "Not Now": "暂时不要",
  "Nothing here yet": "这里还没有内容",
  "Nothing is playing.": "当前没有播放内容。",
@@ -480,7 +481,6 @@
  "Zoom": "缩放",
  "Zoom level": "缩放比例",
  "plays as audio": "以音频形式播放",
- "{followers} followers, {following} following, {playlists} public playlists": "{followers} 位粉丝，已关注 {following} 人，{playlists} 个公开歌单",
  "{name} zoom": "缩放：{name}",
  "{what} in your library for “{q}”": "“{q}”：你的音乐库中{what}",
  "{what} in your library yet": "你的音乐库中{what}",
@@ -949,5 +949,11 @@
  "Open cover": "打开封面",
  "Some of this page couldn’t be loaded.": "此页面的部分内容无法加载。",
  "{time} left": "剩余 {time}",
- "Finished": "已听完"
+ "Finished": "已听完",
+ "App icon": "应用图标",
+ "Graphite": "石墨",
+ "Silver": "银色",
+ "Midnight": "午夜",
+ "Classic": "经典",
+ "The menu of apps keeps its icon, since this package can’t change it.": "应用菜单中的图标保持不变，因为此软件包无法更改它。"
 }

@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "Normální",
+ "Normal|size": "Normální",
  "Not Now": "Teď ne",
  "Nothing here yet": "Zatím tu nic není",
  "Nothing is playing.": "Nic nehraje.",
@@ -480,7 +481,6 @@
  "Zoom": "Zvětšení",
  "Zoom level": "Úroveň zvětšení",
  "plays as audio": "přehraje se jako zvuk",
- "{followers} followers, {following} following, {playlists} public playlists": "Sledující: {followers}, sleduje: {following}, veřejné playlisty: {playlists}",
  "{name} zoom": "Zvětšení: {name}",
  "{what} in your library for “{q}”": "{what} v tvojí knihovně pro „{q}“",
  "{what} in your library yet": "{what} v tvojí knihovně",
@@ -949,5 +949,11 @@
  "Open cover": "Otevřít obal",
  "Some of this page couldn’t be loaded.": "Část této stránky se nepodařilo načíst.",
  "{time} left": "Zbývá {time}",
- "Finished": "Přehráno"
+ "Finished": "Přehráno",
+ "App icon": "Ikona aplikace",
+ "Graphite": "Grafitová",
+ "Silver": "Stříbrná",
+ "Midnight": "Půlnoční",
+ "Classic": "Klasická",
+ "The menu of apps keeps its icon, since this package can’t change it.": "V nabídce aplikací zůstane původní ikona, tento balíček ji nemůže změnit."
 }

@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "Normal",
+ "Normal|size": "Normal",
  "Not Now": "Ikke nu",
  "Nothing here yet": "Der er ikke noget her endnu",
  "Nothing is playing.": "Der afspilles ikke noget.",
@@ -480,7 +481,6 @@
  "Zoom": "Zoom",
  "Zoom level": "Zoomniveau",
  "plays as audio": "afspilles som lyd",
- "{followers} followers, {following} following, {playlists} public playlists": "{followers} følgere, følger {following}, {playlists} offentlige playlister",
  "{name} zoom": "Zoom: {name}",
  "{what} in your library for “{q}”": "{what} i dit bibliotek for ”{q}”",
  "{what} in your library yet": "{what} i dit bibliotek endnu",
@@ -949,5 +949,11 @@
  "Open cover": "Åbn cover",
  "Some of this page couldn’t be loaded.": "Noget af siden kunne ikke indlæses.",
  "{time} left": "{time} tilbage",
- "Finished": "Afspillet"
+ "Finished": "Afspillet",
+ "App icon": "Appikon",
+ "Graphite": "Grafit",
+ "Silver": "Sølv",
+ "Midnight": "Midnat",
+ "Classic": "Klassisk",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikonet i appmenuen forbliver det samme, da denne pakke ikke kan ændre det."
 }

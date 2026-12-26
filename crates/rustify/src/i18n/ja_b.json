@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "標準",
+ "Normal|size": "標準",
  "Not Now": "今はしない",
  "Nothing here yet": "ここにはまだ何もありません",
  "Nothing is playing.": "何も再生していません。",
@@ -480,7 +481,6 @@
  "Zoom": "ズーム",
  "Zoom level": "ズーム倍率",
  "plays as audio": "音声として再生",
- "{followers} followers, {following} following, {playlists} public playlists": "フォロワー{followers}人、フォロー中{following}人、公開プレイリスト{playlists}件",
  "{name} zoom": "{name}のズーム",
  "{what} in your library for “{q}”": "ライブラリに「{q}」に一致する{what}",
  "{what} in your library yet": "ライブラリにはまだ{what}",
@@ -949,5 +949,11 @@
  "Open cover": "アートワークを開く",
  "Some of this page couldn’t be loaded.": "このページの一部を読み込めませんでした。",
  "{time} left": "残り{time}",
- "Finished": "再生済み"
+ "Finished": "再生済み",
+ "App icon": "アプリアイコン",
+ "Graphite": "グラファイト",
+ "Silver": "シルバー",
+ "Midnight": "ミッドナイト",
+ "Classic": "クラシック",
+ "The menu of apps keeps its icon, since this package can’t change it.": "このパッケージでは変更できないため、アプリメニューのアイコンは変わりません。"
 }

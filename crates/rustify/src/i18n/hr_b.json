@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "Uobičajena",
+ "Normal|size": "Uobičajeni",
  "Not Now": "Ne sada",
  "Nothing here yet": "Ovdje još nema ničega",
  "Nothing is playing.": "Ništa se ne reproducira.",
@@ -480,7 +481,6 @@
  "Zoom": "Zumiranje",
  "Zoom level": "Razina zumiranja",
  "plays as audio": "reproducira se kao zvuk",
- "{followers} followers, {following} following, {playlists} public playlists": "Pratitelji: {followers}, prati: {following}, javni popisi za reprodukciju: {playlists}",
  "{name} zoom": "Zumiranje: {name}",
  "{what} in your library for “{q}”": "{what} u vašoj zbirci za „{q}”",
  "{what} in your library yet": "{what} u vašoj zbirci",
@@ -949,5 +949,11 @@
  "Open cover": "Otvori omot",
  "Some of this page couldn’t be loaded.": "Dio ove stranice nije moguće učitati.",
  "{time} left": "Preostalo: {time}",
- "Finished": "Preslušano"
+ "Finished": "Preslušano",
+ "App icon": "Ikona aplikacije",
+ "Graphite": "Grafit",
+ "Silver": "Srebro",
+ "Midnight": "Ponoć",
+ "Classic": "Klasična",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikona u izborniku aplikacija ostaje ista jer je ovaj paket ne može promijeniti."
 }

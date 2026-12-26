@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "ปกติ",
+ "Normal|size": "ปกติ",
  "Not Now": "ไม่ใช่ตอนนี้",
  "Nothing here yet": "ยังไม่มีอะไรที่นี่",
  "Nothing is playing.": "ไม่มีอะไรเล่นอยู่",
@@ -480,7 +481,6 @@
  "Zoom": "ซูม",
  "Zoom level": "ระดับการซูม",
  "plays as audio": "เล่นเป็นเสียง",
- "{followers} followers, {following} following, {playlists} public playlists": "ผู้ติดตาม {followers} คน, กำลังติดตาม {following}, เพลย์ลิสต์สาธารณะ {playlists} รายการ",
  "{name} zoom": "ซูม {name}",
  "{what} in your library for “{q}”": "{what}ในไลบรารีของคุณสำหรับ “{q}”",
  "{what} in your library yet": "ยัง{what}ในไลบรารีของคุณ",
@@ -949,5 +949,11 @@
  "Open cover": "เปิดภาพปก",
  "Some of this page couldn’t be loaded.": "โหลดบางส่วนของหน้านี้ไม่ได้",
  "{time} left": "เหลือ {time}",
- "Finished": "ฟังจบแล้ว"
+ "Finished": "ฟังจบแล้ว",
+ "App icon": "ไอคอนแอป",
+ "Graphite": "กราไฟต์",
+ "Silver": "สีเงิน",
+ "Midnight": "เที่ยงคืน",
+ "Classic": "คลาสสิก",
+ "The menu of apps keeps its icon, since this package can’t change it.": "ไอคอนในเมนูแอปจะยังเหมือนเดิม เพราะแพ็กเกจนี้เปลี่ยนไม่ได้"
 }

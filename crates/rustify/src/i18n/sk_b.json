@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "Normálne",
+ "Normal|size": "Normálne",
  "Not Now": "Teraz nie",
  "Nothing here yet": "Zatiaľ tu nič nie je",
  "Nothing is playing.": "Nič nehrá.",
@@ -480,7 +481,6 @@
  "Zoom": "Priblíženie",
  "Zoom level": "Úroveň priblíženia",
  "plays as audio": "prehrá sa ako zvuk",
- "{followers} followers, {following} following, {playlists} public playlists": "Sledovatelia: {followers}, sleduje: {following}, verejné playlisty: {playlists}",
  "{name} zoom": "Priblíženie: {name}",
  "{what} in your library for “{q}”": "{what} v tvojej knižnici pre „{q}“",
  "{what} in your library yet": "{what} v tvojej knižnici",
@@ -949,5 +949,11 @@
  "Open cover": "Otvoriť obal",
  "Some of this page couldn’t be loaded.": "Časť tejto stránky sa nepodarilo načítať.",
  "{time} left": "Zostáva {time}",
- "Finished": "Vypočuté"
+ "Finished": "Vypočuté",
+ "App icon": "Ikona aplikácie",
+ "Graphite": "Grafitová",
+ "Silver": "Strieborná",
+ "Midnight": "Polnočná",
+ "Classic": "Klasická",
+ "The menu of apps keeps its icon, since this package can’t change it.": "V ponuke aplikácií zostane pôvodná ikona, tento balík ju nemôže zmeniť."
 }

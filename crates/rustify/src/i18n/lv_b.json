@@ -32,6 +32,7 @@
  "NoModify": "NoModify",
  "NoRepair": "NoRepair",
  "Normal": "Normāla",
+ "Normal|size": "Normāls",
  "Not Now": "Ne tagad",
  "Nothing here yet": "Šeit vēl nekā nav",
  "Nothing is playing.": "Nekas netiek atskaņots.",
@@ -480,7 +481,6 @@
  "Zoom": "Tālummaiņa",
  "Zoom level": "Tālummaiņas līmenis",
  "plays as audio": "atskaņo kā audio",
- "{followers} followers, {following} following, {playlists} public playlists": "Sekotāji: {followers}, seko: {following}, publiski atskaņošanas saraksti: {playlists}",
  "{name} zoom": "Tālummaiņa: {name}",
  "{what} in your library for “{q}”": "{what} tavā bibliotēkā pēc „{q}”",
  "{what} in your library yet": "{what} tavā bibliotēkā",
@@ -949,5 +949,11 @@
  "Open cover": "Atvērt vāciņu",
  "Some of this page couldn’t be loaded.": "Daļu šīs lapas neizdevās ielādēt.",
  "{time} left": "Vēl {time}",
- "Finished": "Noklausīta"
+ "Finished": "Noklausīta",
+ "App icon": "Lietotnes ikona",
+ "Graphite": "Grafīts",
+ "Silver": "Sudrabs",
+ "Midnight": "Pusnakts",
+ "Classic": "Klasiskā",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Lietotņu izvēlnē ikona paliek tā pati, jo šī pakotne to nevar mainīt."
 }

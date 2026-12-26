@@ -3,6 +3,7 @@
 //! Widgets are found by their accessible name, so the scripts survive changes of layout, and
 //! a control that loses its name fails them.
 use super::*;
+pub(crate) mod audit;
 use crate::menus::Menu;
 use rustify_player::{EqBlend, FilterBlend, VolumeBlend};
 use fixture::{BAD_EMPTY, BAD_ENDLESS, BAD_FIELDS, BAD_HUGE, BAD_OFFLINE};
@@ -64,6 +65,8 @@ impl Walk {
         host.ctx.theme.accent = ACCENT;
         host.ctx.theme.body_size = 15.;
         host.ctx.theme.scroll_bars = false;
+        load_fonts(&mut host.ctx);
+        fonts(&mut host.ctx, Skin::Glass);
         host.ctx.set_accessibility(true);
         let mut desk = Desk::new(AuthSession::from_default().await.expect("fixture session"));
         desk.v.restore = None;
@@ -1020,6 +1023,56 @@ async fn apple_moods() {
     w.wait().await;
     w.save("am-moods-songs-light");
     assert!(w.find("Sad").is_some());
+}
+/// In Liquid Glass the moods stand apart from the order above them, and the songs change with a transition.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn glass_moods() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.go(Route::item(LIKED)).await;
+    w.wait().await;
+    w.save("95-moods");
+    let (sort, sad) = (w.node("Recently added").expect("the order").rect, w.node("Sad").expect("a mood").rect);
+    assert!((10. ..18.).contains(&(sad.top() - sort.bottom())), "{sort:?} {sad:?}");
+    let first = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.label == "Song options").map(|n| n.rect.top()).fold(f32::MAX, f32::min);
+    let rows = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.label == "Song options").count();
+    let rest = first(&w);
+    assert!(rest > sad.bottom() + 16.);
+    // The songs of before leave first, and the next ones come up from below.
+    w.click("Sad");
+    assert!(w.desk().v.list_old.is_some());
+    w.strip("95-moods-turn", rect(sad.left() - 70., sad.top() - 10., 300., 260.), 10, 2);
+    w.wait().await;
+    w.save("95-moods-sad");
+    assert!(w.desk().v.list_old.is_none() && (first(&w) - rest).abs() < 0.1 && rows(&w) > 0);
+    w.click("Sad");
+    w.wait().await;
+    // Another visit begins without one.
+    w.go(Route::home()).await;
+    w.go(Route::item(LIKED)).await;
+    assert!(w.desk().v.list_old.is_none());
+    // The last ones do not lie under the button at the end.
+    for (label, name) in [("Scroll right", "right"), ("Scroll left", "left")] {
+        w.click(label);
+        w.strip(&format!("95-moods-to-{name}"), rect(sad.left() - 70., sad.top() - 10., 500., 52.), 10, 3);
+        w.wait().await;
+        w.save(&format!("95-moods-scrolled-{name}"));
+        assert!(w.find(label).is_none(), "{label}: it is at the end");
+    }
+    let combo = w.node("Recently added").expect("the order").rect.center();
+    w.press(combo);
+    w.wait().await;
+    w.save("95-moods-order");
+    w.click("Title");
+    w.wait().await;
+    w.save("95-moods-by-title");
+    assert!(w.desk().v.list_old.is_none());
+    // Without motion it is there at once.
+    w.desk().extra.reduce = true;
+    w.click("Sad");
+    w.frames(2);
+    assert!(w.desk().v.list_old.is_none());
+    w.desk().extra.reduce = false;
 }
 /// The cover of a page opens large over a dark window, leans to the pointer and goes away again.
 #[tokio::test(flavor = "multi_thread")]
@@ -4693,6 +4746,35 @@ async fn a_genre_plays_and_opens() {
         assert_eq!(w.uri(), "spotify:genre:hills", "{tag}: so does its menu");
     }
 }
+/// In Liquid Glass a cover rises a little below the pointer, and its page opens from there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn covers_rise() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.go(Route::home()).await;
+    let (page, player) = (w.page(), w.desk().v.floating[0].top());
+    let card = |n: &&Node| (n.rect.height() - n.rect.width() - 46.).abs() < 1. && n.rect.left() >= page.left() && n.rect.right() <= page.right() && n.rect.bottom() < player;
+    let b = w.host.ctx.access_nodes().iter().find(card).expect("a card on the page").rect;
+    let play = |w: &Walk| w.host.ctx.access_nodes().iter().find(|n| n.label == "Play" && b.contains(n.rect.center())).expect("its button").rect.top();
+    w.at(Vec2::ZERO);
+    w.wait().await;
+    let rest = play(&w);
+    w.save("94-cover-rests");
+    w.at(b.min + vec2(30., 30.));
+    w.strip("94-cover-rises", b.expand(12.), 16, 2);
+    w.wait().await;
+    w.save("94-cover-risen");
+    assert!((rest - play(&w) - 4.).abs() < 0.1, "{rest} {}", play(&w));
+    w.press(b.min + vec2(30., 30.));
+    let from = w.desk().v.cover_morph.as_ref().expect("it opens from the card").from;
+    assert!((b.top() - from.top() - 4.).abs() < 0.1, "{b:?} {from:?}");
+    // Who wants less movement has none.
+    w.go(Route::home()).await;
+    w.desk().extra.reduce = true;
+    w.at(b.min + vec2(32., 30.));
+    w.frames(30);
+    assert!((rest - play(&w)).abs() < 0.1);
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn search_answers_twice() {
@@ -6713,6 +6795,77 @@ async fn playback_shortcuts() {
         w.wait().await;
         assert_eq!(w.desk().route, route, "{key:?}");
     }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn icon_of_the_app_in_settings() {
+    use crate::icons::{chosen, AppIcon};
+    for (skin, name) in Skin::ALL {
+        for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
+            let mut w = Walk::playing(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.go(Route::Settings).await;
+            w.scroll_to("App icon: Midnight", 300.).await;
+            for (icon, look) in AppIcon::ALL {
+                w.click(&format!("App icon: {look}"));
+                w.wait().await;
+                assert_eq!((w.desk().extra.icon, chosen()), (icon, icon));
+                let nodes: Vec<_> = w.host.ctx.access_nodes().iter().filter(|n| n.label.starts_with("App icon: ")).map(|n| n.rect).collect();
+                assert!(nodes.len() == 6 && nodes.iter().all(|r| w.host.ctx.screen.contains(r.min) && w.host.ctx.screen.contains(r.max)), "{name} {tag}: {nodes:?}");
+            }
+            w.click("App icon: Dark");
+            w.wait().await;
+            w.save(&format!("97-icons-{name}-{tag}"));
+            w.desk().v.settings_query = "logo".into();
+            w.wait().await;
+            assert!(w.node("App icon: Classic").is_some() && w.node("Language").is_none());
+            w.click("App icon: Glass");
+            w.wait().await;
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+/// From issue 183: what the player and the settings gave no sign of, or could not be told apart.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn controls_answer_to_the_pointer() {
+    let mut w = Walk::playing(NORMAL).await;
+    let shot = |w: &Walk, a: Rect| {
+        let image = image::RgbaImage::from_raw(w.size.0, w.size.1, w.host.pixels()).expect("a full frame");
+        image::imageops::crop_imm(&image, a.left() as u32, a.top() as u32, a.width() as u32, a.height() as u32).to_image()
+    };
+    for name in ["Volume", "Seek", "Remove from Liked Songs"] {
+        let bar = w.app.0.v.floating[0];
+        let a = w.host.ctx.access_nodes().iter().find(|n| n.label == name && bar.contains(n.rect.center())).unwrap_or_else(|| panic!("no {name:?}")).rect;
+        w.at(Vec2::ZERO);
+        w.frames(40);
+        let still = shot(&w, a);
+        w.at(a.center());
+        w.frames(40);
+        let near = shot(&w, a);
+        let changed = still.pixels().zip(near.pixels()).filter(|(a, b)| a.0.iter().zip(&b.0).any(|(a, b)| a.abs_diff(*b) > 24)).count();
+        assert!(changed > 30, "{name}: only {changed} pixels change under the pointer");
+        w.save(&format!("98-near-{}", name.split(' ').next().unwrap().to_lowercase()));
+    }
+    w.go(Route::Settings).await;
+    for (language, name) in [(i18n::Language::Russian, "Русский"), (i18n::Language::English, "English")] {
+        i18n::set(language);
+        w.desk().extra.language = Some(language);
+        w.wait().await;
+        let button = w.node(name).expect("the language").rect;
+        w.press(button.center());
+        w.wait().await;
+        w.save(&format!("98-languages-{name}"));
+        w.press(button.center());
+        w.wait().await;
+        assert_eq!(i18n::current(), language, "a second click in the same place changes nothing");
+    }
+    css::set_theme(css::parse_css_with_stats(include_str!("../../../../themes/true-black.css")).0, false);
+    w.scroll_to("Close button should minimize the Rustify window", 300.).await;
+    w.desk().extra.eco = true;
+    w.wait().await;
+    w.save("98-true-black");
+    css::set_theme(Default::default(), false);
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -8776,6 +8929,60 @@ async fn apple_drawn_in_a_second() {
     }
     assert!(whole["stage"] < FRAMES / 3, "{} frames draw the whole big player", whole["stage"]);
 }
+/// What a frame costs while a page is scrolled in a maximized window of a usual laptop, in every theme.
+/// It only prints the times, since they belong to the computer. With `RUST_GLASS_SOFTWARE=1` the processor
+/// draws, in a window of half the size, which shows how much work a frame is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn what_a_scroll_costs() {
+    let soft = std::env::var_os("RUST_GLASS_SOFTWARE").is_some();
+    let mut w = if soft { Walk::scaled((960, 520), 0.53).await } else { Walk::scaled((1920, 1040), 1.06).await };
+    w.play("water", 1, 74_000, false).await;
+    for (skin, name) in [(Skin::Spotify, "Spotify"), (Skin::Glass, "Liquid Glass"), (Skin::Apple, "Apple Music")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        for (route, page) in [(list("m_road"), "playlist"), (Route::home(), "home"), (Route::item("spotify:artist:juno"), "artist")] {
+            w.go(route).await;
+            w.wait().await;
+            w.at(vec2(1000., 500.));
+            w.wait().await;
+            let mut all: [Vec<f32>; 6] = Default::default();
+            let mut kept = 0;
+            for n in 0..if soft { 32 } else { 240 } {
+                // A turn of the wheel every few frames, down and up again.
+                let turn = if n / (if soft { 16 } else { 60 }) % 2 == 0 { -40. } else { 40. };
+                let events = if n % 4 == 0 { vec![E::Scroll(vec2(0., turn))] } else { vec![] };
+                let start = Instant::now();
+                w.host.step(&mut w.app, 1. / 120., &events);
+                let whole = start.elapsed().as_secs_f32() * 1000.;
+                let (last, gpu) = (w.host.info.last, w.host.info.gpu);
+                kept = gpu.kept.max(kept);
+                if n >= 8 {
+                    let row = [last.ui_ms, last.encode_ms, last.gpu_ms.unwrap_or(0.), gpu.redrawn_px as f32 / 1e6, gpu.passes as f32, whole];
+                    all.iter_mut().zip(row).for_each(|(a, v)| a.push(v))
+                }
+            }
+            let at = |v: &mut Vec<f32>, k: f32| {
+                v.sort_by(f32::total_cmp);
+                v[((v.len() - 1) as f32 * k) as usize]
+            };
+            let [ui, encode, gpu, px, passes, whole] = &mut all;
+            println!(
+                "SCROLL {name}, {page}, {kept} shapes kept: ui {:.2} ({:.2}), encode {:.2} ({:.2}), gpu {:.2} ({:.2}) ms, {:.2} million pixels, {} passes, {:.2} ms in all",
+                at(ui, 0.5), at(ui, 0.95), at(encode, 0.5), at(encode, 0.95), at(gpu, 0.5), at(gpu, 0.95), at(px, 0.5), at(passes, 0.5), at(whole, 0.5)
+            );
+            assert!(kept > 0 || skin == Skin::Apple, "{name}, {page}: the picture behind the page is painted again and again");
+            // The same moment, once as it is and once with nothing kept from the frames before.
+            w.host.step(&mut w.app, 0., &[]);
+            let quick = w.host.pixels();
+            w.host.set_full_redraw(true);
+            w.host.step(&mut w.app, 0., &[]);
+            w.host.set_full_redraw(false);
+            let off = quick.iter().zip(&w.host.pixels()).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(off <= Some(1), "{name}, {page}: {off:?} off");
+        }
+    }
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
+}
 /// The names of the columns sort a record and a playlist: one way, the other way, and back.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -8944,7 +9151,7 @@ async fn apple_right_click() {
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
     w.go(list("m_road")).await;
     w.wait().await;
-    for (n, p) in [vec2(600., 400.), vec2(1300., 650.), vec2(600., 810.), vec2(600., 740.), vec2(80., 490.), vec2(80., 750.)].into_iter().enumerate() {
+    for (n, p) in [vec2(600., 400.), vec2(1300., 650.), vec2(600., 810.), vec2(600., 740.), vec2(80., 520.), vec2(80., 776.)].into_iter().enumerate() {
         w.right_press(p);
         // The lines go by below a hand that is not quite still.
         for d in 0..24 {

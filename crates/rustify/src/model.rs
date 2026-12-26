@@ -552,6 +552,8 @@ pub struct Moods {
     /// What the chip that is pressed looks for.
     pub on: Option<String>,
 }
+/// The order of a list, and the mood its songs have.
+pub type ListLook = (PlaylistSortSetting, Option<String>);
 /// What the button with three lines puts in order: the songs of a list, or the covers of a page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sorted {
@@ -738,6 +740,9 @@ pub struct Extras {
     pub skin: Option<Skin>,
     #[serde(default)]
     pub appearance: Appearance,
+    /// Change it with [`icons::set`].
+    #[serde(deserialize_with = "crate::icons::known")]
+    pub icon: crate::icons::AppIcon,
     pub last_volume: Option<f32>,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
@@ -1016,6 +1021,8 @@ pub struct View {
     pub library_query: String,
     /// Text filtering the settings rows.
     pub settings_query: String,
+    /// The icons of the app in the settings, once they were shown.
+    pub app_icons: Option<[rust_glass::ImageId; 6]>,
     /// The button that the menu of sort orders and views grows from.
     pub library_sort: Rect,
     /// The list that played last, and since when which ones did. Spotify learns that later.
@@ -1052,6 +1059,12 @@ pub struct View {
     pub home_prev: Option<HomeData>,
     pub home_dir: f32,
     pub home_at: f64,
+    /// What the open list shows, and what fades out of it since `list_at`.
+    pub list_look: Option<ListLook>,
+    pub list_old: Option<ListLook>,
+    pub list_at: f64,
+    /// How much of the next rows is there, and how far below their place they are.
+    pub rows_in: Option<(f32, f32)>,
     /// Glass that floats over the page: the player, the parts of the line above the page, and the
     /// editor of a transition.
     pub floating: [Rect; 5],
