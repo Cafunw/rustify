@@ -32,6 +32,7 @@ fn login_screens() {
         stored_reduce: false,
         stored_skin: Some(Skin::Glass),
         mini: mini::MiniWindow::default(),
+        tidy: memory::Tidy::default(),
     };
     let save = |h: &Headless, name: &str| {
         if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {

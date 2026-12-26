@@ -4,7 +4,7 @@
 use crate::growing::{GrowingAudio, GrowingReader};
 use crate::ogg::DecodedAudio;
 use std::fs::File;
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -181,6 +181,32 @@ impl AsRef<[u8]> for AudioBytes {
     }
 }
 
+/// How much of a song is read from the disk at once: most of half a minute at 320 kbit/s. A busy disk
+/// is asked rarely that way, and the song does not have to be in memory as a whole.
+const BLOCK: usize = 1 << 20;
+
+/// A file that is read in blocks of [`BLOCK`].
+struct Blocks(BufReader<File>);
+
+impl Read for Blocks {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+impl Seek for Blocks {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+impl MediaSource for Blocks {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        self.0.get_ref().metadata().ok().map(|m| m.len())
+    }
+}
+
 /// The furthest a song can be moved into another key, in semitones.
 pub const MAX_SHIFT: f32 = 12.;
 
@@ -217,7 +243,7 @@ impl StreamDecoder {
     }
 
     pub fn cached(file: File) -> Result<Self, String> {
-        Self::container(Box::new(file))
+        Self::container(Box::new(Blocks(BufReader::with_capacity(BLOCK, file))))
     }
 
     /// Plays a download from its start while the rest is still arriving.
@@ -1071,6 +1097,39 @@ mod tests {
         for (i, sample) in audio.samples.iter().enumerate() {
             assert_eq!(*sample, i as f32 / 32768.);
         }
+    }
+
+    #[test]
+    fn a_song_from_the_disk_sounds_like_one_from_memory() {
+        // Spotify puts a page of its own first, and some files end with a byte too many.
+        let song = include_bytes!("loud.ogg");
+        let mut page = b"OggS\0\x06".to_vec();
+        page.extend([0; 20]);
+        page.extend([1, 8]);
+        page.extend([0x81; 8]);
+        let data = [&page[..], song, &[0]].concat();
+        let path = std::env::temp_dir().join(format!("rustify-blocks-{}.ogg", std::process::id()));
+        std::fs::write(&path, &data).unwrap();
+        let mut disk = StreamDecoder::cached(File::open(&path).unwrap()).unwrap();
+        let mut memory = StreamDecoder::audio(Arc::new(data)).unwrap();
+        assert_eq!((disk.rate, disk.channels, disk.duration_ms), (memory.rate, memory.channels, memory.duration_ms));
+        let rest = |stream: &mut StreamDecoder| {
+            let mut all = stream.samples().to_vec();
+            while stream.advance().unwrap() {
+                all.extend_from_slice(stream.samples());
+            }
+            all
+        };
+        let whole = rest(&mut memory);
+        assert!(whole.iter().any(|s| s.abs() > 0.01));
+        assert!(rest(&mut disk) == whole, "from the start to the end");
+        for part in [3, 2, 5] {
+            let frame = (whole.len() / memory.channels / part) as u64;
+            assert!(disk.seek(frame).unwrap() && memory.seek(frame).unwrap());
+            assert!(rest(&mut disk) == rest(&mut memory), "from frame {frame}");
+        }
+        drop(disk);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

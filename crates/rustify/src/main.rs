@@ -122,6 +122,7 @@ struct Rustify {
     stored_reduce: bool,
     stored_skin: Option<Skin>,
     mini: mini::MiniWindow,
+    tidy: memory::Tidy,
 }
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = (760., 540.);
@@ -619,6 +620,9 @@ impl App for Rustify {
         }
         self.sync_tray_visibility();
         self.poll_auth();
+        let i = &ctx.input;
+        let used = i.down || i.delta != Vec2::ZERO || i.scroll != Vec2::ZERO || !i.keys.is_empty() || !i.text.is_empty();
+        self.tidy.tick(ctx.time, used || self.loading());
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx);
             let limit = chosen_limit(d);
@@ -853,6 +857,7 @@ fn run_app() -> Result<(), String> {
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
         stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
         mini: mini::MiniWindow::default(),
+        tidy: memory::Tidy::default(),
     };
     let result = run(
         Options {

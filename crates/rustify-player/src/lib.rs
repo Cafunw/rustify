@@ -37,25 +37,6 @@ fn license_restricted(err: &SpotifyError) -> bool {
     matches!(err, SpotifyError::Status { status, .. } if *status == 403)
 }
 
-/// Typical tracks are decoded from memory so disk contention cannot stall the
-/// playback worker; long files above the limit stay file-backed.
-const CACHE_MEMORY_LIMIT: u64 = 64 * 1024 * 1024;
-
-fn cached_decoder(mut file: std::fs::File) -> Result<StreamDecoder, String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let len = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-    if len <= CACHE_MEMORY_LIMIT {
-        let mut bytes = Vec::with_capacity(len as usize);
-        if file.read_to_end(&mut bytes).is_ok() {
-            return StreamDecoder::audio(Arc::new(bytes));
-        }
-        if file.seek(SeekFrom::Start(0)).is_err() {
-            return Err("audio cache seek failed".into());
-        }
-    }
-    StreamDecoder::cached(file)
-}
-
 fn relinked_uris() -> &'static Mutex<HashMap<String, String>> {
     static CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -1529,7 +1510,7 @@ impl Engine {
     fn open_cached(&self, uri: &str) -> Option<(u32, StreamDecoder)> {
         let (format, file) = self.cache.open(uri)?;
         self.cache.touch(uri);
-        match cached_decoder(file) {
+        match StreamDecoder::cached(file) {
             Ok(decoder) => {
                 Some((format, decoder))
             }
@@ -1631,7 +1612,7 @@ impl Engine {
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     let opened = match cached {
-                        Some((format, file)) => cached_decoder(file).map(|audio| (format, audio)),
+                        Some((format, file)) => StreamDecoder::cached(file).map(|audio| (format, audio)),
                         None => rustify_core::local_files::path_for_uri(&uri)
                             .ok_or_else(|| "local file is not registered".to_string())
                             .and_then(|path| StreamDecoder::file(&path))
