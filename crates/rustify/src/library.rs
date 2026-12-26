@@ -85,6 +85,113 @@ pub struct Rows<'a> {
     /// Album pages leave covers out, they would all be the same.
     pub art: bool,
 }
+/// How far outside of the window songs have to be let go to leave their list. The library is at the edge of
+/// it, and one that is only just missed there is not meant to take them away.
+const OUTSIDE: f32 = 16.;
+/// Size of the plate with what is dragged, and how far its cover and its text are from its left end.
+const PLATE: Vec2 = vec2(236., 56.);
+pub const PLATE_ART: f32 = 9.;
+pub const PLATE_TEXT: f32 = 56.;
+/// The middle of its cover, where it is held when it comes from a card, and its corner, where it is held while
+/// it is small. That leaves the most of what is under it to be seen.
+const PLATE_GRIP: Vec2 = vec2(28., 30.);
+const PLATE_CORNER: Vec2 = vec2(9., 9.);
+/// Where the plate is while the pointer at `p` has it at the point `hold`. It stays in the hand up to the edge
+/// of the window `s`. Past that, `out` of 1, all of it is shown at the edge.
+fn plate_at(p: Vec2, hold: Vec2, size: Vec2, s: Rect, out: f32) -> Rect {
+    let a = Rect::from_min_size(p - hold, size);
+    a.lerp(&a.clamp_inside(s.shrink(8.)), out)
+}
+/// Songs that are dragged from a track table, to a playlist or out of the one they are in.
+#[derive(Clone)]
+pub struct Carried {
+    tracks: Arc<[Track]>,
+    /// The list they are dragged from.
+    list: String,
+    /// The ids of their rows there, if it is the listener's own playlist.
+    rows: Vec<String>,
+    /// Where on the plate the pointer holds them, as if the plate had been lifted off their row.
+    hold: Vec2,
+}
+impl Carried {
+    fn liked(&self) -> bool {
+        matches!(self.list.as_str(), LIKED | LIKED_SONGS_URI)
+    }
+    fn addable(&self) -> bool {
+        self.tracks.iter().all(|t| t.uri.starts_with("spotify:") && !local_files::is_local_uri(&t.uri))
+    }
+    /// What letting go of them over `i` does, if it takes them.
+    fn joins(&self, i: &LibraryItem) -> Option<&'static str> {
+        match i.kind {
+            LibraryKind::Playlist if i.subtitle == "You" && canonical_uri(&i.uri) != self.list && self.addable() => Some(tr("Add to playlist")),
+            // Songs are liked one at a time.
+            LibraryKind::LikedSongs if self.tracks.len() == 1 && !self.liked() && self.addable() => Some(tr("Add to Liked Songs")),
+            _ => None,
+        }
+    }
+    /// What letting go of them outside of the window does, if they can leave their list.
+    fn leaves(&self) -> Option<&'static str> {
+        if self.liked() {
+            (self.tracks.len() == 1).then(|| tr("Remove from Liked Songs"))
+        } else {
+            (!self.rows.is_empty()).then(|| tr("Remove from playlist"))
+        }
+    }
+}
+/// What letting go of something that is dragged does where it is held.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    Rests,
+    Joins,
+    Leaves,
+}
+impl Held {
+    /// Its color in the version that is shown, on a `bright` window or a dark one.
+    fn color(self, bright: bool) -> Option<Color> {
+        // The accent is that of the theme.
+        let accent = accent_color();
+        let red = match (self, css::skin()) {
+            (Held::Rests, _) => return None,
+            (Held::Joins, _) => return Some(accent),
+            (Held::Leaves, Skin::Glass) => PINK,
+            (Held::Leaves, Skin::Spotify) => spotify::RED,
+            (Held::Leaves, Skin::Apple) => apple::RED[bright as usize],
+        };
+        // Some themes have an accent that is nearly the same. Leaving never looks like joining there.
+        let apart = |c: &Color| vec2(vec2(c.r - accent.r, c.g - accent.g).length(), c.b - accent.b).length() >= 0.3;
+        Some([red, DANGER].into_iter().find(apart).unwrap_or(Color::hex(0xff9f0a)))
+    }
+}
+/// `c` as it colors glass that has text on it. Of a bright color there is less.
+fn glass_tint(c: Color) -> Color {
+    c.fade(0.34 - 0.5 * (c.luma() - 0.7).max(0.))
+}
+/// The mark under an entry of the library that takes what is held over it, `t` of it: a drop of glass in the
+/// color of the theme, the outline of Spotify, or the filled line of Music.
+fn drop_mark(ui: &mut Ui, id: Id, a: Rect, round: f32, t: f32) {
+    if t < 0.005 {
+        return;
+    }
+    let accent = accent_color();
+    match css::skin() {
+        Skin::Glass => {
+            let m = Material { tint: Some(glass_tint(accent)), shadow: 0.12, ..ui.ctx.theme.regular };
+            let mut g = Glass::new(a, Corner::Radius(round), m).presence(t);
+            ui.ctx.prepare_glass(id, &mut g, false);
+            ui.painter().glass(&g);
+            // In a folded library little more than the edge is seen around the cover.
+            ui.painter().stroke(a.shrink(0.5), round, 1.5, accent.fade(0.6 * t))
+        }
+        Skin::Spotify => {
+            ui.painter().fill(a, round, Color::white(0.1 * t));
+            ui.painter().stroke(a.shrink(1.), round, 2., accent.fade(t))
+        }
+        Skin::Apple => {
+            let color = apple::drop_color(ui.ctx.negative());
+            ui.painter().fill(a, round, color.fade(t))
+        }
+    }
+}
 pub fn item_route(i: &LibraryItem) -> Option<Route> {
     match i.kind {
         LibraryKind::YourEpisodes => Some(Route::item(&format!("spotify:playlist:{YOUR_EPISODES_PLAYLIST_ID}"))),
@@ -343,6 +450,7 @@ impl Desk {
         let dragged = ctx.dragged::<LibraryItem>();
         let over = ctx.drag_over::<LibraryItem>(shelf);
         self.v.library_drop_over = over;
+        self.v.drag_in_library = ctx.dragged_id().is_some() && ctx.input.pointer.is_some_and(|p| shelf.contains(p));
         let hint = ctx.animate_bool(Id::new("library-drop-hint"), dragged.is_some(), Tuning::SNAP).clamp(0., 1.);
         let hot = ctx.animate_bool(Id::new("library-drop-over"), over, Tuning::SNAP).clamp(0., 1.);
         if hint > 0.005 || hot > 0.005 {
@@ -370,51 +478,174 @@ impl Desk {
             }
         }
     }
-    /// Floating preview that follows the pointer while a saveable card is dragged.
-    pub fn drag_preview(&mut self, ctx: &mut Context) {
-        let Some(item) = ctx.dragged::<LibraryItem>() else { return };
-        let Some(p) = ctx.input.pointer else { return };
-        ctx.cursor = rust_glass::context::Cursor::Grab;
-        let s = ctx.screen;
-        let w = 236f32.min((s.width() - 16.).max(140.));
-        let h = 56.;
-        let x = (p.x + 14.).clamp(s.left() + 8., (s.right() - w - 8.).max(s.left() + 8.));
-        let y = (p.y - h * 0.5).clamp(s.top() + 8., (s.bottom() - h - 8.).max(s.top() + 8.));
-        let a = rect(x, y, w, h);
-        let already = self.saved(&item.uri);
-        let over = self.v.library_drop_over;
-        let layer = ctx.layer(Id::new("library-drag-preview"), Order::Tooltip);
-        let mut ui = Ui::new(ctx, layer, Id::new("library-drag-preview"), a);
-        if css::spotify() {
-            let edge = if over { accent_color().fade(0.85) } else { Color::white(0.18) };
-            ui.painter().fill(a, 10., spotify::card_color());
-            ui.painter().stroke(a, 10., 1.2, edge);
-        } else {
-            let mut g = rust_glass::material::Glass::new(a, Corner::Radius(16.), ui.ctx.theme.thick);
-            ui.ctx.prepare_glass(Id::new("library-drag-glass"), &mut g, true);
-            ui.painter().glass(&g);
-            if over {
-                ui.painter().stroke(a, 16., 1.5, accent_color().fade(0.75));
+    /// Picks up the song `src` of `list` once its row is pulled away, and with it the others that are
+    /// selected. The plate they are carried on lies on the row `from` its left end. Returns whether it is on
+    /// its way.
+    pub fn carry_song(&mut self, ui: &mut Ui, r: &Response, list: &Rows, src: usize, from: f32) -> bool {
+        let i = &ui.ctx.input;
+        let pulled = i.pointer.filter(|p| (*p - i.press_origin).length() > 6.);
+        // The names of artists and albums on the row are links, but the song can be taken there too.
+        if let Some(p) = pulled.filter(|_| ui.ctx.dragged_id().is_none() && ui.ctx.holds_in(r.rect, ui.layer)) {
+            let selected = |n: &usize| list.tracks.get(*n).is_some_and(|t| self.v.selected_tracks.contains(&t.uri));
+            let several = self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri && selected(&src);
+            let picked: Vec<usize> = match list.order {
+                _ if !several => vec![src],
+                Some(order) => order.iter().copied().filter(selected).collect(),
+                None => (0..list.tracks.len()).filter(selected).collect(),
+            };
+            let row = |n: &usize| list.own?.uids.get(*n).filter(|x| !x.is_empty()).cloned();
+            let songs = Carried {
+                tracks: picked.iter().filter_map(|n| list.tracks.get(*n).cloned()).collect(),
+                list: canonical_uri(list.uri),
+                // One that was only just added has no id yet.
+                rows: picked.iter().map(row).collect::<Option<_>>().unwrap_or_default(),
+                hold: ui.ctx.input.press_origin - vec2(r.rect.left() + from, r.rect.center().y - PLATE.y * 0.5),
+            };
+            if songs.addable() || songs.leaves().is_some() {
+                ui.ctx.start_drag(r.id, Box::new(songs), p - r.rect.min, r.rect.size())
             }
         }
-        self.cover(&mut ui, sub(a, 9., 9., 38., 38.), &item.art, item.kind == LibraryKind::Artist, item_icon(&item));
-        text(&mut ui, sub(a, 56., 9., w - 92., 20.), item_title(&item.uri, &item.name), 13.5, Weight::Semibold, WHITE);
-        let (status, status_color) = if already {
-            (if item.kind == LibraryKind::Artist { tr("Following|done") } else { tr("Saved to Your Library") }.to_string(), accent_color())
+        ui.ctx.dragged_id() == Some(r.id)
+    }
+    /// Marks the entry `i` of the library at `a` while it can take the songs that are held over it, and
+    /// adds them once they are let go there. It is called before the entry is drawn, which lies on the mark.
+    /// Returns whether it takes them.
+    pub fn song_target(&mut self, ui: &mut Ui, a: Rect, round: f32, i: &LibraryItem) -> bool {
+        let seen = a.intersect(ui.clip);
+        let songs = if ui.ctx.drag_over::<Carried>(seen) { ui.ctx.dragged::<Carried>() } else { None };
+        let takes = songs.and_then(|songs| Some((songs.joins(i)?, songs)));
+        let id = ui.make_id(("song-target", &i.uri));
+        let t = ui.ctx.animate_bool(id, takes.is_some(), Tuning::SNAP).clamp(0., 1.);
+        drop_mark(ui, id, a, round, t);
+        let Some((what, songs)) = takes else { return false };
+        self.v.song_drop = Some(what);
+        if ui.ctx.take_drop::<Carried>(seen).is_none() {
+            return true;
+        }
+        if i.kind == LibraryKind::Playlist {
+            self.drop_selection(&songs);
+            self.change(ui.ctx, changes::Change::Add(i.uri.clone(), songs.tracks))
+        } else if self.saved(&songs.tracks[0].uri) {
+            ui.ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"))
+        } else {
+            self.like(ui.ctx, &songs.tracks[0])
+        }
+        true
+    }
+    /// Songs that were dragged together are not selected any more, unless they have to wait for another edit.
+    fn drop_selection(&mut self, songs: &Carried) {
+        if self.pending.is_none() && songs.tracks.iter().all(|t| self.v.selected_tracks.contains(&t.uri)) {
+            self.clear_track_selection()
+        }
+    }
+    /// The preview of dragged songs. Let go of outside of the window, they leave their list.
+    fn song_preview(&mut self, ctx: &mut Context, songs: Carried) {
+        let Some(p) = ctx.input.pointer else { return };
+        let leaves = songs.leaves().filter(|_| !ctx.screen.expand(OUTSIDE).contains(p));
+        if leaves.is_some() && ctx.input.released && !ctx.input.canceled {
+            if !songs.liked() {
+                self.drop_selection(&songs);
+                self.change(ctx, changes::Change::Remove(songs.list, songs.rows))
+            } else if self.saved(&songs.tracks[0].uri) {
+                self.like(ctx, &songs.tracks[0])
+            }
+            return;
+        }
+        let t = &songs.tracks[0];
+        let name = match songs.tracks.len() {
+            1 if t.title.is_empty() => tr("Untitled").to_string(),
+            1 => item_title(&t.uri, &t.title).to_string(),
+            n => tf("{count} selected", &[("count", &n.to_string())]),
+        };
+        let (held, status, sign) = match (leaves, self.v.song_drop) {
+            (Some(s), _) => (Held::Leaves, s, Icon::Trash),
+            (_, Some(s)) => (Held::Joins, s, Icon::Plus),
+            _ => (Held::Rests, if songs.tracks.len() == 1 { t.artist_names.as_str() } else { "" }, Icon::Music),
+        };
+        // Over the library it is small, so that the names there can be read.
+        let small = self.v.drag_in_library;
+        self.drag_plate(ctx, (p, songs.hold, small), held, (&t.art, false, Icon::Music), &name, (status, sign, false))
+    }
+    /// Floating preview that follows the pointer while a saveable card or a song is dragged.
+    pub fn drag_preview(&mut self, ctx: &mut Context) {
+        if let Some(songs) = ctx.dragged::<Carried>() {
+            return self.song_preview(ctx, songs);
+        }
+        let Some(item) = ctx.dragged::<LibraryItem>() else {
+            self.v.drag_since = None;
+            return;
+        };
+        let Some(p) = ctx.input.pointer else { return };
+        let already = self.saved(&item.uri);
+        let over = self.v.library_drop_over;
+        let status = if already {
+            if item.kind == LibraryKind::Artist { tr("Following|done") } else { tr("Saved to Your Library") }.to_string()
         } else if over {
-            (if item.kind == LibraryKind::Artist { tr("Follow") } else { tr("Save") }.to_string(), accent_color())
+            if item.kind == LibraryKind::Artist { tr("Follow") } else { tr("Save") }.to_string()
         } else if item.subtitle.is_empty() {
-            (tr("Your Library").to_string(), MUTED)
+            tr("Your Library").to_string()
         } else {
-            (i18n::subtitle(&item.subtitle), MUTED)
+            i18n::subtitle(&item.subtitle)
         };
-        text(&mut ui, sub(a, 56., 29., w - 92., 18.), &status, 12., Weight::Regular, status_color);
-        let (ic, ic_color) = if already {
-            (Icon::Check, accent_color())
-        } else {
-            (Icon::Plus, if over { accent_color() } else { MUTED })
+        let held = if over { Held::Joins } else { Held::Rests };
+        let art = (&item.art, item.kind == LibraryKind::Artist, item_icon(&item));
+        let sign = if already { Icon::Check } else { Icon::Plus };
+        self.drag_plate(ctx, (p, PLATE_GRIP, false), held, art, item_title(&item.uri, &item.name), (&status, sign, already))
+    }
+    /// The plate with what is dragged, in the hand at `p` that took it at the point `hold`. It is made of what
+    /// the menus of the version are made of, and has the color of what letting go does. `known` is what the
+    /// library has already.
+    fn drag_plate(&mut self, ctx: &mut Context, (p, hold, small): (Vec2, Vec2, bool), held: Held, (art, round, fallback): (&ImageSet, bool, Icon), name: &str, (status, sign, known): (&str, Icon, bool)) {
+        ctx.cursor = rust_glass::context::Cursor::Grabbing;
+        let s = ctx.screen;
+        let since = self.v.drag_since.get_or_insert(ctx.time).to_bits();
+        let mut toward = |what: &str, on: bool| ctx.animate_bool(Id::new((what, since)), on, Tuning::SNAP).clamp(0., 1.);
+        let lift = toward("drag-lift", true);
+        let (tile, signed) = (toward("drag-small", small), toward("drag-signed", held != Held::Rests));
+        let out = toward("drag-out", !s.contains(p));
+        let (whole, h) = (PLATE.x.min((s.width() - 16.).max(140.)), PLATE.y);
+        let w = lerp(whole, h + 34. * signed, tile);
+        // It starts out where the row is. A row is longer than the plate, which comes into the hand then.
+        let near = vec2(hold.x.clamp(14., whole - 14.), hold.y.clamp(10., h - 10.));
+        let a = plate_at(p, hold.lerp(near, lift).lerp(PLATE_CORNER, tile), vec2(w, h), s, out);
+        let layer = ctx.layer(Id::new("library-drag-preview"), Order::Tooltip);
+        let mut ui = Ui::new(ctx, layer, Id::new("library-drag-preview"), a);
+        let color = held.color(ui.ctx.negative());
+        let corner = match css::skin() {
+            Skin::Glass => self.look.radius.min(h * 0.5),
+            Skin::Spotify => css::active().radius.map_or(6., |r| r.min(16.)),
+            Skin::Apple => 12.,
         };
-        ui.painter().icon(vec2(a.right() - 22., a.center().y), 16., ic, ic_color);
+        // Only glass is colored itself. The other two have plain plates with a colored sign.
+        let liquid = css::skin() == Skin::Glass;
+        let m = Material { tint: color.filter(|_| liquid).map(glass_tint), ..ui.ctx.theme.thick.over_text() };
+        let mut g = Glass::new(a, Corner::Radius(corner), m);
+        ui.ctx.prepare_glass(Id::new("library-drag-glass"), &mut g, false);
+        ui.painter().glass(&g);
+        self.cover(&mut ui, sub(a, 9., 9., 38., 38.), art, round, fallback);
+        let quiet = if known { accent_color() } else { MUTED };
+        let (opacity, clip) = (ui.opacity, ui.clip);
+        ui.opacity = opacity * (1. - 1.6 * tile).max(0.);
+        ui.clip = clip.intersect(a);
+        text(&mut ui, sub(a, PLATE_TEXT, 9., whole - 92., 20.), name, 13.5, Weight::Semibold, WHITE);
+        // On colored glass its own color would be hard to read, and so would a dark one on a plate of Spotify.
+        let words = color.map_or(quiet, |c| match css::skin() {
+            Skin::Glass => c.lerp(WHITE, 0.55),
+            Skin::Spotify if c.luma() < 0.5 => c.lerp(WHITE, 0.35),
+            _ => c,
+        });
+        text(&mut ui, sub(a, PLATE_TEXT, 29., whole - 92., 18.), status, 12., Weight::Regular, words);
+        ui.clip = clip;
+        ui.opacity = opacity * lerp(1., signed, tile);
+        let at = vec2(a.right() - 22., a.center().y);
+        match color.filter(|_| !liquid) {
+            Some(c) => {
+                ui.painter().fill(Rect::from_center_size(at, Vec2::splat(22.)), Corner::Capsule, c);
+                let ink = if css::apple() && c.luma() < 0.6 { always_white(ui.ctx) } else { ink_color() };
+                ui.painter().icon(at, 13., sign, ink)
+            }
+            None => ui.painter().icon(at, 16., sign, words),
+        }
     }
     /// The library column: the places, everything saved, and the settings.
     pub fn shelf(&mut self, ui: &mut Ui) {
@@ -516,7 +747,11 @@ impl Desk {
         let round = self.nested(8., PLACE);
         ui.painter().fill(mark, round, accent_color().fade(0.16 * shown));
         for (n, (i, label, route)) in self.places().into_iter().enumerate().take(6).skip(1) {
-            if place(ui, sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE), round, i, label, at == Some(n)) {
+            let b = sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE);
+            if label == "Liked Songs" {
+                self.song_target(ui, b, round, &loved());
+            }
+            if place(ui, b, round, i, label, at == Some(n)) {
                 self.visit(route)
             }
         }
@@ -737,6 +972,7 @@ impl Desk {
         let flat = css::spotify();
         let round = if flat { 6. } else { self.nested(8., PLACE) };
         ui.painter().fill(c, round, Color::white(0.14 * t + 0.07 * h * (1. - t)));
+        self.song_target(ui, c, round, i);
         let color = if plays { accent_color() } else { WHITE };
         let line = item_line(i);
         match shape {
@@ -832,6 +1068,9 @@ impl Desk {
         };
         let mut y = 12.;
         for (n, (i, label, route)) in self.places().into_iter().enumerate().skip(1) {
+            if label == "Liked Songs" {
+                self.song_target(ui, sub(a, a.width() * 0.5 - 22., y, 44., 34.), round, &loved());
+            }
             if line(ui, y, i, label, at == Some(n)) {
                 self.visit(route)
             }
@@ -890,6 +1129,7 @@ impl Desk {
             let z = b.width();
             let i = &items[n];
             if i.kind != LibraryKind::Folder {
+                self.song_target(ui, b.expand(4.), 10., i);
                 self.tile(ui, ("tile", &i.uri), b, &item_card(i), Menu::library_item(i));
                 continue;
             }
@@ -1127,6 +1367,7 @@ impl Desk {
         // Only rows in view are laid out, so three thousand cost the same as twenty.
         let first = ((ui.clip.top() - area.top()) / step).floor().max(0.) as usize;
         let last = (((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize).min(n);
+        let opacity = ui.opacity;
         for i in first..last {
             let src = list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
             let Some(t) = ts.get(src) else { continue };
@@ -1141,8 +1382,11 @@ impl Desk {
                 item_title(&t.uri, &t.title)
             };
             let (r, _) = hit(ui, id, b, name);
+            let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
+            let carried = self.carry_song(ui, &r, &list, src, from);
+            ui.opacity = opacity * if carried { 0.5 } else { 1. };
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
-            let inside = r.hovered || self.over(ui, b) || menu_open;
+            let inside = ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu_open;
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
             let on = self.current(&t.uri);
             let pickable = offline::can_download(t);
@@ -1245,7 +1489,7 @@ impl Desk {
             ui.opacity = old;
             if dots || on_album || r.secondary_clicked && !on_artist {
                 self.popup(ui.ctx, Menu::track(t.clone(), source))
-            } else if r.clicked() {
+            } else if r.clicked() && !carried {
                 let mods = ui.ctx.input.modifiers;
                 if choosing {
                     if pickable {
@@ -1273,6 +1517,7 @@ impl Desk {
                 }
             }
         }
+        ui.opacity = opacity
     }
     pub fn files(&mut self, ui: &mut Ui, ts: &[Track]) {
         ui.spacing = 0.;
@@ -2398,6 +2643,10 @@ impl Desk {
         }
     }
 }
+/// Liked Songs as an entry of the library, for the places above it.
+fn loved() -> LibraryItem {
+    LibraryItem { kind: LibraryKind::LikedSongs, ..Default::default() }
+}
 /// One line of the places. `label` is not translated yet.
 fn place(ui: &mut Ui, a: Rect, round: f32, i: Icon, label: &'static str, on: bool) -> bool {
     place_moved(ui, a, round, i, label, on, (true, 0., 1.))
@@ -2587,5 +2836,63 @@ mod tests {
         assert_eq!(names(LibrarySort::Added), ["Liked Songs", "Night Ferry", "Mix", "Coast", "ember", "Trips"]);
         assert_eq!(names(LibrarySort::Name), ["Coast", "ember", "Liked Songs", "Mix", "Night Ferry", "Trips"]);
         assert_eq!(names(LibrarySort::Creator), ["Liked Songs", "Mix", "Night Ferry", "ember", "Coast", "Trips"], "a generated name is no creator");
+    }
+    #[test]
+    fn what_is_dragged_has_the_colors_of_the_theme() {
+        let far = |a: Color, b: Color| (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs());
+        let mut seen = Vec::new();
+        for skin in [Skin::Glass, Skin::Spotify, Skin::Apple] {
+            css::set_skin(skin);
+            for accent in [None, Some(0xffa6c9), Some(0xff9b6a), Some(0xebbcba), Some(0xff3b48), Some(0xffffff)] {
+                css::set_theme(css::CustomTheme { accent: accent.map(Color::hex), ..Default::default() }, false);
+                let (joins, leaves) = (Held::Joins.color(false).unwrap(), Held::Leaves.color(false).unwrap());
+                assert!(Held::Rests.color(false).is_none() && far(joins, leaves) > 0.2, "{skin:?} {accent:x?}");
+                assert!(accent.is_none_or(|a| joins == Color::hex(a)), "{skin:?} {accent:x?}");
+                if accent.is_none() {
+                    seen.extend([joins, leaves])
+                }
+            }
+        }
+        css::set_theme(Default::default(), false);
+        css::set_skin(Skin::Glass);
+        for (n, a) in seen.iter().enumerate() {
+            assert!(seen[..n].iter().all(|b| a != b), "no version has a color of another")
+        }
+    }
+    #[test]
+    fn what_is_dragged_stays_in_the_hand() {
+        let (s, size) = (rect(0., 0., 800., 600.), PLATE);
+        for hold in [PLATE_GRIP, PLATE_CORNER, vec2(14., 10.), vec2(222., 46.)] {
+            for p in [vec2(1., 1.), vec2(400., 300.), vec2(799., 599.)] {
+                let a = plate_at(p, hold, size, s, 0.);
+                assert!(a.contains(p) && (p - a.min - hold).length() < 0.01, "{p:?} {hold:?}");
+            }
+            for p in [vec2(-90., 300.), vec2(900., 300.), vec2(400., 700.)] {
+                let a = plate_at(p, hold, size, s, 1.);
+                assert!(a.left() >= 8. && a.right() <= 792. && a.bottom() <= 592., "{p:?}: what it does is seen in the window");
+            }
+        }
+    }
+    #[test]
+    fn dragged_songs_join_own_playlists_and_leave_only_those() {
+        let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+        let carried = |uris: &[&str], list: &str, rows: &[&str]| Carried { hold: PLATE_GRIP, tracks: uris.iter().map(|u| song(u)).collect(), list: list.into(), rows: rows.iter().map(|r| r.to_string()).collect() };
+        let list = |uri: &str, by: &str| LibraryItem { uri: uri.into(), kind: LibraryKind::Playlist, subtitle: by.into(), ..Default::default() };
+        let (here, other, theirs) = (list("spotify:playlist:here", "You"), list("spotify:playlist:other", "You"), list("spotify:playlist:theirs", "Spotify"));
+
+        let own = carried(&["spotify:track:a"], &here.uri, &["uid"]);
+        assert!(own.joins(&other).is_some() && own.joins(&loved()).is_some());
+        assert!(own.joins(&here).is_none(), "it is there already");
+        assert!(own.joins(&theirs).is_none(), "not the listener's");
+        assert!(own.joins(&LibraryItem { kind: LibraryKind::Folder, ..Default::default() }).is_none());
+        assert_eq!(own.leaves(), Some(tr("Remove from playlist")));
+
+        assert!(carried(&["spotify:track:a"], &theirs.uri, &[]).leaves().is_none(), "nothing leaves the list of somebody else");
+        let local = carried(&["spotify:local:a"], &here.uri, &["uid"]);
+        assert!(local.joins(&other).is_none() && local.leaves().is_some(), "a file cannot be added, but taken out");
+
+        let two = carried(&["spotify:track:a", "spotify:track:b"], LIKED, &[]);
+        assert!(two.joins(&other).is_some() && two.joins(&loved()).is_none() && two.leaves().is_none(), "songs are liked one at a time");
+        assert_eq!(carried(&["spotify:track:a"], LIKED, &[]).leaves(), Some(tr("Remove from Liked Songs")));
     }
 }

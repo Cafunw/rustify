@@ -197,6 +197,8 @@ impl Desk {
     fn begin(&mut self, ctx: &mut Context) -> bool {
         self.v.right_targets.clear();
         self.v.library_drop_over = false;
+        self.v.song_drop = None;
+        self.v.drag_in_library = false;
         let show_news = self.news.as_ref().is_some_and(|news| {
             news.visible()
                 || (matches!(self.route, Route::Home(_))

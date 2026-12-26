@@ -16,6 +16,8 @@ const BAR: f32 = 80.;
 /// From the edge of the page panel to what is on it.
 pub const SIDE: f32 = 24.;
 const BLACK: Color = Color::hex(0);
+/// Of what cannot be undone, as the desktop app has it.
+pub const RED: Color = Color::hex(0xf3727f);
 /// The buttons next to the search: how large they are, the space between them, their pictures, and where
 /// a name begins.
 const PLACE: f32 = 48.;

@@ -44,6 +44,8 @@ pub mod context;
 pub mod geometry;
 pub(crate) mod gpu;
 mod raster;
+#[cfg(any(windows, test))]
+mod hand;
 pub mod headless;
 pub mod icon;
 pub mod input;

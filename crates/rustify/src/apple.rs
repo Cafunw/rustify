@@ -4,7 +4,7 @@
 //! look at [`css::apple`] where they differ.
 use super::*;
 use changes::Change;
-use library::Rows;
+use library::{Rows, PLATE_ART, PLATE_TEXT};
 use menus::Menu;
 use pages::{is_liked, Head};
 use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position};
@@ -18,6 +18,17 @@ pub const BLUE_LIGHT: Color = Color::hex(0x0088ff);
 const PICKED: [Color; 2] = [Color::hex(0x0059d1), Color::hex(0x0064e1)];
 pub fn picked_color(bright: bool) -> Color {
     PICKED[bright as usize]
+}
+/// The red of macOS in a dark window and in a light one.
+pub const RED: [Color; 2] = [Color::hex(0xff453a), Color::hex(0xff3b30)];
+/// Behind the playlist that takes the songs held over it: the color of a picked entry, or that of a theme
+/// with an accent of its own, as dark as white text on it needs.
+pub fn drop_color(bright: bool) -> Color {
+    let accent = accent_color();
+    if accent == BLUE || accent == BLUE_LIGHT {
+        return picked_color(bright);
+    }
+    accent.lerp(Color::BLACK, (1. - 0.4 / accent.luma().max(0.01)).max(0.))
 }
 /// The page where no cover lends it a color.
 pub const PAGE: Color = Color::hex(0x1f1f1f);
@@ -1236,17 +1247,20 @@ impl Desk {
     /// An entry of the sidebar. While `list` plays it has a mark at the end, which the name leaves room
     /// for.
     #[allow(clippy::too_many_arguments)]
-    fn side_line(&mut self, ui: &mut Ui, key: impl Hash, i: Icon, face: Option<&ImageSet>, label: &str, on: bool, list: Option<&str>) -> (Response, Rect) {
+    fn side_line(&mut self, ui: &mut Ui, key: impl Hash, i: Icon, face: Option<&ImageSet>, label: &str, on: bool, list: Option<&str>, item: Option<&LibraryItem>) -> (Response, Rect) {
         let a = row(ui, LINE);
         let b = a.shrink2(vec2(10., 0.));
         // Only the page that is open has a mark, as in Music. The pointer leaves none.
         let (r, _) = hit(ui, key, b, label);
         let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
         ui.painter().fill(b, 8., Color::white(0.13 * t));
+        // While it takes a song it is filled like a line that is picked, and white as well.
+        let takes = item.is_some_and(|i| self.song_target(ui, b, 8., i));
+        let negative = if takes { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
         let at = vec2(a.left() + 38., a.center().y);
         match face {
             Some(art) => self.cover(ui, Rect::from_center_size(at, Vec2::splat(22.)), art, true, i),
-            None => ui.painter().icon(at, side_icon(i), i, accent_color()),
+            None => ui.painter().icon(at, side_icon(i), i, if takes { Color::WHITE } else { accent_color() }),
         }
         // A song that plays on its own comes from no list, and neither do the entries that are pages.
         let plays = list.is_some_and(|l| !l.is_empty() && self.audio.is_context_active(l));
@@ -1260,6 +1274,7 @@ impl Desk {
         if plays {
             bars(ui, vec2(b.right() - 14., b.center().y), 11., self.audio.is_on())
         }
+        ui.ctx.set_negative(negative);
         (r, b)
     }
     fn side_head(&mut self, ui: &mut Ui, label: &str) -> Rect {
@@ -1359,7 +1374,8 @@ impl Desk {
                 row(ui, LINE);
                 return;
             }
-            if self.side_line(ui, (group, &e.key), e.icon, e.face.as_ref(), &e.label, e.on, e.list.as_deref()).0.clicked() {
+            let item = e.item.as_ref().and_then(|(all, at)| all.get(*at));
+            if self.side_line(ui, (group, &e.key), e.icon, e.face.as_ref(), &e.label, e.on, e.list.as_deref(), item).0.clicked() {
                 clicked = Some(e.key.clone())
             }
         });
@@ -1458,7 +1474,7 @@ impl Desk {
         if shown {
             const ALL_LISTS: &str = "All playlists";
             if !self.extra.side_hidden.iter().any(|h| h.key == ALL_LISTS) {
-                let (r, b) = self.side_line(ui, ALL_LISTS, Icon::GridOutline, None, tr(ALL_LISTS), place == Some(Place::Playlists), None);
+                let (r, b) = self.side_line(ui, ALL_LISTS, Icon::GridOutline, None, tr(ALL_LISTS), place == Some(Place::Playlists), None, None);
                 if r.clicked() {
                     open(20, Some((Place::Playlists.route(), 0)))
                 }
@@ -3331,6 +3347,7 @@ impl Desk {
         let even = discs.is_empty();
         let first = if even { ((ui.clip.top() - area.top()) / h).floor().max(0.) as usize } else { 0 };
         let last = if even { (((ui.clip.bottom() - area.top()) / h).ceil().max(0.) as usize).min(n) } else { n };
+        let opacity = ui.opacity;
         for i in first..last {
             let src = place(i);
             let Some(t) = ts.get(src) else { continue };
@@ -3349,8 +3366,11 @@ impl Desk {
             self.v.right_targets.push((b, pressed.clone()));
             let name = if t.title.is_empty() { tr("Untitled") } else { item_title(&t.uri, &t.title) };
             let (r, _) = hit(ui, id, b, name);
+            let carried = self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
+            ui.opacity = opacity * if carried { 0.5 } else { 1. };
             let menu = matches!(&self.v.menu, Some(Menu::Song(song, _) | Menu::Short(song, _)) if song.uri == t.uri);
-            let hover = ui.ctx.animate_bool(id.with("inside"), r.hovered || self.over(ui, b) || menu, Tuning::SNAP).clamp(0., 1.);
+            let inside = ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu;
+            let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);
             let on = self.current(&t.uri);
             let pickable = offline::can_download(t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
@@ -3483,7 +3503,7 @@ impl Desk {
             if dots || r.secondary_clicked && !on_artist && !on_name {
                 // The button of the line has all there is.
                 self.popup(ui.ctx, if dots { Menu::track(t.clone(), source) } else { pressed })
-            } else if twice || r.clicked() {
+            } else if (twice || r.clicked()) && !carried {
                 let keys = ui.ctx.input.modifiers;
                 let marks = choosing || (keys.command || keys.ctrl || keys.shift) && pickable;
                 if !marks && !twice && r.released && !on_button {
@@ -3512,6 +3532,7 @@ impl Desk {
                 }
             }
         }
+        ui.opacity = opacity
     }
 
     // ----- home, radio and the library -----

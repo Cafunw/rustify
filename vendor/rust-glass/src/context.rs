@@ -91,6 +91,8 @@ pub enum Cursor {
     Text,
     /// For things that can be dragged.
     Grab,
+    /// A closed hand, for something that is held right now.
+    Grabbing,
     /// A horizontal resize arrow.
     ResizeHorizontal,
     /// A vertical resize arrow.
@@ -1058,6 +1060,14 @@ impl Context {
     /// Returns `true` while any widget is being pressed or dragged.
     pub fn any_active(&self) -> bool {
         self.active.is_some()
+    }
+    /// Whether a widget of `layer` that lies in `rect` is held, such as a row
+    /// or one of the links on it.
+    pub fn holds_in(&self, rect: Rect, layer: usize) -> bool {
+        let area = rect.expand(0.5);
+        let inside = |r: Rect| area.contains(r.min) && area.contains(r.max);
+        // The press found its widget among those of the last frame.
+        self.input.down && self.prev_hits.iter().any(|h| Some(h.id) == self.active && h.layer == layer && inside(h.rect))
     }
     /// Returns the order of the layer with the widget that takes a press at the
     /// pointer, or `None` if a press there does nothing. Call it at the end of

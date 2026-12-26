@@ -12,18 +12,19 @@ pub enum Change {
     Public(String, bool),
     Delete(String),
     Add(String, Arc<[Track]>),
-    Remove(String, String),
+    /// Rows of a playlist, by their ids.
+    Remove(String, Vec<String>),
     Move(String, String, Position),
     Place(String, Root),
 }
 use Change::*;
 /// Spotify takes no more songs for a playlist in one request.
-const ADD_AT_ONCE: usize = 100;
+const AT_ONCE: usize = 100;
 pub struct Undo {
     pages: Pages,
     keys: Vec<Route>,
     delete: Option<String>,
-    message: &'static str,
+    pub message: &'static str,
     membership: Option<(String, bool)>,
     liked: Option<(String, bool)>,
 }
@@ -100,11 +101,15 @@ impl Change {
             Delete(u) => actions::delete_playlist(a, user, &u).await?,
             Add(u, ts) => {
                 let uris: Vec<String> = ts.iter().map(|t| t.uri.clone()).collect();
-                for part in uris.chunks(ADD_AT_ONCE) {
+                for part in uris.chunks(AT_ONCE) {
                     actions::add_to_playlist(a, &u, part, Position::Bottom, None).await?
                 }
             }
-            Remove(u, id) => actions::remove_from_playlist(a, &u, &[id]).await?,
+            Remove(u, ids) => {
+                for part in ids.chunks(AT_ONCE) {
+                    actions::remove_from_playlist(a, &u, part).await?
+                }
+            }
             Move(u, id, pos) => actions::move_playlist_items(a, &u, &[id], pos).await?,
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
         }
@@ -197,26 +202,30 @@ impl Change {
                             l.uids.push(String::new())
                         }
                     }
-                    Remove(_, id) | Move(_, id, _)
-                        if !id.is_empty() && l.uids.len() == l.tracks.len() =>
-                    {
+                    Remove(_, ids) if l.uids.len() == l.tracks.len() => {
+                        for id in ids.iter().filter(|id| !id.is_empty()) {
+                            if let Some(i) = l.uids.iter().position(|x| x == id) {
+                                l.tracks.remove(i);
+                                l.uids.remove(i);
+                            }
+                        }
+                    }
+                    Move(_, id, pos) if !id.is_empty() && l.uids.len() == l.tracks.len() => {
                         if let Some(i) = l.uids.iter().position(|x| x == id) {
                             let t = l.tracks.remove(i);
                             let uid = l.uids.remove(i);
-                            if let Move(_, _, pos) = self {
-                                let dest = match pos {
-                                    Position::Top => 0,
-                                    Position::Bottom => l.uids.len(),
-                                    Position::BeforeUid(k) => {
-                                        l.uids.iter().position(|x| x == k).unwrap_or(i)
-                                    }
-                                    Position::AfterUid(k) => {
-                                        l.uids.iter().position(|x| x == k).map_or(i, |j| j + 1)
-                                    }
-                                };
-                                l.tracks.insert(dest, t);
-                                l.uids.insert(dest, uid)
-                            }
+                            let dest = match pos {
+                                Position::Top => 0,
+                                Position::Bottom => l.uids.len(),
+                                Position::BeforeUid(k) => {
+                                    l.uids.iter().position(|x| x == k).unwrap_or(i)
+                                }
+                                Position::AfterUid(k) => {
+                                    l.uids.iter().position(|x| x == k).map_or(i, |j| j + 1)
+                                }
+                            };
+                            l.tracks.insert(dest, t);
+                            l.uids.insert(dest, uid)
                         }
                     }
                     _ => (),
@@ -387,9 +396,14 @@ mod tests {
             ..Default::default()
         });
         Move("p".into(), "a".into(), Position::AfterUid("b".into())).preview(&mut p, false);
-        Remove("p".into(), "c".into()).preview(&mut p, false);
-        let Page::List(l) = p else { panic!() };
+        Remove("p".into(), vec!["c".into()]).preview(&mut p, false);
+        let Page::List(l) = &p else { panic!() };
         assert_eq!(l.uids, ["b", "a"]);
         assert_eq!(l.total_tracks, 2);
+        // A row that is gone already does not take another one with it.
+        Remove("p".into(), vec!["a".into(), "c".into(), String::new()]).preview(&mut p, false);
+        let Page::List(l) = p else { panic!() };
+        assert_eq!(l.uids, ["b"]);
+        assert_eq!(l.total_tracks, 1);
     }
 }

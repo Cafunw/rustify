@@ -13,7 +13,7 @@ use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::Theme as WinitTheme;
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, CustomCursor, Window, WindowId};
 
 use crate::clipboard::Clipboard;
 use crate::color::Color;
@@ -268,6 +268,18 @@ pub(crate) fn run_ui(
     }
 }
 
+/// The closed hand for the display `window` is on. Only Windows needs one.
+#[cfg(windows)]
+fn hand(el: &ActiveEventLoop, window: &Window) -> Option<CustomCursor> {
+    let (pixels, n, [x, y]) = crate::hand::picture(window.scale_factor() as f32);
+    let picture = CustomCursor::from_rgba(pixels, n, n, x, y).inspect_err(|e| log::warn!("no hand to hold things with: {e}"));
+    picture.ok().map(|p| el.create_custom_cursor(p))
+}
+#[cfg(not(windows))]
+fn hand(_: &ActiveEventLoop, _: &Window) -> Option<CustomCursor> {
+    None
+}
+
 struct Live {
     window: Arc<Window>,
     gpu: Gpu,
@@ -278,6 +290,8 @@ struct Live {
     /// Radius of the window corners in points, 0 for a surface without alpha.
     corner: f32,
     cursor: Cursor,
+    /// What [`Cursor::Grabbing`] looks like where the system has nothing for it.
+    hand: Option<CustomCursor>,
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
@@ -551,7 +565,8 @@ impl<A: App> Host<A> {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
         let Graphics { gpu, surface, config, renderer, raster, corner } = self.graphics(&window)?;
-        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None })
+        let hand = hand(el, &window);
+        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, hand, access, ime: None })
     }
 
     fn graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
@@ -632,7 +647,7 @@ impl<A: App> Host<A> {
     /// made with it. A driver that restarts takes a moment, so this tries for some seconds.
     fn restore(&mut self) -> bool {
         let Some(live) = self.live.take() else { return false };
-        let Live { window, access, gpu, surface, renderer, cursor, ime, .. } = live;
+        let Live { window, access, gpu, surface, renderer, cursor, hand, ime, .. } = live;
         // The window takes a new surface only when the old one is gone.
         drop((renderer, surface));
         // Overlays such as RivaTuner go on using the queue they saw first, and crash without it.
@@ -649,7 +664,7 @@ impl<A: App> Host<A> {
         }
         match made {
             Ok(Graphics { gpu, surface, config, renderer, raster, corner }) => {
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, access, ime });
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, hand, access, ime });
                 self.ctx.forget_drawing();
                 self.app.sleep(&mut self.ctx);
                 self.app.awake(&mut self.ctx);
@@ -764,7 +779,8 @@ impl<A: App> Host<A> {
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, renderer, .. } = p;
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None });
+                let hand = hand(el, &window);
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, hand, access, ime: None });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -935,17 +951,23 @@ impl<A: App> Host<A> {
 
         if live.cursor != self.ctx.cursor {
             live.cursor = self.ctx.cursor;
-            live.window.set_cursor(match live.cursor {
+            let icon = match live.cursor {
                 Cursor::Default => CursorIcon::Default,
                 Cursor::Pointer => CursorIcon::Pointer,
                 Cursor::Text => CursorIcon::Text,
                 Cursor::Grab => CursorIcon::Default,
+                Cursor::Grabbing if cfg!(windows) => CursorIcon::Default,
+                Cursor::Grabbing => CursorIcon::Grabbing,
                 Cursor::ResizeHorizontal => CursorIcon::EwResize,
                 Cursor::ResizeVertical => CursorIcon::NsResize,
                 Cursor::ResizeNwSe => CursorIcon::NwseResize,
                 Cursor::ResizeNeSw => CursorIcon::NeswResize,
                 Cursor::NotAllowed => CursorIcon::NotAllowed,
-            });
+            };
+            match live.hand.clone().filter(|_| live.cursor == Cursor::Grabbing) {
+                Some(hand) => live.window.set_cursor(hand),
+                None => live.window.set_cursor(icon),
+            }
         }
         self.was_animating = self.ctx.wants_repaint();
         self.redraw |= self.was_animating;
@@ -1219,6 +1241,9 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
+            if matches!(ev, WindowEvent::ScaleFactorChanged { .. }) {
+                l.hand = hand(el, &l.window)
+            }
         }
         let ppp = self.live.as_ref().map_or(1.0, |l| {
             let (size, scale) = (l.window.inner_size(), l.window.scale_factor());

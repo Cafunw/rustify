@@ -940,7 +940,7 @@ impl Desk {
                                 add(Entry::new(
                                     Icon::Trash,
                                     tr("Remove from playlist"),
-                                    Do::Change(Change::Remove(u.clone(), id.clone())),
+                                    Do::Change(Change::Remove(u.clone(), vec![id.clone()])),
                                 )
                                 .danger())
                             }

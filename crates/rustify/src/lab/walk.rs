@@ -5096,6 +5096,228 @@ async fn a_card_is_dragged_to_the_library() {
     }
     css::set_skin(Skin::Glass);
 }
+/// A song is dragged from its list to a playlist of the listener, and out of the window to leave the one it is in.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_is_dragged_to_a_playlist_and_out_of_the_window() {
+    /// The titles of the open page.
+    fn songs(w: &mut Walk) -> Vec<String> {
+        let route = w.desk().route.clone();
+        match w.desk().pages.get(&route).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.tracks.iter().map(|t| t.title.clone()).collect(),
+            _ => panic!("no list"),
+        }
+    }
+    fn hold(w: &mut Walk, from: Vec2, to: Vec2) {
+        w.at(from);
+        w.events(&[E::PointerDown]);
+        for n in 1..=16 {
+            w.at(from + (to - from) * (n as f32 / 16.));
+        }
+        w.frames(30);
+    }
+    /// What is about to be written to Spotify.
+    fn message(w: &mut Walk) -> Option<&'static str> {
+        w.desk().pending.as_ref().map(|p| p.message)
+    }
+    /// The made-up Spotify refuses all changes, and they are taken back.
+    async fn refused(w: &mut Walk) {
+        let start = Instant::now();
+        while message(w).is_some() {
+            assert!(start.elapsed().as_secs() < 45, "still pending");
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        w.wait().await;
+    }
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp"), (Skin::Apple, "am")] {
+        for fold in [false, true] {
+            if fold && skin == Skin::Apple {
+                continue;
+            }
+            let mut w = Walk::new(NORMAL).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.desk().extra.compact = fold;
+            // Loaded before, so that the song can be seen there at once.
+            w.go(list("m_road")).await;
+            let kitchen = list("m_kitchen");
+            w.go(kitchen.clone()).await;
+            let before = songs(&mut w);
+            let row = w.top(&before[1]);
+            let entry = w.top("Дорога домой");
+            let shot = |what: &str| format!("68-song-{tag}-{fold}-{what}");
+
+            // On the page nothing takes it, and it does not play either.
+            // It comes off its row, and the hand that took it keeps it.
+            w.at(row);
+            w.events(&[E::PointerDown]);
+            w.at(row + vec2(8., 0.));
+            w.frames(2);
+            w.save(&shot("lift"));
+            for n in 1..=16 {
+                w.at(row + vec2(60., 90.) * (n as f32 / 16.));
+            }
+            w.frames(30);
+            assert!(w.host.ctx.cursor == rust_glass::context::Cursor::Grabbing, "{tag}: a closed hand");
+            w.save(&shot("drag"));
+            w.events(&[E::PointerUp]);
+            w.frames(3);
+            assert!(message(&mut w).is_none() && w.desk().audio.now_playing.is_none(), "{tag}: let go on the page");
+
+            // Neither does the list it is in, nor one of somebody else.
+            for name in ["Kitchen radio", "Rain on the window"] {
+                let Some(p) = w.host.ctx.access_nodes().iter().find(|n| n.label == name && n.rect.right() < 330.).map(|n| n.rect.center()) else { continue };
+                hold(&mut w, row, p);
+                assert!(w.desk().v.song_drop.is_none(), "{tag}: {name} takes it");
+                w.events(&[E::PointerUp]);
+                w.frames(3);
+                assert!(message(&mut w).is_none() && w.desk().route == kitchen, "{tag}: {name}");
+            }
+
+            hold(&mut w, row, entry);
+            w.save(&shot("over"));
+            assert!(w.desk().v.song_drop.is_some(), "{tag}: the playlist takes it");
+            w.events(&[E::PointerUp]);
+            assert_eq!(message(&mut w), Some("Added to playlist"), "{tag}");
+            match w.desk().pages[&list("m_road")].as_ref() {
+                Page::List(l) => assert_eq!(l.tracks.last().map(|t| &t.title), Some(&before[1]), "{tag}: at the end"),
+                _ => panic!("no list"),
+            }
+            assert!(songs(&mut w) == before && w.desk().route == kitchen, "{tag}: it stays where it was");
+            refused(&mut w).await;
+
+            // Just missing the library is not enough to lose a song, and Escape puts it back.
+            let out = vec2(-60., 300.);
+            hold(&mut w, row, vec2(-6., 300.));
+            w.events(&[E::PointerUp]);
+            assert!(message(&mut w).is_none(), "{tag}: at the edge");
+            hold(&mut w, row, out);
+            w.tap(Key::Escape);
+            w.events(&[E::PointerUp]);
+            assert!(message(&mut w).is_none(), "{tag}: put back");
+            // Neither is another window that comes to the front.
+            hold(&mut w, row, out);
+            w.events(&[E::Focus(false)]);
+            w.events(&[E::Focus(true), E::PointerUp]);
+            assert!(message(&mut w).is_none() && songs(&mut w) == before, "{tag}: the window lost the pointer");
+
+            hold(&mut w, row, out);
+            w.save(&shot("out"));
+            w.events(&[E::PointerUp]);
+            assert_eq!(message(&mut w), Some("Removed from playlist"), "{tag}");
+            let mut left = before.clone();
+            left.remove(1);
+            assert_eq!(songs(&mut w), left, "{tag}: only that one is gone");
+            refused(&mut w).await;
+            assert_eq!(songs(&mut w), before, "{tag}: refused, so it is back");
+
+            // Songs that are selected go together.
+            for n in [1, 3] {
+                // The middle of a row is a link to the album, its number is not. The first one that is
+                // selected moves all of them down.
+                let at = w.top(&before[n]);
+                let row = w.host.ctx.access_nodes().iter().find(|x| x.rect.contains(at) && x.label == before[n]).expect("a row").rect;
+                w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() })]);
+                w.press(vec2(row.left() + 20., at.y));
+                w.events(&[E::Modifiers(Modifiers::default())]);
+                w.frames(20);
+            }
+            assert_eq!(w.desk().v.selected_tracks.len(), 2, "{tag}");
+            let row = w.top(&before[1]);
+            hold(&mut w, row, out);
+            w.save(&shot("two"));
+            w.events(&[E::PointerUp]);
+            let mut left = before.clone();
+            left.remove(3);
+            left.remove(1);
+            assert!(songs(&mut w) == left && !w.desk().v.selecting, "{tag}: both are gone");
+            refused(&mut w).await;
+
+            // A list of somebody else keeps its songs.
+            w.go(list("m_rain")).await;
+            let theirs = songs(&mut w);
+            let row = w.top(&theirs[0]);
+            hold(&mut w, row, out);
+            w.events(&[E::PointerUp]);
+            assert!(message(&mut w).is_none() && songs(&mut w) == theirs, "{tag}: not the listener's");
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn dragged_songs_in_glass() {
+    dragged_songs_look_like("liquid-glass", false).await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn dragged_songs_in_spotify() {
+    dragged_songs_look_like("spotify", false).await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn dragged_songs_in_music() {
+    dragged_songs_look_like("apple-music", false).await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn dragged_songs_in_light_music() {
+    dragged_songs_look_like("apple-music", true).await
+}
+/// The plate with a dragged song and the mark on the playlist that takes it, in the version `base` and
+/// the color themes over it.
+async fn dragged_songs_look_like(base: &str, light: bool) {
+    let own = ["nord", "sakura", "ember", "true-black", "dracula", "gruvbox"];
+    let mut w = Walk::new(NORMAL).await;
+    // That loads them.
+    w.go(Route::Themes).await;
+    let mut accents = Vec::new();
+    for own in [None].into_iter().chain(own.map(Some)) {
+        // The light side of Music belongs to the version without other colors.
+        if light && own.is_some() {
+            continue;
+        }
+        w.app.0.use_theme_named(&mut w.host.ctx, base);
+        if let Some(own) = own {
+            w.app.0.use_theme_named(&mut w.host.ctx, own);
+        }
+        w.desk().extra.appearance = if light { Appearance::Light } else { Appearance::Dark };
+        w.go(list("m_kitchen")).await;
+        w.wait().await;
+        assert_eq!(w.desk().extra.theme.as_deref(), own, "{base}");
+        let accent = accent_color().to_hex();
+        assert!(light || !accents.contains(&accent), "{base} {own:?} looks like another theme");
+        accents.push(accent);
+        let Some(Page::List(l)) = w.desk().pages.get_mut(&list("m_kitchen")).map(Arc::make_mut) else { panic!("no list") };
+        let title = l.tracks[1].title.clone();
+        if light {
+            // A page in the color of a cover is dark on that side too.
+            (l.art, l.color) = (Default::default(), None)
+        }
+        w.host.settle(&mut w.app, 1.);
+        assert_eq!(w.desk().v.apple.bright, light, "{base} {own:?}");
+        let (row, entry) = (w.top(&title), w.top("Дорога домой"));
+        for (what, to) in [("rest", row + vec2(60., 90.)), ("over", entry), ("out", vec2(-60., 300.))] {
+            w.at(row);
+            w.events(&[E::PointerDown]);
+            for n in 1..=16 {
+                w.at(row + (to - row) * (n as f32 / 16.));
+            }
+            w.frames(40);
+            w.save(&format!("69-look-{base}{}-{}-{what}", if light { "-light" } else { "" }, own.unwrap_or("usual")));
+            assert_eq!(w.desk().v.song_drop.is_some(), what == "over", "{base} {own:?} {what}");
+            // Escape puts it back, so nothing is changed.
+            w.tap(Key::Escape);
+            w.events(&[E::PointerUp]);
+            w.frames(3);
+            assert!(w.desk().pending.is_none(), "{base} {own:?} {what}");
+        }
+    }
+    w.desk().extra.appearance = Default::default();
+    css::set_theme(Default::default(), false);
+    css::set_backdrop(false, false);
+    css::set_skin(Skin::Glass);
+}
 /// What the other two themes can do with the panel on the right and with cards, in Music.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

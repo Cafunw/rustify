@@ -1036,6 +1036,11 @@ pub struct View {
     /// Where the edge of the library was drawn, whether a dragged item hovers over it, and how far it is dragged.
     pub library_edge: Rect,
     pub library_drop_over: bool,
+    /// What happens to dragged songs that are let go now, when an entry of the library takes them.
+    pub song_drop: Option<&'static str>,
+    /// Whether the pointer is over the library while something is dragged, and since when it is.
+    pub drag_in_library: bool,
+    pub drag_since: Option<f64>,
     pub library_pull: f32,
     /// How wide it was when its edge was pressed.
     pub library_grabbed: f32,

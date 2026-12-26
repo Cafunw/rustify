@@ -382,6 +382,11 @@ pub fn set_colors(colors: ThemeColors) {
     refresh_active();
 }
 
+/// The version of the interface that is drawn.
+pub fn skin() -> Skin {
+    SKIN.get()
+}
+
 /// Whether the Spotify version of the interface is drawn.
 pub fn spotify() -> bool {
     SKIN.get() == Skin::Spotify
