@@ -650,7 +650,7 @@ impl Desk {
         if ui.ctx.take_drop::<Carried>(seen).is_some() {
             self.lands_in(a, "plus");
             self.drop_selection(&songs);
-            self.new_list_of(ui.ctx, songs.tracks)
+            self.new_list_of(ui.ctx, songs.tracks, String::new())
         }
     }
     /// Songs that were dragged together are not selected any more, unless they have to wait for another edit.
@@ -1632,6 +1632,7 @@ impl Desk {
             let b = sub(area, 0., place.y + aside, w, if flat { h } else { h - 2. });
             self.lifted_row(ui, id.with("lifted"), b, if flat { 4. } else { h * 0.24 }, place.lift);
             self.jump_light(ui, i, t, b, if flat { 4. } else { h * 0.24 });
+            self.clip_light(ui, t, b, if flat { 4. } else { h * 0.24 });
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
@@ -2579,6 +2580,8 @@ impl Desk {
         self.shortcut_settings(ui, &q);
         if !searching { group(ui, tr("Other programs")); }
         self.control_settings(ui, &q);
+        if !searching { group(ui, tr(tables::GROUP)); }
+        self.table_settings(ui, &q);
         if !searching { group(ui, tr("Move to another computer")); }
         self.backup_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }

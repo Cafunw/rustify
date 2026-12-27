@@ -3485,6 +3485,7 @@ impl Desk {
             }
             self.lifted_row(ui, id.with("lifted"), b.shrink2(vec2(0., 1.)), 6., way.lift);
             self.jump_light(ui, i, t, b.shrink2(vec2(0., 1.)), 6.);
+            self.clip_light(ui, t, b.shrink2(vec2(0., 1.)), 6.);
             let mid = b.center().y;
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             let short = matches!(list.uri, LIKED | LIKED_SONGS_URI);
@@ -4016,7 +4017,7 @@ impl Desk {
         self.mood_chips(ui);
         let sort = self.playlist_sort_for(&l.uri, true);
         let sorted = match sort.key {
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key => Rc::new(self.song_order(&l.tracks, sort)),
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => Rc::new(self.song_order(&l.tracks, sort)),
             _ => remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort)),
         };
         let order = self.in_mood(&l.tracks, sorted.to_vec());

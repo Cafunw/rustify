@@ -1994,6 +1994,7 @@ impl Desk {
         match ctx.take_toast_action() {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
+            Some(tables::SHOW) => self.show_tables(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2017,6 +2018,8 @@ impl Desk {
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);
+        self.pasted(ctx);
+        self.keep_lists(ctx);
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
         } else {
@@ -2172,6 +2175,7 @@ impl Desk {
                             // A search shows folders too, so any of them can change it.
                             let (library, any) = (r == Route::library(), matches!(r, Route::Library(_)));
                             self.learn_heard(&p);
+                            self.keep_page(&p, None);
                             // The way back to the shelf that it was opened from.
                             let from = match self.pages.get(&r).map(|p| &**p) {
                                 Some(Page::Cards(c)) => c.from.clone(),
@@ -2405,6 +2409,7 @@ impl Desk {
                 }
                 Event::BackupTo(folder) => self.save_backup(folder),
                 Event::Backup(news) => self.backup_news(ctx, news),
+                Event::Care(news) => self.care_news(ctx, news),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }

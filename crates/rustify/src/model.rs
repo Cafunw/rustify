@@ -592,10 +592,12 @@ pub enum PlaylistSort {
     Released,
     Tempo,
     Key,
+    /// In how many of the listener's other playlists it is.
+    Lists,
 }
 impl PlaylistSort {
     pub fn default_desc(self) -> bool {
-        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released)
+        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released | Self::Lists)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -680,6 +682,7 @@ pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
         PlaylistSort::Released => tr("Release date"),
         PlaylistSort::Tempo => tr("BPM"),
         PlaylistSort::Key => tr("Key"),
+        PlaylistSort::Lists => tr("Playlists"),
     }
 }
 #[test]
@@ -736,7 +739,7 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
                 };
             }
             // Nobody knows them from the song alone, see [`Desk::song_order`].
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key => std::cmp::Ordering::Equal,
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => std::cmp::Ordering::Equal,
         };
         if desc {
             cmp.reverse()
@@ -1400,6 +1403,10 @@ pub struct View {
     /// The song that the listener knows of.
     pub song_told: String,
     pub backup: backup::Backup,
+    pub clips: clips::Clips,
+    pub keep: keep::Keep,
+    pub sheet: Option<sheet::Sheet>,
+    pub tables: tables::Tables,
     /// The server for other programs.
     pub api: api::Api,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
@@ -1546,7 +1553,7 @@ pub fn friendly(e: &str) -> &'static str {
 }
 /// Order of the places in the library column. Pages slide in from the side they are on.
 
-fn parse_iso_seconds(s: &str) -> Option<i64> {
+pub fn parse_iso_seconds(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 {
         return None;

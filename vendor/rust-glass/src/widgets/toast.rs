@@ -21,7 +21,7 @@ const EDGE: f32 = 8.0;
 #[derive(Clone, Debug)]
 pub(crate) struct ToastState {
     icon: Option<Icon>,
-    text: String,
+    pub(crate) text: String,
     born: Option<f64>,
     t: Spring,
     y: Spring,

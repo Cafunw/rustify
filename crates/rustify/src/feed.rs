@@ -352,7 +352,7 @@ impl Desk {
         let screen = ctx.screen;
         let w = (screen.width() * 0.85).min(screen.height() * 0.85 * 1.6);
         let need = w / 1.6 * SWIPE;
-        let covered = self.v.menu.is_some() || self.v.credits.is_some() || self.v.cover_view.is_some() || self.v.artist_modal.is_some();
+        let covered = self.v.menu.is_some() || self.v.credits.is_some() || self.v.cover_view.is_some() || self.v.artist_modal.is_some() || self.v.sheet.is_some();
         if !closing {
             self.feed_plays(ctx, &mut f);
             if !covered {

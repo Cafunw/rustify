@@ -187,6 +187,10 @@ pub enum Submenu {
     Order(Sorted),
     /// The link of a song, or a player with it for a page on the web.
     Share(String),
+    /// What looks after the songs of a playlist: its address, its name, and whether it is the listener's own.
+    Tools(String, String, bool),
+    /// The listener's lists that this song is in.
+    Held(Box<Track>),
 }
 /// A line in the menu of orders, and what it changes.
 struct OrderRow {
@@ -212,6 +216,8 @@ enum SubKind {
     Pick(Arc<[Track]>),
     Order(Sorted),
     Share(String),
+    Tools(String, String, bool),
+    Held(Box<Track>),
 }
 
 struct Entry {
@@ -338,6 +344,19 @@ enum Do {
     Change(Change),
     Copy(String),
     Share(String),
+    /// Copies the artist and the title of the song.
+    Names,
+    /// Adds the songs that were copied to this playlist.
+    Paste(String),
+    /// Opens a list at a song, or takes the song out of it.
+    Held(String, keep::Of),
+    /// How this playlist was before: its address and its name.
+    Versions(String, String),
+    /// It becomes a file, or a file becomes a new one.
+    SaveList(String, String),
+    LoadList,
+    /// What can be put right in it.
+    Clean(String, String),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -504,10 +523,10 @@ enum PickAction {
 
 impl Desk {
     /// Asks for the name of a new playlist, which begins with these songs.
-    pub fn new_list_of(&mut self, ctx: &mut Context, tracks: Arc<[Track]>) {
+    pub fn new_list_of(&mut self, ctx: &mut Context, tracks: Arc<[Track]>, name: String) {
         self.v.create_add_track = Some(tracks);
         ctx.set_focus(None);
-        self.popup(ctx, Menu::Edit { uri: String::new(), name: String::new(), desc: String::new(), folder: false })
+        self.popup(ctx, Menu::Edit { uri: String::new(), name, desc: String::new(), folder: false })
     }
     pub fn popup(&mut self, ctx: &mut Context, menu: Menu) {
         if matches!(&menu, Menu::Song(t, _) | Menu::Short(t, _) if t.narration.is_some()) {
@@ -710,6 +729,30 @@ impl Desk {
             },
         );
     }
+    /// The way to the listener's lists that have this song, if there are some.
+    fn held_entry(&self, t: &Track) -> Option<Entry> {
+        let n = self.lists_with(&t.uri).len();
+        let song = t.uri.starts_with("spotify:track:") && (n > 0 || self.lists_missing());
+        let label = if n == 0 { tr("In your playlists").to_owned() } else { i18n::tn("In {count} playlist", "In {count} playlists", n as u64) };
+        song.then(|| Entry::submenu(Icon::NoteList, label, SubKind::Held(Box::new(t.clone()))))
+    }
+    /// What can be done with the songs of the playlist `uri` as a whole.
+    fn tools(&self, uri: &str, name: &str, own: bool) -> Vec<Entry> {
+        let mut list = Vec::new();
+        let n = self.copied();
+        if n > 0 && (own || uri == LIKED) {
+            let label = if n == 1 { tr("Paste song").to_owned() } else { tf("Paste {count} songs", &[("count", &n.to_string())]) };
+            list.push(Entry::new(Icon::Plus, label, Do::Paste(uri.to_owned())))
+        }
+        if own || uri == LIKED {
+            list.push(Entry::new(Icon::Sparkles, tr("Clean up"), Do::Clean(uri.to_owned(), name.to_owned())))
+        }
+        if own {
+            list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
+        }
+        list.push(Entry::new(Icon::Download, tr("Save as a file"), Do::SaveList(uri.to_owned(), name.to_owned())));
+        list
+    }
     fn options(&self, m: &Menu, ctx: &Context) -> Vec<Entry> {
         let mut list = Vec::new();
         match m {
@@ -730,6 +773,7 @@ impl Desk {
                         }),
                     ))
                 }
+                list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider())
             }
             Short(t, by) => {
                 let mut all = self.options(&Song(t.clone(), None), ctx);
@@ -828,6 +872,7 @@ impl Desk {
                             Do::Change(Change::Like(track.clone(), !saved)),
                         ));
                     }
+                    list.extend(self.held_entry(&track));
                     list.push(Entry::new(
                         Icon::Queue,
                         tr("Add to queue"),
@@ -991,6 +1036,9 @@ impl Desk {
                         }
                         .divider(),
                     );
+                    if track.uri.starts_with("spotify:track:") {
+                        list.push(Entry::new(Icon::Copy, tr("Copy artist and title"), Do::Names))
+                    }
                 }
             }
             Artist { uri, name } => {
@@ -1122,6 +1170,9 @@ impl Desk {
                             Do::Change(Change::Save(i.clone(), false)),
                         ))
                     }
+                }
+                if !self.tools(&u, name, own).is_empty() {
+                    list.push(Entry::submenu(Icon::Sliders, tr("Playlist tools"), SubKind::Tools(u.clone(), name.clone(), own)))
                 }
                 if own {
                     list.push(Entry::new(
@@ -1528,8 +1579,22 @@ impl Desk {
                 vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).clamp(236., 380.), h.min((ctx.screen.height() - 24.).max(120.)))
             }
             Submenu::Share(uri) => {
-                let words = share_labels(uri).map(|l| ctx.measure(l, MENU_TEXT, Weight::Medium).x).into_iter().fold(0., f32::max);
-                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * 2. + MENU_PAD * 2. + 2.)
+                let song = uri.starts_with("spotify:track:");
+                let names = song.then(|| tr("Copy artist and title"));
+                let words = share_labels(uri).into_iter().chain(names).map(|l| ctx.measure(l, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
+                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * if song { 3. } else { 2. } + MENU_PAD * 2. + 2.)
+            }
+            Submenu::Tools(uri, name, own) => {
+                let rows = self.tools(uri, name, *own);
+                let words = rows.iter().map(|r| ctx.measure(&r.label, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
+                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * rows.len() as f32 + MENU_PAD * 2. + 2.)
+            }
+            Submenu::Held(t) => {
+                let rows = self.lists_with(&t.uri);
+                let none = if rows.is_empty() || self.lists_missing() { ctx.measure(tr("Looking through your playlists…"), 13.5, Weight::Regular).x } else { 0. };
+                let words = rows.iter().map(|r| ctx.measure(&r.1, MENU_TEXT, Weight::Medium).x).fold(none, f32::max);
+                let tall = ROW_H * rows.len() as f32 + if none > 0. { 54. } else { 0. };
+                vec2((words + MENU_INDENT + 52. + 2. * MENU_PAD).clamp(236., 380.), (tall.min(ROW_H * 9.) + MENU_PAD * 2. + 2.).min((ctx.screen.height() - 24.).max(120.)))
             }
             Submenu::Order(what) => {
                 let rows = self.order_rows(what);
@@ -1572,6 +1637,8 @@ impl Desk {
             (Submenu::Pick(p), SubKind::Pick(t)) => p.tracks.len() == t.len() && p.tracks.iter().zip(t.iter()).all(|(a, b)| a.uri == b.uri),
             (Submenu::Order(a), SubKind::Order(b)) => a == b,
             (Submenu::Share(a), SubKind::Share(b)) => a == b,
+            (Submenu::Tools(a, ..), SubKind::Tools(b, ..)) => a == b,
+            (Submenu::Held(a), SubKind::Held(b)) => a.uri == b.uri,
             _ => false,
         }
     }
@@ -2086,6 +2153,11 @@ impl Desk {
                     SubKind::Pick(t) => (Submenu::Pick(PickState::new(t)), Vec2::ZERO),
                     SubKind::Order(what) => (Submenu::Order(what), Vec2::ZERO),
                     SubKind::Share(uri) => (Submenu::Share(uri), Vec2::ZERO),
+                    SubKind::Tools(uri, name, own) => (Submenu::Tools(uri, name, own), Vec2::ZERO),
+                    SubKind::Held(t) => {
+                        self.hurry_lists(ctx);
+                        (Submenu::Held(t), Vec2::ZERO)
+                    }
                 };
                 let size = if size.x > 0. {
                     size
@@ -2191,7 +2263,7 @@ impl Desk {
                 }
                 PickAction::Create(tracks) => {
                     self.v.submenu = None;
-                    self.new_list_of(ctx, tracks)
+                    self.new_list_of(ctx, tracks, String::new())
                 }
             }
         } else if let Some(Do::Column(..) | Do::UsualColumns(_)) = selected {
@@ -2213,6 +2285,18 @@ impl Desk {
                 Do::Open(r) => self.go(r),
                 Do::Copy(u) => copy(ctx, &u),
                 Do::Share(u) => copy(ctx, &u),
+                Do::Names => {
+                    if let Song(t, _) | Short(t, _) = &m {
+                        self.copy_names(ctx, std::slice::from_ref(t))
+                    }
+                }
+                Do::Paste(u) => self.ask_paste(ctx, u),
+                Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
+                Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
+                Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
+                Do::LoadList => self.ask_list_file(ctx),
+                Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
+                Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx
                     .host_commands
                     .push(rust_glass::context::HostCommand::OpenUrl(u)),
@@ -2454,11 +2538,22 @@ impl Desk {
                     Some(Do::Copy(uri.clone()))
                 } else if submenu_row(ui, "embed", embed, Some(Icon::Copy), false).clicked {
                     Some(Do::Embed(uri.clone()))
+                } else if uri.starts_with("spotify:track:") && submenu_row(ui, "names", tr("Copy artist and title"), Some(Icon::Copy), false).clicked {
+                    Some(Do::Names)
                 } else {
                     None
                 };
                 picked.map(SubAction::Do)
             }
+            Submenu::Tools(uri, name, own) => {
+                for (n, e) in self.tools(uri, name, *own).into_iter().enumerate() {
+                    if submenu_row(ui, ("tool", n), &e.label, e.icon, e.danger).clicked {
+                        return e.action.map(SubAction::Do);
+                    }
+                }
+                None
+            }
+            Submenu::Held(t) => self.held_rows(ui, t).map(|(list, what)| SubAction::Do(Do::Held(list, what))),
             Submenu::Order(what) => {
                 for (n, e) in self.order_rows(what).into_iter().enumerate() {
                     if e.divider {
@@ -2653,10 +2748,11 @@ enum SubAction {
     Pick(PickAction),
 }
 
-struct SubRow {
-    clicked: bool,
+pub struct SubRow {
+    pub clicked: bool,
+    pub area: Rect,
 }
-fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option<Icon>, danger: bool) -> SubRow {
+pub fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option<Icon>, danger: bool) -> SubRow {
     let b = row(ui, ROW_H);
     let (r, h) = hit_line(ui, ("submenu-row", key), b, label);
     let down = press(ui, &r);
@@ -2682,6 +2778,7 @@ fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option
     );
     SubRow {
         clicked: r.clicked(),
+        area: b,
     }
 }
 /// An entry with a mark in front of it while it is on. `n` tells apart two with the same words.
@@ -2698,7 +2795,7 @@ fn mark_row(ui: &mut Ui, n: usize, label: &str, on: bool) -> bool {
     text(ui, sub(b, MENU_INDENT, 0., b.width() - MENU_INDENT - 6., ROW_H), label, MENU_TEXT, Weight::Medium, WHITE);
     r.clicked()
 }
-fn submenu_label_row(ui: &mut Ui, label: &str) {
+pub fn submenu_label_row(ui: &mut Ui, label: &str) {
     let a = row(ui, 54.);
     center(ui, a, label, 13.5, Weight::Regular, MUTED);
 }

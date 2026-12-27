@@ -17,6 +17,10 @@ pub enum RowsAct {
     DownloadTo,
     /// Adds the marked songs to the queue, or the one that the keyboard or the pointer is on.
     Queue,
+    /// Puts links to the same songs on the clipboard.
+    Copy,
+    /// Copies the selected songs and takes them out of the list, if the listener can do that.
+    Cut,
 }
 /// What the bar says about the songs that are selected. It keeps that while it leaves.
 #[derive(Default)]
@@ -107,7 +111,14 @@ impl Desk {
                         }
                     }
                 }
-                RowsAct::Queue => {
+                RowsAct::Cut => {
+                    let marked = self.marked_songs(list);
+                    let goes = leaves(list).is_some();
+                    if !marked.is_empty() && self.copy_songs(ui.ctx, marked, !goes) {
+                        self.remove_selected(list)
+                    }
+                }
+                RowsAct::Queue | RowsAct::Copy => {
                     let marked = self.marked_songs(list);
                     if !marked.is_empty() {
                         self.v.to_queue = marked
@@ -174,15 +185,19 @@ impl Desk {
         let place = list.order.map_or(*i, |o| o.get(*i).copied().unwrap_or(*i));
         list.tracks.get(place).filter(|t| t.uri == *uri).cloned().into_iter().collect()
     }
-    /// Queues what was asked for with [`RowsAct::Queue`], once everything is laid out.
+    /// Queues or copies what was asked for with [`RowsAct::Queue`] or [`RowsAct::Copy`], once everything is laid out.
     pub fn queue_asked(&mut self, ctx: &mut Context) {
-        let Some((_, asked)) = self.v.rows_act.filter(|a| a.0 == RowsAct::Queue) else { return };
+        let Some((act, asked)) = self.v.rows_act.filter(|a| matches!(a.0, RowsAct::Queue | RowsAct::Copy)) else { return };
         let songs = std::mem::take(&mut self.v.to_queue);
         if songs.is_empty() && asked == ctx.frame && !self.v.selected_tracks.is_empty() {
             // Asked by the bar, which comes after the list.
             return ctx.request_repaint();
         }
         self.v.rows_act = None;
+        if act == RowsAct::Copy && !songs.is_empty() {
+            self.copy_songs(ctx, songs, true);
+            return;
+        }
         let targets = &self.v.right_targets;
         let song = |m: &Menu| match m {
             Menu::Song(t, _) | Menu::Short(t, _) => Some((**t).clone()),
@@ -200,6 +215,9 @@ impl Desk {
             targets[if covered { self.v.page_targets } else { 0 }..].iter().rev().find(|(r, _)| r.contains(p))
         });
         match under.and_then(|(r, m)| Some((*r, song(m)?))) {
+            Some((_, t)) if act == RowsAct::Copy => {
+                self.copy_songs(ctx, vec![t], true);
+            }
             Some((r, t)) => self.queue_songs(ctx, vec![t], Some(r)),
             None => ctx.toast(Some(Icon::Info), tr("Point at a song or select some first")),
         }
