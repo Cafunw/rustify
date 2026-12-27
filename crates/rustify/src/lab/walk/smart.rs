@@ -511,14 +511,14 @@ async fn playlists_fill_themselves() {
             w.desk().v.smart.hurry(SAVED);
             looked(&mut w).await;
             w.save(&shot("held"));
-            assert_eq!(w.desk().v.smart.held(SAVED), Some("3 songs go"), "{tag}");
+            assert_eq!(w.desk().v.smart.held(SAVED), Some("3 songs to remove"), "{tag}");
             assert_eq!(uris(&mut w, SAVED).len(), both.len() - 1, "{tag}: nothing was done");
             let show = w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Show: ")).expect("a way to it").rect.center();
             w.press(show);
             found(&mut w).await;
             w.frames(40);
             w.save(&shot("changes"));
-            assert!(says_there(&w, "3 songs go"), "{tag}: {:?}", w.app.0.v.sheet.as_ref().map(|s| s.about()));
+            assert!(says_there(&w, "3 songs to remove"), "{tag}: {:?}", w.app.0.v.sheet.as_ref().map(|s| s.about()));
             // The page behind the window has one too.
             let button = w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Update now").expect("a button").rect.center();
             w.press(button);
