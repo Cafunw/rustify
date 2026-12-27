@@ -548,7 +548,7 @@ async fn playlists_fill_themselves() {
                 }
             }
             assert!(w.desk().extra.smart.is_empty(), "{tag}");
-            w.press(undo_of(&w, "no longer fills"));
+            w.press(undo_of(&w, "no longer updates"));
             w.frames(30);
             assert_eq!(w.desk().extra.smart.len(), 1, "{tag}");
             if small {
