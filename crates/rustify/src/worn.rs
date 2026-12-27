@@ -383,7 +383,7 @@ mod tests {
         let song = Track { uri: "spotify:track:a".into(), duration_ms: 200_000, ..Default::default() };
         let state = |ms: u64| PlayerState { position_ms: ms, duration_ms: 200_000, playing: true, now_playing: Some(song.clone()), ..Default::default() };
         let mut w = Worn { songs: Some(Songs::new()), ..Default::default() };
-        let mut goes = |w: &mut Worn, from: u64, to: u64, t: u64| {
+        let goes = |w: &mut Worn, from: u64, to: u64, t: u64| {
             for s in from..=to {
                 w.follow(&state(s * 1000), Some(&song), at(t + s - from));
             }

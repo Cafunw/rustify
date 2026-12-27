@@ -193,10 +193,12 @@ impl Desk {
         let (means, busy) = self.translation_state(uri, l);
         let chips = [(furigana, tr("Furigana"), !self.extra.no_furigana), (latin, tr("Romanization"), self.extra.lyric_latin), (means, tr("Translation"), self.extra.translate)];
         let mut chips: Vec<_> = chips.into_iter().enumerate().filter(|c| c.1 .0).map(|(n, c)| (n, c.1, ui.ctx.measure(c.1, 12., Weight::Semibold).x + 20., c.2)).collect();
-        let mut taken = chips.iter().map(|c| c.2 + 6.).sum::<f32>();
+        // The button for lines that repeat keeps its size.
+        let round = if l.sync_type != "UNSYNCED" && self.plays_words(uri) { 36. } else { 0. };
+        let mut taken = chips.iter().map(|c| c.2 + 6.).sum::<f32>() + round;
         if taken > a.width() {
             // All of them in a narrow panel. Their words get smaller.
-            let less = a.width() / taken;
+            let less = (a.width() - round) / (taken - round);
             chips.iter_mut().for_each(|c| c.2 = (c.2 + 6.) * less - 6.);
             taken = a.width()
         }
@@ -211,6 +213,9 @@ impl Desk {
                 pressed = Some(n)
             }
             x += w + 6.
+        }
+        if round > 0. {
+            self.lines_chip(ui, sub(a, x + 6., a.height() * 0.5 - 12., round - 6., 24.))
         }
         match pressed {
             Some(0) => self.extra.no_furigana ^= true,
@@ -363,7 +368,9 @@ impl Desk {
             let fade = (b.height() * 0.22).min(size * 2.7);
             // Dots take no room before and after their time.
             let height_at = |n: usize, t: f32| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 + below[n] * t } else { 0. };
-            let height = |n: usize| height_at(n, shown);
+            // Lines that repeat have their buttons below them.
+            let held = if synced && card.is_none() { self.lines_held(ui, id, &song.uri, &laid, b.width() - 16., fresh) } else { None };
+            let height = |n: usize| height_at(n, shown) + held.as_ref().filter(|h| h.last == n).map_or(0., |h| h.room);
             let (lead, tail) = if synced { (if css::apple() { fade * 0.3 } else { (b.height() - size - pad).max(0.) * focus }, (b.height() - height(laid.len() - 1).max(laid.last().unwrap().1)).max(0.) * (1. - focus)) } else { (0., 0.) };
             // On a card the button is over the last lines.
             let (lead, tail) = if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
@@ -401,14 +408,27 @@ impl Desk {
                     scroll_on(ui, "lines", to + by)
                 }
             }
+            if card.is_none() && self.v.lines.touched() {
+                ui.ctx.set(manual, ui.ctx.time + 0.3)
+            }
+            // Close to an end the lines that are being chosen come along.
+            let pull = std::mem::take(&mut self.v.lines.pull);
+            if held.is_some() && pull != 0. {
+                let at = scroll_position(ui, "lines") + vec2(0., pull * 460. * ui.ctx.dt.min(0.05));
+                restore_scroll_offset(ui, "lines", at)
+            }
+            // All of the lines that repeat stay where they are if they can be seen at once.
+            let whole = held.as_ref().filter(|h| h.on).map(|h| (h, (h.first..=h.last).map(height).sum::<f32>() + h.wants - h.room)).filter(|h| h.1 < b.height() * 0.88);
+            let aim = whole.map_or(n, |(h, _)| laid.len() * (h.first + 1) + h.last);
             // The line and the layout it was scrolled to.
             let last = ui.ctx.try_get::<(usize, Id)>(id.with("last")).filter(|l| !fresh && l.1 == metric).map(|l| l.0);
             // While a card grows the line goes along with its middle.
             let grown = card.is_some() && ui.ctx.try_get::<f32>(id.with("height")).is_some_and(|h| h != b.height());
             ui.ctx.set(id.with("height"), b.height());
-            let follow = synced && ui.ctx.time >= resume && (last != Some(n) || resume > 0. || grown);
+            let follow = synced && ui.ctx.time >= resume && (last != Some(aim) || resume > 0. || grown);
             if follow {
-                let y = (lead + (0..n).map(height).sum::<f32>() + (height(n) - b.height()) * focus).max(0.);
+                let (first, tall) = whole.map_or((n, height(n)), |(h, tall)| (h.first, tall));
+                let y = (lead + (0..first).map(height).sum::<f32>() + (tall - b.height()) * focus).max(0.);
                 // The last lines light up where they are.
                 let end = lead + (0..laid.len()).map(height).sum::<f32>() + tail - b.height();
                 let y = if panel { y.min(end.max(0.)) } else { y };
@@ -418,26 +438,48 @@ impl Desk {
                 } else {
                     scroll_to(ui, "lines", vec2(0., y))
                 }
-                ui.ctx.set(id.with("last"), (n, metric));
+                ui.ctx.set(id.with("last"), (aim, metric));
                 ui.ctx.set(manual, 0f64)
             }
             let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
             let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
             let mut wake = |ms: u64| next = Some(next.map_or(ms, |n| n.min(ms)));
+            let mut tools = None;
             // Two bars next to each other, that of the page and one here, are one too many.
             ScrollArea::new().id("lines").speed(motion::speed(Move::Lyrics)).bars(!css::apple()).height(b.height()).fade(if card.is_some() { 6. } else if css::apple() { fade * 0.5 } else { fade }, if card.is_some() { 44. } else { fade }).show(ui, |ui| {
                 ui.spacing = 0.;
                 ui.space(lead);
+                let top = ui.next_pos().y;
+                let lies = loops::Laid {
+                    view: b,
+                    top,
+                    height: &height,
+                    pad,
+                    rows: &laid,
+                    // The words of the chosen lines, as large as they get while they are sung.
+                    wide: held.as_ref().map_or(0., |h| {
+                        let words = laid[h.first..=h.last].iter().filter_map(|r| r.0.line).map(|i| ui.layout_text(&l.lines[i].words, &style).size.x);
+                        words.fold(0., f32::max) * if self.extra.reduce { 1. } else if flat { 1.07 } else if big { 1.12 } else { 1.065 }
+                    }),
+                    side: if centered { 0.5 } else if l.is_rtl { 1. } else { 0. },
+                };
+                let choosing = synced && card.is_none() && self.lines_chosen(ui, &song.uri, &lies, active);
+                let block = held.as_ref().map(|h| self.lines_ground(ui, id, h, &lies, now, song));
+                let drift = held.as_ref().map_or(0., |_| self.lines_drift(ui, size));
                 for (n, (line, full)) in laid.iter().enumerate() {
                     let full = &(full + below[n] * shown);
+                    let (inside, aside) = held.as_ref().map_or((0., 0.), |h| h.sides(n));
                     let on = active == Some(n);
                     let lit = ui.ctx.animate_bool(id.with(("focus", n)), on, motion::tune(Move::Lyrics, Tuning::new(0.42, 0.86))).clamp(0., 1.);
                     let r = row(ui, if line.line.is_some() { *full } else { full * lit });
+                    if let Some(h) = held.as_ref().filter(|h| h.last == n) {
+                        ui.space(h.room)
+                    }
                     // The song went back to the start of this line after a pause.
                     let (list, own, light) = came_back(back, height(active.unwrap_or(0)), size, l.is_rtl);
                     let (own, lit) = if on { (own, lit * light) } else { (Vec2::ZERO, lit) };
-                    let r = r.translate(vec2(0., list));
+                    let r = r.translate(vec2(0., list + drift * inside));
                     if !ui.clip.intersects(&r) {
                         continue;
                     }
@@ -468,7 +510,7 @@ impl Desk {
                             b.left() + 6.
                         },
                         r.center().y,
-                    ) + own;
+                    ) + own + vec2(if css::apple() { 0. } else { (lies.side * -2. + 1.) * 7. * inside }, 0.);
                     let Some(i) = line.line else {
                         if lit > 0.02 {
                             let side = if centered { 0. } else if l.is_rtl { -0.6 } else { 0.6 };
@@ -495,9 +537,16 @@ impl Desk {
                             (false, 0.)
                         } else {
                             let (r, h) = hit(ui, j, vr, text);
-                            (r.clicked(), h)
+                            if r.pressed && synced && self.can_loop(&song.uri) {
+                                self.v.lines.pressed(n, r.pointer)
+                            }
+                            (r.clicked() && !choosing, h)
                         };
                         if pressed && synced {
+                            // A press beside the lines that repeat lets the song go on, from there.
+                            if aside > 0. {
+                                self.end_lines();
+                            }
                             self.seek_active(l.lines[j].start_ms.saturating_add_signed(-(self.extra.offset as i64)));
                             ui.ctx.set(manual, 0.01f64)
                         }
@@ -523,7 +572,10 @@ impl Desk {
                         let origin = vec2(origin.x, vr.center().y);
                         let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
                         let dim = shade(active.is_some_and(|x| n < x), h);
+                        // The lines that repeat can be read as a whole, and the others are quiet meanwhile.
+                        let dim = dim.lerp(Color::white(0.6 + 0.2 * h), inside);
                         let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
+                        let [dim, bright] = [dim, bright].map(|c| c.fade(1. - 0.55 * aside * (1. - 0.6 * h)));
                         // The last letters settle while the next line begins.
                         let sung = synced && mode != LyricMode::Line && (on || lit > 0.01);
                         let top = vr.center().y - height * 0.5;
@@ -551,8 +603,17 @@ impl Desk {
                         }
                     }
                 }
+                if let (Some(h), Some(block)) = (&held, block) {
+                    tools = Some((self.lines_above(ui, id, h, &lies, block, &song.uri), lies.side, block));
+                    if h.on && playing {
+                        wake(if self.extra.reduce { 200 } else { 0 })
+                    }
+                }
                 ui.space(tail);
             });
+            if let (Some(h), Some((y, side, block))) = (&held, tools) {
+                self.lines_bar(ui, h, b, y, side, block, &song.uri)
+            }
             if let Some(ms) = next.filter(|_| synced && playing) {
                 ui.ctx.request_repaint_after(Duration::from_millis(ms.max(if self.extra.eco { 33 } else { 8 })))
             }
