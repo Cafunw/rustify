@@ -12,6 +12,8 @@ const SHOWN: usize = 10;
 const ASKED: usize = 40;
 /// How close to the window they have to be before anybody asks for them.
 const NEAR: f32 = 500.;
+/// How many seconds it takes until somebody who had nothing is asked again.
+const AGAIN: f64 = 180.;
 /// How long a row takes to go, in seconds.
 const GOES: f64 = 0.2;
 
@@ -25,8 +27,9 @@ pub struct Suggest {
     of: (usize, usize, u64, usize),
     rows: Vec<Line>,
     asks: bool,
-    /// The last answer had nothing new.
+    /// The last answer had nothing new, and when that was asked for. It is asked again after a while.
     over: bool,
+    since: f64,
     tall: f32,
     /// Where they begin in the window, and in which frame that was.
     top: (u64, f32),
@@ -141,7 +144,7 @@ impl Desk {
     }
     /// The songs below the playlist `l`, which is one of the listener's.
     pub fn suggestions(&mut self, ui: &mut Ui, l: &PlaylistPage) {
-        if self.extra.no_suggestions || !l.uri.starts_with("spotify:playlist:") || self.v.selecting {
+        if self.extra.no_suggestions || !l.uri.starts_with("spotify:playlist:") {
             return;
         }
         let mut s = std::mem::take(&mut self.v.suggest);
@@ -163,8 +166,8 @@ impl Desk {
         let at = ui.next_pos();
         s.top = (ui.ctx.frame, at.y);
         let near = ui.clip.expand2(vec2(0., NEAR)).contains(vec2(ui.clip.center().x, at.y));
-        if near && !s.asks && !s.over && s.fit.len() < SHOWN {
-            s.asks = true;
+        if near && !s.asks && (!s.over || now - s.since > AGAIN) && s.fit.len() < SHOWN {
+            (s.asks, s.since) = (true, now);
             let last = l.tracks.iter().rev().map(|t| &t.uri).find(|u| u.starts_with("spotify:track:")).cloned();
             let skip = l.tracks.iter().map(|t| &t.uri).chain(s.seen.get(&l.uri).into_iter().flatten()).chain(s.pool.iter().map(|t| &t.uri)).cloned().collect();
             ask(&self.jobs, l.uri.clone(), last, skip)
