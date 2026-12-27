@@ -3465,6 +3465,7 @@ impl Desk {
             }
             self.lifted_row(ui, id.with("lifted"), b.shrink2(vec2(0., 1.)), 6., way.lift);
             self.jump_light(ui, i, t, b.shrink2(vec2(0., 1.)), 6.);
+            self.clip_light(ui, t, b.shrink2(vec2(0., 1.)), 6.);
             let mid = b.center().y;
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             let short = matches!(list.uri, LIKED | LIKED_SONGS_URI);

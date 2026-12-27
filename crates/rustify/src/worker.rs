@@ -87,6 +87,7 @@ pub enum Event {
     /// The folder that the settings are saved to, and how that and loading them went.
     BackupTo(String),
     Backup(backup::News),
+    Care(care::News),
 }
 #[derive(Clone)]
 pub struct Jobs {

@@ -31,6 +31,9 @@ pub enum Action {
     Undo,
     Find,
     SelectAll,
+    Copy,
+    Cut,
+    Paste,
     Remove,
     Like,
     AddToQueue,
@@ -47,7 +50,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 36] = [
+const ACTIONS: [(Action, &str, &str); 39] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -71,6 +74,9 @@ const ACTIONS: [(Action, &str, &str); 36] = [
     (Action::Undo, "Undo", "Ctrl+Z"),
     (Action::Find, "Find in playlist", "Ctrl+F"),
     (Action::SelectAll, "Select all songs", "Ctrl+A"),
+    (Action::Copy, "Copy songs", "Ctrl+C"),
+    (Action::Cut, "Cut songs", "Ctrl+X"),
+    (Action::Paste, "Paste songs", "Ctrl+V"),
     (Action::Remove, "Remove from playlist", "Delete"),
     (Action::Like, "Like this song", "Alt+Shift+B"),
     (Action::AddToQueue, "Add to queue", "Shift+Q"),
@@ -371,8 +377,12 @@ impl Desk {
             Action::GlobalLike => self.like_playing(ctx, false),
             Action::AddToQueue if self.v.menu.is_some() => (),
             Action::AddToQueue => self.ask_rows(ctx, picking::RowsAct::Queue),
-            Action::SelectAll | Action::Remove if self.v.expanded || self.v.menu.is_some() => (),
+            Action::Copy if self.v.menu.is_some() => (),
+            Action::Copy => self.ask_rows(ctx, picking::RowsAct::Copy),
+            Action::SelectAll | Action::Remove | Action::Cut | Action::Paste if self.v.expanded || self.v.menu.is_some() => (),
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
+            Action::Cut => self.ask_rows(ctx, picking::RowsAct::Cut),
+            Action::Paste => self.paste_here(ctx),
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
             Action::ShowPlaying => self.show_playing(ctx),
         }

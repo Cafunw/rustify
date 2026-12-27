@@ -43,7 +43,9 @@ mod verse;
 use rust_glass::winit::window::{Fullscreen, Window};
 #[cfg(any(not(windows), test))]
 mod canvas_codec;
+mod care;
 mod changes;
+mod clips;
 mod landing;
 mod library;
 mod memory;

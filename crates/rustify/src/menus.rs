@@ -187,6 +187,8 @@ pub enum Submenu {
     Order(Sorted),
     /// The link of a song, or a player with it for a page on the web.
     Share(String),
+    /// What looks after the songs of a playlist: its address, its name, and whether it is the listener's own.
+    Tools(String, String, bool),
 }
 /// A line in the menu of orders, and what it changes.
 struct OrderRow {
@@ -212,6 +214,7 @@ enum SubKind {
     Pick(Arc<[Track]>),
     Order(Sorted),
     Share(String),
+    Tools(String, String, bool),
 }
 
 struct Entry {
@@ -338,6 +341,10 @@ enum Do {
     Change(Change),
     Copy(String),
     Share(String),
+    /// Copies the artist and the title of the song.
+    Names,
+    /// Adds the songs that were copied to this playlist.
+    Paste(String),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -707,6 +714,16 @@ impl Desk {
             },
         );
     }
+    /// What can be done with the songs of the playlist `uri` as a whole.
+    fn tools(&self, uri: &str, _name: &str, own: bool) -> Vec<Entry> {
+        let mut list = Vec::new();
+        let n = self.copied();
+        if n > 0 && (own || uri == LIKED) {
+            let label = if n == 1 { tr("Paste song").to_owned() } else { tf("Paste {count} songs", &[("count", &n.to_string())]) };
+            list.push(Entry::new(Icon::Plus, label, Do::Paste(uri.to_owned())))
+        }
+        list
+    }
     fn options(&self, m: &Menu, ctx: &Context) -> Vec<Entry> {
         let mut list = Vec::new();
         match m {
@@ -988,6 +1005,9 @@ impl Desk {
                         }
                         .divider(),
                     );
+                    if track.uri.starts_with("spotify:track:") {
+                        list.push(Entry::new(Icon::Copy, tr("Copy artist and title"), Do::Names))
+                    }
                 }
             }
             Artist { uri, name } => {
@@ -1119,6 +1139,9 @@ impl Desk {
                             Do::Change(Change::Save(i.clone(), false)),
                         ))
                     }
+                }
+                if !self.tools(&u, name, own).is_empty() {
+                    list.push(Entry::submenu(Icon::Sliders, tr("Playlist tools"), SubKind::Tools(u.clone(), name.clone(), own)))
                 }
                 if own {
                     list.push(Entry::new(
@@ -1514,8 +1537,15 @@ impl Desk {
                 vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).clamp(236., 380.), h.min((ctx.screen.height() - 24.).max(120.)))
             }
             Submenu::Share(uri) => {
-                let words = share_labels(uri).map(|l| ctx.measure(l, MENU_TEXT, Weight::Medium).x).into_iter().fold(0., f32::max);
-                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * 2. + MENU_PAD * 2. + 2.)
+                let song = uri.starts_with("spotify:track:");
+                let names = song.then(|| tr("Copy artist and title"));
+                let words = share_labels(uri).into_iter().chain(names).map(|l| ctx.measure(l, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
+                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * if song { 3. } else { 2. } + MENU_PAD * 2. + 2.)
+            }
+            Submenu::Tools(uri, name, own) => {
+                let rows = self.tools(uri, name, *own);
+                let words = rows.iter().map(|r| ctx.measure(&r.label, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
+                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * rows.len() as f32 + MENU_PAD * 2. + 2.)
             }
             Submenu::Order(what) => {
                 let rows = self.order_rows(what);
@@ -1558,6 +1588,7 @@ impl Desk {
             (Submenu::Pick(p), SubKind::Pick(t)) => p.tracks.len() == t.len() && p.tracks.iter().zip(t.iter()).all(|(a, b)| a.uri == b.uri),
             (Submenu::Order(a), SubKind::Order(b)) => a == b,
             (Submenu::Share(a), SubKind::Share(b)) => a == b,
+            (Submenu::Tools(a, ..), SubKind::Tools(b, ..)) => a == b,
             _ => false,
         }
     }
@@ -2072,6 +2103,7 @@ impl Desk {
                     SubKind::Pick(t) => (Submenu::Pick(PickState::new(t)), Vec2::ZERO),
                     SubKind::Order(what) => (Submenu::Order(what), Vec2::ZERO),
                     SubKind::Share(uri) => (Submenu::Share(uri), Vec2::ZERO),
+                    SubKind::Tools(uri, name, own) => (Submenu::Tools(uri, name, own), Vec2::ZERO),
                 };
                 let size = if size.x > 0. {
                     size
@@ -2199,6 +2231,12 @@ impl Desk {
                 Do::Open(r) => self.go(r),
                 Do::Copy(u) => copy(ctx, &u),
                 Do::Share(u) => copy(ctx, &u),
+                Do::Names => {
+                    if let Song(t, _) | Short(t, _) = &m {
+                        self.copy_names(ctx, std::slice::from_ref(t))
+                    }
+                }
+                Do::Paste(u) => self.ask_paste(ctx, u),
                 Do::OpenUrl(u) => ctx
                     .host_commands
                     .push(rust_glass::context::HostCommand::OpenUrl(u)),
@@ -2437,10 +2475,20 @@ impl Desk {
                     Some(Do::Copy(uri.clone()))
                 } else if submenu_row(ui, "embed", embed, Some(Icon::Copy), false).clicked {
                     Some(Do::Embed(uri.clone()))
+                } else if uri.starts_with("spotify:track:") && submenu_row(ui, "names", tr("Copy artist and title"), Some(Icon::Copy), false).clicked {
+                    Some(Do::Names)
                 } else {
                     None
                 };
                 picked.map(SubAction::Do)
+            }
+            Submenu::Tools(uri, name, own) => {
+                for (n, e) in self.tools(uri, name, *own).into_iter().enumerate() {
+                    if submenu_row(ui, ("tool", n), &e.label, e.icon, e.danger).clicked {
+                        return e.action.map(SubAction::Do);
+                    }
+                }
+                None
             }
             Submenu::Order(what) => {
                 for (n, e) in self.order_rows(what).into_iter().enumerate() {

@@ -54,7 +54,11 @@ impl Desk {
         } else {
             self.open_own(ctx, &t)
         }
-        let to = To { page: self.route.clone(), song: t.uri, near: self.audio.context_index, asked: ctx.time, opened: false };
+        self.jump_to(ctx, t.uri, self.audio.context_index)
+    }
+    /// Goes to a song on the page that is open, or that opens now. `near` is where it is, as far as that is known.
+    pub fn jump_to(&mut self, ctx: &mut Context, song: String, near: usize) {
+        let to = To { page: self.route.clone(), song, near, asked: ctx.time, opened: false };
         self.v.jump = Jump { to: Some(to), ..Default::default() };
         ctx.request_repaint()
     }

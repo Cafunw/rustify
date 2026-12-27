@@ -473,6 +473,7 @@ impl Desk {
             ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
             return;
         }
+        self.go_to_pasted(ctx, &c);
         self.edit(c, None)
     }
     /// Takes back the edit with this number, or the last one. One that is still being saved is taken back

@@ -1383,6 +1383,7 @@ pub struct View {
     /// The song that the listener knows of.
     pub song_told: String,
     pub backup: backup::Backup,
+    pub clips: clips::Clips,
     /// The server for other programs.
     pub api: api::Api,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
