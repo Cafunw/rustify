@@ -94,14 +94,16 @@ impl Desk {
         let minutes = (a.upcoming_ms? + rest as u64).div_ceil(60_000);
         Some(tf("{time} left", &[("time", &format_duration_long(minutes * 60_000))]))
     }
-    /// What belongs to the whole queue: how long it goes on, and a button that saves it. They have the line `a` to
+    /// What belongs to the whole queue: how long it goes on, a button that saves it and one for those before it. They have the line `a` to
     /// themselves, or its right end next to a title that is `beside` wide.
     pub fn queue_tools(&mut self, ui: &mut Ui, a: Rect, beside: Option<f32>) {
-        if self.audio.upcoming.is_empty() || self.audio.now_playing.is_none() {
+        let all = !self.audio.upcoming.is_empty() && self.audio.now_playing.is_some();
+        let earlier = ui.ctx.animate_bool(Id::new("earlier-there"), self.has_earlier(), Tuning::SMOOTH).clamp(0., 1.);
+        if !all && earlier < 0.01 {
             return;
         }
-        let time = self.queue_time().unwrap_or_default();
-        let end = a.width() - BUTTON - 6.;
+        let time = self.queue_time().filter(|_| all).unwrap_or_default();
+        let end = a.width() - BUTTON * (all as u8 as f32 + earlier) - 6.;
         let (size, weight) = if css::spotify() { (12.6, Weight::Regular) } else { (13., Weight::Medium) };
         let id = ui.make_id("queue-time");
         changing(ui, id, &time, size, weight, MUTED, |w| match beside {
@@ -112,7 +114,14 @@ impl Desk {
             None => sub(a, 4., 0., w.min(end - 4.), a.height()),
         });
         let b = Rect::from_center_size(vec2(a.right() - BUTTON * 0.5, a.center().y), Vec2::splat(BUTTON));
-        if icon(ui, "save-queue", b, Icon::PlusCircle, tr("Save queue as a playlist"), false) {
+        if self.has_earlier() {
+            let before = ui.opacity;
+            ui.opacity *= earlier;
+            let z = 0.6 + 0.4 * earlier;
+            self.earlier_button(ui, Rect::from_center_size(b.center() - vec2(if all { BUTTON * earlier } else { 0. }, 0.), Vec2::splat(BUTTON * z)));
+            ui.opacity = before
+        }
+        if all && icon(ui, "save-queue", b, Icon::PlusCircle, tr("Save queue as a playlist"), false) {
             self.save_queue(ui.ctx, b)
         }
     }
@@ -218,7 +227,7 @@ impl Desk {
     /// Brings them back if that is what `number` stands for, or, without one, if it was the last thing done.
     pub fn undo_clear(&mut self, ctx: &mut Context, number: Option<u64>) -> bool {
         let Some((n, _)) = self.v.queue_cleared else { return false };
-        let last = self.pending.is_none() && self.v.undos.last().is_none_or(|u| u.0 < n);
+        let last = self.pending.is_none() && self.last_deed() == Some(n);
         if number.map_or(last, |x| x == n) {
             self.v.queue_cleared = None;
             self.player.send(PlayerCommand::UndoClear);

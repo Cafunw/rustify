@@ -765,6 +765,10 @@ pub struct Extras {
     #[serde(deserialize_with = "crate::icons::known")]
     pub icon: crate::icons::AppIcon,
     pub last_volume: Option<f32>,
+    /// The volume of every output of this computer, by its id.
+    pub output_volumes: HashMap<String, f32>,
+    /// Go on with another output when the one that plays goes away.
+    pub plays_on: bool,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
     pub played: Vec<RecentItem>,
@@ -884,6 +888,12 @@ pub struct Extras {
     pub wave_bar: bool,
     /// Home has no shelves with what was played in earlier years, and with birthdays of albums.
     pub no_past: bool,
+    /// A song that was paused for long goes on where it was, not from the start of its line.
+    pub goes_on_exactly: bool,
+    /// A song that is asked for does not wait for the next bar.
+    pub skips_at_once: bool,
+    /// The computer may go to sleep while music plays.
+    pub may_sleep: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
     /// The picture that fills the window.
@@ -1127,6 +1137,9 @@ pub struct View {
     pub drag_over_small: bool,
     /// Where the player has its button for the queue, and since when songs are held over it.
     pub queue_button: Rect,
+    /// Where the button for the devices is, if the player shows it, and the card above it.
+    pub devices_button: Rect,
+    pub unplugged: unplugged::Unplugged,
     pub queue_since: Option<f64>,
     /// The songs of the queue as they are drawn, by their place among all that come.
     pub queue_rows: Vec<(usize, Rect)>,
@@ -1231,6 +1244,10 @@ pub struct View {
     pub queue_saving: Option<queue::Saving>,
     /// What was cleared in it, while it goes out of sight.
     pub queue_gone: Option<queue::Gone>,
+    /// Queues that played before this one.
+    pub earlier: past::Earlier,
+    pub line_start: line_start::LineStart,
+    pub on_beat: on_beat::OnBeat,
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
