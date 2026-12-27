@@ -590,9 +590,10 @@ impl Desk {
             return;
         }
         let a = self.player.snapshot();
+        let own = self.own_volume(a.volume);
         let p = &mut self.prefs;
         if self.v.snapshot_ready {
-            p.volume = a.volume;
+            p.volume = own;
             p.autoplay = a.autoplay;
             if a.context_uri != rustify_core::dj::URI {
                 p.shuffle = a.shuffle;
@@ -628,6 +629,7 @@ impl Desk {
         self.save();
         self.v.meter.write();
         self.connect.close();
+        self.cast_close();
         self.player.stop();
         // It would go on with the old login and the old proxy, and nobody would save its result.
         if let Some(download) = self.download.take() {
@@ -1995,6 +1997,7 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(cast::HERE) => self.play_here(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2013,6 +2016,7 @@ impl Desk {
         self.count_listening();
         self.tell_song();
         self.tell_refusal(ctx);
+        self.cast_tick();
         self.follow_heard();
         self.follow_queue(ctx);
         self.dj_tick(ctx);
@@ -2410,6 +2414,7 @@ impl Desk {
                 Event::BackupTo(folder) => self.save_backup(folder),
                 Event::Backup(news) => self.backup_news(ctx, news),
                 Event::Care(news) => self.care_news(ctx, news),
+                Event::Cast(news) => self.cast_news(ctx, news),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }
@@ -2486,10 +2491,12 @@ impl Desk {
         }
         if self.local.error_serial != self.v.error_serial {
             self.v.error_serial = self.local.error_serial;
-            ctx.toast(
-                Some(Icon::Warning),
-                friendly(self.local.error.as_deref().unwrap_or_default()),
-            );
+            let error = self.local.error.as_deref().unwrap_or_default();
+            if error == rustify_player::ONLY_FILES {
+                self.cast_stays(ctx)
+            } else {
+                ctx.toast(Some(Icon::Warning), friendly(error))
+            }
         }
         if self.local.finished_serial != self.v.finished {
             self.v.finished = self.local.finished_serial;

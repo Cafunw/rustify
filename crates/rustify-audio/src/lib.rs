@@ -1,5 +1,6 @@
 //! Ogg Vorbis decoding and audio playback for the Rust Spotify engine.
 
+mod away;
 mod bands;
 pub mod chain;
 mod compare;
@@ -12,6 +13,7 @@ pub mod local;
 pub mod loudness;
 mod mix;
 pub mod ogg;
+mod pcm;
 mod pitch;
 pub mod playback;
 #[cfg(target_os = "linux")]
@@ -24,6 +26,7 @@ mod voice;
 pub mod text;
 #[cfg(windows)]
 mod wasapi;
+pub use away::{is_away, AWAY, CLOCK};
 pub use bands::{Bands, BANDS};
 pub use compare::Listen;
 pub use correct::{Correction, Filter, Shape, Unusable};
@@ -39,6 +42,7 @@ pub use local::{decode_file, decode_file_bytes, probe_info, AudioInfo, StreamDec
 pub use loudness::Loudness;
 pub use mix::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use ogg::{decode_ogg_vorbis, vorbis_info, DecodedAudio};
+pub use pcm::Pcm;
 pub use playback::Player;
 
 /// Detects Ogg/FLAC by magic and decodes into interleaved f32 PCM.

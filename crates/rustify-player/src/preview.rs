@@ -46,7 +46,7 @@ impl Engine {
 
     fn open_clip(&self, data: &Arc<Vec<u8>>, muted: bool) -> Result<AudioOutput, String> {
         let volume = if muted { 0. } else { self.state.volume };
-        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?, 0, self.output.as_deref(), self.eq.clone(), volume, "Rustify Preview")
+        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?, 0, self.own_output(), self.eq.clone(), volume, "Rustify Preview")
     }
 
     pub(super) fn stop_clip(&mut self) {
@@ -111,6 +111,7 @@ impl Engine {
 
     pub(super) fn before_command(&mut self, command: &PlayerCommand) {
         self.before_clip(command);
+        self.way.follow(command);
         if self.preview.is_none() {
             return;
         }
@@ -262,7 +263,7 @@ impl Engine {
         let result = preview.tick(
             &self.cache,
             &self.loader,
-            self.output.as_deref(),
+            self.output.as_deref().filter(|id| !away::is_away(Some(id))),
             self.eq.clone(),
             self.state.volume,
             self.player.as_ref(),

@@ -90,6 +90,7 @@ pub enum Event {
     BackupTo(String),
     Backup(backup::News),
     Care(care::News),
+    Cast(cast::News),
 }
 #[derive(Clone)]
 pub struct Jobs {

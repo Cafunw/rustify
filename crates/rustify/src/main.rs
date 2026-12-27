@@ -53,6 +53,7 @@ use rust_glass::winit::window::{Fullscreen, Window};
 #[cfg(any(not(windows), test))]
 mod canvas_codec;
 mod care;
+mod cast;
 mod changes;
 mod clean;
 mod clips;
@@ -256,6 +257,7 @@ impl Rustify {
         if let Some(d) = self.desk.as_mut() {
             d.save();
             d.v.meter.write();
+            d.cast_close();
             d.player.stop();
             if let Some(r) = &d.presence {
                 r.clear()
