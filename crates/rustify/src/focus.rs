@@ -238,7 +238,7 @@ impl Desk {
         h.finish()
     }
     /// The page that has exactly these songs, if they are those of one.
-    fn page_with(&self, tracks: &[Track]) -> Option<Same> {
+    pub fn page_with(&self, tracks: &[Track]) -> Option<Same> {
         let mine = |p: &&Arc<Page>| p.playback().is_some_and(|(_, _, ts)| std::ptr::eq(ts, tracks));
         [&self.route, &Route::item(LIKED)].into_iter().filter_map(|r| self.pages.get(r)).find(mine).cloned().map(Same)
     }

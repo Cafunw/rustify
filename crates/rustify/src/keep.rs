@@ -505,13 +505,19 @@ impl Desk {
         });
         picked
     }
-    /// In how many of the listener's playlists a song is, but for the one that is open, and what the first of them
-    /// are called.
-    pub fn labels(&self, uri: &str) -> (usize, String) {
+    /// The listener's playlists that a song is in, but for the one that is open.
+    fn others_with(&self, uri: &str) -> impl Iterator<Item = &Held> {
         let (song, here) = (mark(uri), self.route.uri());
+        self.v.keep.held.iter().filter(move |h| h.uri != here && h.has(song))
+    }
+    pub fn lists_count(&self, uri: &str) -> usize {
+        self.others_with(uri).count()
+    }
+    /// How many those are, and what the first of them are called.
+    pub fn labels(&self, uri: &str) -> (usize, String) {
         let mut names = String::new();
         let mut n = 0;
-        for h in self.v.keep.held.iter().filter(|h| h.uri != here && h.has(song)) {
+        for h in self.others_with(uri) {
             if n > 0 && n < 4 {
                 names += ", "
             }

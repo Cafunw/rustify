@@ -507,7 +507,7 @@ impl Desk {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);
             sort_setting = Some(sort);
-            order = Some(self.song_order(&l.tracks, sort));
+            order = Some(self.page_order(ui.ctx, "song-order", &l.tracks, sort).to_vec());
             if liked_list {
                 self.want_moods(&l.tracks);
                 // Play and Shuffle take those that are shown.
@@ -608,7 +608,7 @@ impl Desk {
                     self.playlist_sort_control(ui, &l.uri, liked_list, &l.tracks)
                 };
                 if Some(picked) != sort_setting {
-                    order = Some(self.song_order(&l.tracks, picked));
+                    order = Some(self.page_order(ui.ctx, "song-order", &l.tracks, picked).to_vec());
                     if liked_list {
                         order = order.map(|o| self.in_mood(&l.tracks, o))
                     }
@@ -628,7 +628,7 @@ impl Desk {
                 if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
                     self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
                     if out < 1. {
-                        let old = self.song_order(&l.tracks, sort);
+                        let old = self.page_order(ui.ctx, "song-order-before", &l.tracks, sort).to_vec();
                         order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
                     }
                 }

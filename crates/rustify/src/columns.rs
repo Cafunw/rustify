@@ -7,6 +7,7 @@ use menus::Menu;
 use rust_glass::geometry::lerp;
 use rustify_core::{mix::Tempo, released::RELEASED_BATCH};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -445,7 +446,7 @@ impl Desk {
             PlaylistSort::Released => self.v.facts.days.get(&mark(&t.uri)).map(|d| (*d - 16_000_000.min(*d)) as f32),
             PlaylistSort::Tempo => tempo(t).map(|t| t.bpm),
             PlaylistSort::Key => tempo(t).and_then(|t| wheel(&t.key)),
-            PlaylistSort::Lists => Some(self.labels(&t.uri).0).filter(|n| *n > 0).map(|n| n as f32),
+            PlaylistSort::Lists => Some(self.lists_count(&t.uri)).filter(|n| *n > 0).map(|n| n as f32),
             PlaylistSort::Stars => Some(self.v.stars.of(&t.uri).stars).filter(|n| *n > 0).map(|n| n as f32),
             PlaylistSort::Tags => Some(self.v.stars.of(&t.uri).tags.len()).filter(|n| *n > 0).map(|n| n as f32),
             _ => None,
@@ -454,6 +455,12 @@ impl Desk {
             PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => ordered(&tracks.iter().map(value).collect::<Vec<_>>(), sort.desc),
             _ => playlist_sort_order(tracks, sort),
         }
+    }
+    /// The same for a page that shows it, kept from frame to frame.
+    pub fn page_order(&self, ctx: &mut Context, id: &str, tracks: &[Track], sort: PlaylistSortSetting) -> Rc<Vec<usize>> {
+        let Some(page) = self.page_with(tracks) else { return Rc::new(self.song_order(tracks, sort)) };
+        let waits = source(sort.key).is_some_and(|what| self.v.facts.coming(what, tracks));
+        remember(ctx, Id::new(id), (page, sort, waits, self.known()), || self.song_order(tracks, sort))
     }
     /// The order that the page of this list shows its songs in, where it can be another one.
     pub fn table_sort(&self, list: &Rows) -> Option<PlaylistSortSetting> {
