@@ -812,6 +812,11 @@ pub struct Extras {
     /// Shortcuts that work in other windows too.
     #[serde(default)]
     pub hotkeys: bool,
+    /// Whether programs on this computer may control the player, and the port they use if it is not the usual one.
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default)]
+    pub control_port: u16,
     pub no_connect: bool,
     pub custom_css: bool,
     /// From before every theme was a part of the app: a style sheet that changed one.
@@ -1334,6 +1339,8 @@ pub struct View {
     pub key_row: Option<(u64, Vec2)>,
     /// The listener looks at another window.
     pub behind: bool,
+    /// The server for other programs.
+    pub api: api::Api,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
     pub like_waits: Option<(Track, bool, bool)>,
     pub like_told: Option<Track>,

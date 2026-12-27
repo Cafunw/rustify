@@ -2606,6 +2606,8 @@ impl Desk {
         }
         if !searching { group(ui, tr("Keyboard")); }
         self.shortcut_settings(ui, &q);
+        if !searching { group(ui, tr("Other programs")); }
+        self.control_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }
         if !searching || settings_hit_any(&q, &["About Rustify", "debug", "update", "license", "version", "bug"]) {
             if searching {
@@ -2934,12 +2936,15 @@ impl Desk {
             ui.ctx.request_repaint();
         }
     }
-    pub fn setting_switch(&self, ui: &mut Ui, label: &str, mut value: bool) -> bool {
-        let Some(a) = self.setting_with(ui, label, 52.) else { return false };
-        let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
-        ui.ctx.access_label(r.id, label);
-        r.changed()
+    pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
+        self.setting_with(ui, label, 52.).is_some_and(|a| switch(ui, a, label, value))
     }
+}
+/// The switch at the end of a line of the settings. Returns whether it was pressed.
+pub fn switch(ui: &mut Ui, a: Rect, label: &str, mut value: bool) -> bool {
+    let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
+    ui.ctx.access_label(r.id, label);
+    r.changed()
 }
 impl Desk {
     /// Gives Music the panel of the Spotify version, in the settings and on its page among the themes.

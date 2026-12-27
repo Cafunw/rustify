@@ -193,7 +193,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Canvas and Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
 - shortcuts of your choice, in Rustify and in other windows: turn on **Settings → Keyboard → Shortcuts in other windows**;
-- commands for the running copy: `Rustify play-pause`, `Rustify volume 40`, `Rustify play-search "blue train"`, `Rustify now-playing --json` and more. `Rustify help` lists all of them;
+- [control from other programs](#control-from-other-programs): commands, a local address for Stream Deck, OBS and scripts, and an MCP server for AI assistants;
 - Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. The button that sends a request also stops it while DJ is still thinking. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
 - [Spotify Connect (beta)](#spotify-connect-beta) for two-way playback control and device switching;
 - GitHub Releases auto-updates in an iOS-style sheet: **Update Now / Not Now**, download progress/pause, and SHA-256 verification;
@@ -212,6 +212,36 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 **Custom CSS** at the end of the page is for changes of your own that lie over every theme.
 
 Rustify loads the gallery and its pictures from this repository when you open the page. Its files only hold numbers and colors and cannot run code or load anything.
+
+## Control from other programs
+
+**Commands** go to the copy that is running. They open no window and work while Rustify is hidden:
+
+```
+Rustify play-pause
+Rustify volume 40
+Rustify play "long way down" --album
+Rustify now-playing --json
+```
+
+`Rustify help` lists all of them, and `Rustify events` writes a line of JSON each time something changes. On Windows the program is `%LOCALAPPDATA%\Programs\Rustify\Rustify.exe`. Only programs of the same user can reach it.
+
+**The local address** is off until you turn on **Settings → Other programs → Let other programs control Rustify**. It answers at `http://127.0.0.1:28471`, only on this computer and only with the key from there, as `Authorization: Bearer <key>` or `?key=<key>`:
+
+| Request | What it does |
+| --- | --- |
+| `GET /v1/state` | What is playing, as JSON |
+| `GET /v1/events` | The same as server-sent events, one for each change |
+| `GET /v1/devices` | The devices to play on |
+| `GET /overlay` | A small card with the song, for a browser source in OBS |
+| `POST /v1/<command>` | Any command from above. Its value is the body, `?value=` or `{"value": "…", "kind": "album"}` |
+| `POST /mcp` | The same commands as tools for assistants with the Model Context Protocol |
+
+```
+curl -X POST -H "Authorization: Bearer <key>" -d "+5" http://127.0.0.1:28471/v1/volume
+```
+
+Whoever has the key can see what plays and control it, but cannot get at your account or your files. **New key** shuts out everybody who has the old one.
 
 ## Discord Rich Presence
 

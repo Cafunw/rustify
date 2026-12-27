@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod api;
 mod apple;
 mod apple_devices;
 mod artist_modal;

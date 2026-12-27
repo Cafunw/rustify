@@ -233,3 +233,84 @@ async fn a_key_likes_the_song_and_another_one_queues() {
         assert_eq!(coming(&w).len(), before, "{tag}");
     }
 }
+
+/// Other programs get in once the listener lets them, with the key from the settings.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn other_programs_are_let_in_from_the_settings() {
+    use crate::api::{tests::{free_port, send}, Status};
+    for (skin, tag) in skins() {
+        for (size, name) in [(NORMAL, "normal"), (SMALL, "small")] {
+            let mut w = Walk::playing(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            let mut office = orders::Office::new();
+            // Somebody has the first address already.
+            let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            w.desk().extra.control_port = taken.local_addr().unwrap().port();
+            w.go(Route::Settings).await;
+            w.scroll_to("Let other programs control Rustify", 160.).await;
+            assert!(w.node("Copy key").is_none() && w.desk().v.api.status() == Status::Off, "{tag}");
+            w.click("Let other programs control Rustify");
+            macro_rules! until {
+                ($status:expr) => {{
+                    for _ in 0..400 {
+                        office.work(&mut w.host.ctx, Some(&mut w.app.0));
+                        if w.desk().v.api.status() == $status {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await
+                    }
+                    assert_eq!(w.desk().v.api.status(), $status, "{tag} {name}");
+                    w.wait().await;
+                }};
+            }
+            until!(Status::Taken);
+            w.save(&format!("system-control-{tag}-{name}-taken"));
+            w.click("Use another address");
+            w.frames(2);
+            w.desk().extra.control_port = free_port();
+            until!(Status::Ready);
+            w.scroll_to("Let other programs control Rustify", 160.).await;
+            w.save(&format!("system-control-{tag}-{name}"));
+            let copied = |w: &mut Walk, label: &str| {
+                w.host.ctx.host_commands.clear();
+                w.click(label);
+                let found = w.host.ctx.host_commands.iter().find_map(|c| match c {
+                    HostCommand::Copy(text) => Some(text.clone()),
+                    _ => None,
+                });
+                found.unwrap_or_else(|| panic!("{label} copied nothing"))
+            };
+            let key = copied(&mut w, "Copy key");
+            let (port, _) = w.desk().v.api.door().unwrap();
+            assert_eq!(copied(&mut w, "Copy link for OBS"), format!("http://127.0.0.1:{port}/overlay?key={key}"));
+            assert!(copied(&mut w, "Copy setup for AI assistants").contains(&format!("http://127.0.0.1:{port}/mcp")));
+            assert!(w.host.ctx.access_nodes().iter().all(|n| !n.label.contains(&key)), "{tag}: the key can be read on the screen");
+            // A program presses a key.
+            let ask = |key: &str| format!("POST /v1/volume HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nContent-Length: 2\r\n\r\n35");
+            let text = ask(&key);
+            let answer = tokio::spawn(async move { send(port, &text).await });
+            while !answer.is_finished() {
+                office.work(&mut w.host.ctx, Some(&mut w.app.0));
+                tokio::time::sleep(Duration::from_millis(5)).await
+            }
+            assert_eq!(answer.await.unwrap(), (200, r#"{"ok":true}"#.into()));
+            w.wait().await;
+            assert!((w.desk().audio.volume - 0.35).abs() < 0.01, "{tag}");
+            w.click("New key");
+            until!(Status::Ready);
+            assert_ne!(copied(&mut w, "Copy key"), key);
+            assert_eq!(send(port, &ask(&key)).await.0, 401, "{tag}: the old key still works");
+            w.click("Let other programs control Rustify");
+            until!(Status::Off);
+            assert!(w.node("Copy key").is_none());
+            if skin == Skin::Glass && size == NORMAL {
+                // The search in the settings finds it by what it is for.
+                w.desk().v.settings_query = "stream deck".into();
+                w.wait().await;
+                w.save("system-control-search");
+                assert!(w.node("Let other programs control Rustify").is_some());
+            }
+        }
+    }
+}

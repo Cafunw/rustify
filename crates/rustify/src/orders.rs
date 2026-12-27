@@ -303,6 +303,7 @@ impl Office {
     }
     /// Tells those who listen what changed.
     pub fn tell(&mut self, ctx: Option<&mut Context>, desk: &mut Desk) {
+        desk.v.api.follow(desk.extra.control, desk.extra.control_port, &self.line);
         let now = Instant::now();
         if self.line.state.receiver_count() == 0 || now < self.next {
             return;
