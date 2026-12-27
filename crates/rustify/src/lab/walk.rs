@@ -8726,7 +8726,7 @@ async fn themes_are_a_page() {
     assert!(css::active().accent == Some(Color::hex(0x88aaff)) && w.desk().extra.theme.as_deref() == Some("spotify-2"));
     // One for a newer Rustify changes nothing. The same file with a byte order mark is still the same.
     let file = dropped.join("ivy.css");
-    let mut drop = |w: &mut Walk, css: &str| {
+    let drop = |w: &mut Walk, css: &str| {
         std::fs::write(&file, css).unwrap();
         let Walk { app, host, .. } = w;
         app.0.add_theme(&mut host.ctx, &file);
@@ -10046,13 +10046,15 @@ async fn apple_columns_hide() {
         w.go(route).await;
         w.wait().await;
         let first = if album { "Song" } else { "Title" };
+        use crate::columns::Column as C;
+        let both = if album { [C::Artist, C::Plays] } else { [C::Album, C::Added] };
         let head = w.find(first).expect("the names of the columns");
         assert_eq!(names(&w, &[second, third]), [true, true], "{tag}");
         // Next to the names, and on one of them, which does not sort the list.
         for at in [vec2(1300., head.y), head] {
             w.right_press(at);
             w.wait().await;
-            assert!(matches!(w.desk().v.menu, Some(menus::Menu::Columns { last: true, .. })), "{tag}: a right click at {at:?}");
+            assert!(matches!(w.desk().v.menu, Some(menus::Menu::Columns { ref of, .. }) if of.len() > 2), "{tag}: a right click at {at:?}");
             w.save(&format!("am-hide-{tag}-menu"));
             w.tap(Key::Escape);
             w.wait().await;
@@ -10065,7 +10067,7 @@ async fn apple_columns_hide() {
             let at = entry(&w, name);
             w.press(at);
             w.wait().await;
-            assert!(w.desk().extra.song_hidden[album as usize][n] && w.desk().v.menu.is_some(), "{tag}: {name} is hidden, and the menu stays");
+            assert!(!w.desk().extra.columns[album as usize].wants(both[n], true) && w.desk().v.menu.is_some(), "{tag}: {name} is hidden, and the menu stays");
             w.save(&format!("am-hide-{tag}-{n}-open"));
             w.tap(Key::Escape);
             w.wait().await;
@@ -10073,7 +10075,7 @@ async fn apple_columns_hide() {
             w.wait().await;
             assert_eq!(names(&w, &[second, third]), [n == 1, n == 0], "{tag}: without {name}");
             w.save(&format!("am-hide-{tag}-{n}"));
-            w.desk().extra.song_hidden = [[false; 2]; 2];
+            w.desk().extra.columns = Default::default();
             w.wait().await;
         }
         // Dragged far out of the list, the end of a column stays as far as it can go on that side.
@@ -10097,11 +10099,11 @@ async fn apple_columns_hide() {
         w.events(&[E::PointerUp]);
         w.desk().extra.song_columns = Default::default();
         w.wait().await;
-        w.desk().extra.song_hidden = [[true; 2]; 2];
+        both.iter().for_each(|c| w.desk().extra.columns[album as usize].toggle(*c, true));
         w.wait().await;
         assert_eq!(names(&w, &[second, third]), [false, false]);
         w.save(&format!("am-hide-{tag}-both"));
-        w.desk().extra.song_hidden = [[false; 2]; 2];
+        w.desk().extra.columns = Default::default();
         w.wait().await;
         assert_eq!(names(&w, &[second, third]), [true, true], "{tag}: all of them again");
     }

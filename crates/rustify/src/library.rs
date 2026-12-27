@@ -1587,61 +1587,18 @@ impl Desk {
         let (w, h) = (ui.available_width(), self.look.row);
         let ts = list.tracks;
         let len = list.order.map_or(ts.len(), |o| o.len().min(ts.len()));
-        let album = w > 640.
-            && !list.uri.starts_with("spotify:album:")
-            && ts.iter().take(30).any(|t| t.album.as_ref().is_some_and(|a| !a.name.is_empty()));
         let mix = self.mixes(list.uri);
         if mix {
             self.want_tempos(list.uri, ts.len(), ts.iter().map(|t| t.uri.as_str()))
         }
-        // Tempo and key take the place of how often a song was played.
-        let tempo_w = if mix && w > 520. { 76. + (ui.ctx.measure(tr("Key"), 12.5, Weight::Medium).x + 16.).clamp(74., 110.) } else { 0. };
-        let plays = !mix && w > 860. && ts.iter().take(30).any(|t| t.playcount.is_some());
         let flat = css::spotify();
         self.answer_rows(ui, &list);
         let choosing = self.choosing(&list);
-        let liked_page = list.uri == LIKED || list.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
-        let added = w > 760. && (liked_page || flat && ts.iter().take(30).any(|t| !t.added_at.is_empty()));
-        const DATE_W: f32 = 132.;
         let time_x = w - 92.;
-        let cols_right = time_x - 40.;
-        let date_x = if added { cols_right - DATE_W } else { cols_right };
-        let plays_x = if plays { date_x - if flat && added { 28. } else { 8. } - 96. } else { date_x };
         let text_x = if list.art { 46. + h } else { 46. };
-        let free = plays_x - text_x - 8. - tempo_w;
-        let title_w = (if album { free * 0.57 } else { free }).max(60.);
-        let tempo_x = text_x + title_w + 18.;
-        let album_x = tempo_x + tempo_w;
-        // Spotify leaves the popular songs of an artist without one.
-        let names = if flat { !list.uri.starts_with("spotify:artist:") } else { album || plays || added || mix };
-        if names {
-            let a = row(ui, if flat { 34. } else { 26. });
-            let size = if flat { 12.5 } else { 12. };
-            let a = sub(a, 0., 0., w, if flat { 32. } else { 26. });
-            if flat {
-                center(ui, sub(a, 0., 0., 42., 26.), "#", size, Weight::Regular, MUTED);
-                ui.painter().fill(sub(a, 0., 31., w, 1.), 0., Color::white(0.1))
-            }
-            text(ui, sub(a, if flat { 46. } else { text_x }, 0., 120., 26.), tr("Title"), size, Weight::Medium, MUTED);
-            if tempo_w > 0. {
-                text(ui, sub(a, tempo_x, 0., 60., 26.), tr("BPM"), size, Weight::Medium, MUTED);
-                text_snug(ui, sub(a, tempo_x + 76., 0., tempo_w - 84., 26.), tr("Key"), size, Weight::Medium, MUTED)
-            }
-            if album {
-                text(ui, sub(a, album_x, 0., 120., 26.), tr("Album"), size, Weight::Medium, MUTED);
-            }
-            if added {
-                text_snug(ui, sub(a, date_x, 0., DATE_W - 8., 26.), tr("Date added"), size, Weight::Medium, MUTED);
-            }
-            if plays {
-                right(ui, sub(a, plays_x - 20., 0., 112., 26.), tr("Plays"), size, Weight::Medium, MUTED);
-            }
-            if flat {
-                ui.painter().icon(vec2(a.left() + time_x + 42., a.top() + 13.), 17., Icon::Clock, muted_color())
-            } else {
-                right(ui, sub(a, time_x - 24., 0., 74., 26.), tr("Time"), size, Weight::Medium, MUTED)
-            }
-        }
+        let table = self.table(ui, &list, text_x, time_x - 40.);
+        let title_w = table.title;
+        self.table_head(ui, &list, &table, text_x, time_x);
         let full = ui.opacity;
         if let Some((there, below)) = self.v.rows_in.take() {
             ui.opacity *= there;
@@ -1654,7 +1611,9 @@ impl Desk {
         // Only rows in view are laid out, so three thousand cost the same as twenty.
         let first = ((ui.clip.top() - area.top()) / step).floor().max(0.) as usize;
         let last = (((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize).min(n);
+        self.want_facts(ui, &list, &table.cells, first..last);
         let opacity = ui.opacity;
+        self.jump_into(ui, &list, n, |i| area.top() + step * i as f32 + h * 0.5);
         let places = self.row_places(ui, &list, area, step, n, first..last);
         let slot = self.row_slot(ui, &list, area, step, n);
         let (enabled, layer) = (ui.enabled, ui.layer);
@@ -1672,6 +1631,7 @@ impl Desk {
             let aside = if mix || !live { 0. } else { self.row_aside(ui, id, i, slot) };
             let b = sub(area, 0., place.y + aside, w, if flat { h } else { h - 2. });
             self.lifted_row(ui, id.with("lifted"), b, if flat { 4. } else { h * 0.24 }, place.lift);
+            self.jump_light(ui, i, t, b, if flat { 4. } else { h * 0.24 });
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
@@ -1683,6 +1643,9 @@ impl Desk {
             // Up to the next song, so that the pointer is never between two of them.
             let all = if flat || mix { b } else { sub(b, 0., -1., w, h) };
             let (r, _) = hit(ui, id, all, name);
+            if live && ui.ctx.shows_focus(r.id) {
+                self.v.key_row = Some((ui.ctx.frame, b.center()))
+            }
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
             let carried = live && self.carry_song(ui, &r, &list, src, from);
             ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried);
@@ -1729,7 +1692,7 @@ impl Desk {
             let title = sub(b, text_x, if artists { y - 20. } else { y - 11. }, title_w, 22.);
             let (size, weight) = if flat { (14.5, Weight::Regular) } else { (14.5, Weight::Semibold) };
             text(ui, title, name, size, weight, if on { accent_color() } else { WHITE });
-            let (mut on_artist, mut on_album) = (false, false);
+            let mut on_artist = false;
             if artists {
                 let mut artists_x = text_x;
                 if self.downloads.has_track(&t.uri) {
@@ -1749,32 +1712,12 @@ impl Desk {
                 let artists_w = (title_w - (artists_x - text_x)).max(10.);
                 on_artist = self.artist_line(ui, id.with("by"), sub(b, artists_x, y, artists_w, 18.), t, 12.2);
             }
-            if let Some(tempo) = self.tempo(&t.uri).filter(|_| tempo_w > 0.).cloned() {
-                text(ui, mid(tempo_x, 60.), &format!("{:.0}", tempo.bpm), 12.5, Weight::Regular, MUTED);
-                mixer::key_chip(ui, mid(tempo_x + 76., 60.), &tempo)
-            }
             // The player passes over what it cannot play.
             let later = (i + 1..n).filter(|_| mix && live && t.is_playable()).filter_map(|n| ts.get(list.order.map_or(n, |o| o[n])));
             if let Some(next) = later.into_iter().find(|t| t.is_playable() && !self.track_blocked(t)) {
                 self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, place.y + h, w - 46., mixer::GAP), list.uri, [t, next])
             }
-            if let Some(al) = t.album.as_ref().filter(|_| album) {
-                let a = mid(album_x, date_x - album_x - 14.);
-                let (open, menu) = link_text_ex(ui, id.with("album"), a, &al.name, 12.2, Weight::Regular, MUTED);
-                on_album = menu;
-                if open && !al.uri.is_empty() {
-                    self.open(ui.ctx, &al.uri)
-                }
-            }
-            if added {
-                let when = format_added_at(&t.added_at);
-                if !when.is_empty() {
-                    text(ui, mid(date_x, DATE_W), &when, 12.2, Weight::Regular, MUTED);
-                }
-            }
-            if let Some(n) = t.playcount.filter(|_| plays) {
-                right(ui, mid(plays_x, 92.), &format_count(n), 12.2, Weight::Regular, MUTED);
-            }
+            let on_album = self.song_cells(ui, id, b, t, &table.cells, MUTED);
             self.heart(ui, id.with("like"), sub(b, time_x - 34., y - 17., 34., 34.), t, hover);
             let time = if t.duration_ms == 0 {
                 "–".into()
@@ -2294,10 +2237,16 @@ impl Desk {
         if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
             self.toggle_shuffle_active()
         }
+        self.fresh_settings(ui);
         if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }
         ui.enabled = enabled;
+        if self.setting_switch(ui, tr("Remember my place in lists"), !self.extra.no_places) {
+            self.extra.no_places ^= true;
+            self.save()
+        }
+        note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
             self.save()
@@ -2428,6 +2377,15 @@ impl Desk {
             self.extra.eco ^= true;
             self.save()
         }
+        let much = [tr("Off"), tr("Small|motion"), tr("Lively")];
+        if let Some(b) = self.setting_of(ui, tr("Move with the music"), &much) {
+            let mut n = beat::Beat::ALL.iter().position(|b| *b == self.extra.beat).unwrap_or(1);
+            if ui.in_rect("beat", b, |ui| ui.add(Segmented::new(&mut n, &much).width(b.width()))).changed() {
+                self.extra.beat = beat::Beat::ALL[n];
+                self.save()
+            }
+        }
+        note(ui, tr("The small bars beside the song that plays show its real sound. Lively adds a light around the play button and the cover, once in every bar."));
         if self.setting_switch(ui, tr("Reduce motion"), self.extra.reduce) {
             self.extra.reduce ^= true;
             self.save()
@@ -2456,6 +2414,13 @@ impl Desk {
                 (true, false) => tr("Closing the window quits Rustify."),
             },
         );
+        if tray::NOTES && self.setting_switch(ui, tr("Notify when the song changes"), self.extra.song_notes) {
+            self.extra.song_notes ^= true;
+            self.save()
+        }
+        if tray::NOTES {
+            note(ui, tr("With the cover, and only while another window is in front."));
+        }
         if !searching { group(ui, tr("Lyrics")); }
         let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
         if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
@@ -2607,6 +2572,10 @@ impl Desk {
         }
         if !searching { group(ui, tr("Keyboard")); }
         self.shortcut_settings(ui, &q);
+        if !searching { group(ui, tr("Other programs")); }
+        self.control_settings(ui, &q);
+        if !searching { group(ui, tr("Move to another computer")); }
+        self.backup_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }
         if !searching || settings_hit_any(&q, &["About Rustify", "debug", "update", "license", "version", "bug"]) {
             if searching {
@@ -2935,12 +2904,15 @@ impl Desk {
             ui.ctx.request_repaint();
         }
     }
-    pub fn setting_switch(&self, ui: &mut Ui, label: &str, mut value: bool) -> bool {
-        let Some(a) = self.setting_with(ui, label, 52.) else { return false };
-        let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
-        ui.ctx.access_label(r.id, label);
-        r.changed()
+    pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
+        self.setting_with(ui, label, 52.).is_some_and(|a| switch(ui, a, label, value))
     }
+}
+/// The switch at the end of a line of the settings. Returns whether it was pressed.
+pub fn switch(ui: &mut Ui, a: Rect, label: &str, mut value: bool) -> bool {
+    let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
+    ui.ctx.access_label(r.id, label);
+    r.changed()
 }
 impl Desk {
     /// Gives Music the panel of the Spotify version, in the settings and on its page among the themes.

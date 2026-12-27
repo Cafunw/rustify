@@ -591,7 +591,7 @@ fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
     let follows = match next.source {
         UpcomingSource::Context(n) => n == audio.context_index + 1,
         UpcomingSource::Autoplay(_) => !audio.shuffle,
-        UpcomingSource::UserQueue(_) => false,
+        UpcomingSource::UserQueue(_) | UpcomingSource::After(_) => false,
     };
     audio.now_playing.as_ref().zip(follows.then_some(&next.track))
 }
@@ -616,7 +616,7 @@ fn a_mix_goes_on_into_autoplay() {
     };
     assert!(next(Context(4), false) && next(Autoplay(0), false) && next(Autoplay(7), false));
     assert!(!next(Context(0), false), "repeat begins the list again");
-    assert!(!next(UserQueue(0), false) && !next(Autoplay(0), true));
+    assert!(!next(UserQueue(0), false) && !next(After(0), false) && !next(Autoplay(0), true));
 }
 #[test]
 fn a_transition_is_named_by_what_it_does() {

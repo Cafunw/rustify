@@ -1,15 +1,21 @@
 //! Short-lived tap after equalizer and effect, before the volume. No FFT, locks or allocation in the callback.
 use crate::eq::EqShared;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
 use symphonia::core::dsp::{complex::Complex, fft::Fft};
 
 const N: usize = 4096;
-const CAP: usize = N * 2;
+/// Two thirds of a second, for outputs that are far behind.
+pub(crate) const CAP: usize = N * 8;
 #[derive(Debug)]
 pub(crate) struct Tap {
     ring: Box<[AtomicU64]>,
-    head: AtomicUsize,
-    lease: AtomicU32,
+    pub(crate) head: AtomicUsize,
+    pub(crate) lease: AtomicU32,
+    /// A frame, and when its turn is to be heard, in microseconds since `zero`. 0 while nobody knows.
+    known: AtomicUsize,
+    due: AtomicU64,
+    zero: Instant,
 }
 impl Default for Tap {
     fn default() -> Self {
@@ -17,6 +23,9 @@ impl Default for Tap {
             ring: (0..CAP).map(|_| AtomicU64::new(0)).collect(),
             head: AtomicUsize::new(0),
             lease: AtomicU32::new(0),
+            known: AtomicUsize::new(0),
+            due: AtomicU64::new(0),
+            zero: Instant::now(),
         }
     }
 }
@@ -25,6 +34,25 @@ impl Tap {
         self.lease
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_ok()
+    }
+    /// The next frame is heard at `at`.
+    pub fn starts(&self, at: Instant) {
+        self.known.store(self.head.load(Ordering::Relaxed), Ordering::Relaxed);
+        self.due.store(at.saturating_duration_since(self.zero).as_micros().max(1) as u64, Ordering::Relaxed)
+    }
+    /// The frame that is heard at `now`, of those up to `head`.
+    pub fn heard(&self, head: usize, now: Instant, rate: f32) -> usize {
+        let due = self.due.load(Ordering::Relaxed);
+        if due == 0 {
+            return head;
+        }
+        let since = now.saturating_duration_since(self.zero).as_micros() as i64 - due as i64;
+        let frame = self.known.load(Ordering::Relaxed) as i64 + (since as f64 * rate as f64 / 1e6) as i64;
+        (frame.max(0) as usize).min(head)
+    }
+    pub fn frame(&self, i: usize) -> (f32, f32) {
+        let bits = self.ring[i % CAP].load(Ordering::Relaxed);
+        (f32::from_bits(bits as u32), f32::from_bits((bits >> 32) as u32))
     }
     pub fn push(&self, frame: &[f32]) {
         let l = frame[0].to_bits() as u64;
@@ -65,12 +93,8 @@ impl Spectrum {
         }
         self.last = h;
         for i in 0..N {
-            let bits = tap.ring[h.wrapping_sub(N).wrapping_add(i) % CAP].load(Ordering::Relaxed);
-            self.bins[i] = Complex::new(
-                f32::from_bits(bits as u32),
-                f32::from_bits((bits >> 32) as u32),
-            )
-            .scale(self.window[i]);
+            let (l, r) = tap.frame(h.wrapping_sub(N).wrapping_add(i));
+            self.bins[i] = Complex::new(l, r).scale(self.window[i]);
         }
         self.fft.fft_inplace(&mut self.bins);
         let per = eq.sample_rate() as f32 / N as f32;

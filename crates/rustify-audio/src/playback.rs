@@ -1071,7 +1071,7 @@ impl Player {
         let mut next = 0;
         let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32], delay| {
             let now = Instant::now();
-            fx.begin_buffer();
+            fx.begin_buffer_at(now, delay);
             let frames = output.len() / out_channels as usize;
             let out_ch = out_channels as usize;
             let playing_now = plying.load(Ordering::Relaxed);
@@ -1248,7 +1248,7 @@ impl Player {
             let now = Instant::now();
             #[cfg(test)]
             clicks::wait_for_decoder(&name, &sh, output.len());
-            fx.begin_buffer();
+            fx.begin_buffer_at(now, delay);
             let frames = output.len() / out_ch;
             let playing_now = sh.playing.load(Ordering::Relaxed);
             let mut fade = f32::from_bits(sh.gain.load(Ordering::Relaxed));
@@ -1808,6 +1808,22 @@ mod clicks {
         listen(Player::play_owned(tone().collect(), RATE, 1, None, Default::default(), 1., "voice").unwrap(), "voice")
     }
 
+    #[test]
+    fn what_plays_is_seen_in_the_band_it_belongs_to() {
+        let eq = Arc::new(EqShared::new());
+        let mut bands = crate::Bands::default();
+        let out = Player::play_decoder(wav(RATE, 1, tone()), 0, None, eq.clone(), 0., "bands").unwrap();
+        let mut look = || bands.read(&eq, Instant::now());
+        look();
+        thread::sleep(Duration::from_millis(400));
+        let seen = look().expect("it is heard, however low the volume is");
+        assert!(seen.iter().any(|v| *v > 0.9), "{seen:?}");
+        out.pause();
+        thread::sleep(Duration::from_millis(400));
+        look();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(look(), None, "nothing comes in a pause");
+    }
     #[test]
     fn a_song_changes_its_key_while_it_plays() {
         let title = "key";

@@ -176,6 +176,8 @@ pub struct Starts {
     generation: u64,
     errors: u64,
     at: Instant,
+    /// Where in the song it begins.
+    ms: u64,
 }
 impl Starts {
     /// After this the player is believed, whatever it says.
@@ -194,10 +196,11 @@ impl Starts {
             now_playing: Some(self.track.clone()),
             context_uri: self.uri.clone(),
             context_label: self.label.clone(),
+            context_song: self.track.uri.clone(),
             audio_loading: true,
             playing: false,
             paused: false,
-            position_ms: 0,
+            position_ms: self.ms,
             duration_ms: self.track.duration_ms,
             format_label: String::new(),
             stream_format: None,
@@ -211,7 +214,7 @@ impl Starts {
 #[test]
 fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
     let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
-    let starts = Starts { track: track("b"), label: "List".into(), uri: "list".into(), generation: 4, errors: 1, at: Instant::now() };
+    let starts = Starts { track: track("b"), label: "List".into(), uri: "list".into(), generation: 4, errors: 1, at: Instant::now(), ms: 0 };
     let old = PlayerState { now_playing: Some(track("a")), paused: true, playback_generation: 4, error_serial: 1, ..Default::default() };
     let soon = Duration::from_millis(100);
     assert!(!old.is_on() && !starts.is_over(&old, soon));
@@ -249,8 +252,8 @@ impl Desk {
     }
     /// The order of the songs of a record, where the listener picked one.
     pub fn album_order(&self, a: &AlbumPage) -> Option<Vec<usize>> {
-        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| css::apple() && s.key != PlaylistSort::Custom)?;
-        Some(playlist_sort_order(&a.tracks, sort))
+        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| s.key != PlaylistSort::Custom)?;
+        Some(self.song_order(&a.tracks, sort))
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
         self.extra.show_sort.get(uri).copied().unwrap_or_default()
@@ -275,7 +278,7 @@ impl Desk {
     }
     pub fn playlist_order(&self, l: &PlaylistPage) -> Vec<usize> {
         let liked = l.uri == LIKED;
-        playlist_sort_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+        self.song_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
     }
     pub fn playlist_tracks_ordered(&self, l: &PlaylistPage) -> Vec<Track> {
         let order = self.playlist_order(l);
@@ -317,6 +320,7 @@ impl Desk {
         if std::mem::take(&mut extra.no_sweep) {
             extra.lyric_mode = LyricMode::Line;
         }
+        columns::convert(&mut extra);
         themes::convert(&mut extra);
         let discord_migrated = extra.migrate_discord_default();
         let search_history_migrated = !extra.search_history_v2;
@@ -445,6 +449,7 @@ impl Desk {
             lab: Default::default(),
         };
         d.v.connect = d.connect.snapshot();
+        d.read_heard();
         if language_first || discord_migrated || new_id || search_history_migrated {
             d.save();
         }
@@ -1361,6 +1366,7 @@ impl Desk {
         state.context_len = remote.index_track as usize + 1 + upcoming.len();
         state.context_revision = cluster.changed_timestamp_ms.max(0) as u64;
         state.context_index = remote.index_track as usize;
+        state.context_song = if matches!(remote.track.provider.as_str(), "queue" | "autoplay") { String::new() } else { remote.track.uri.clone() };
         state.shuffle = remote.shuffle;
         state.repeat = if remote.repeat_track {
             RepeatMode::Track
@@ -1622,7 +1628,7 @@ impl Desk {
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
         self.v.starts.as_ref().map_or(state.clone(), |s| Arc::new(s.over(&state)))
     }
-    fn expect_start(&mut self, label: &str, uri: &str, track: &Track) {
+    fn expect_start(&mut self, label: &str, uri: &str, track: &Track, ms: u64) {
         let now = self.player.snapshot();
         self.v.starts = Some(Starts {
             track: track.clone(),
@@ -1631,9 +1637,14 @@ impl Desk {
             generation: now.playback_generation,
             errors: now.error_serial,
             at: Instant::now(),
+            ms,
         })
     }
     pub fn start(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize) {
+        self.start_at(label, uri, ts, idx, 0)
+    }
+    /// Plays these songs from the one at `idx`, and that one from `ms`.
+    pub fn start_at(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize, ms: u64) {
         if ts.is_empty() {
             return;
         }
@@ -1656,10 +1667,14 @@ impl Desk {
         }
         // By place, not by song: a list may have the same one twice.
         let start = ts.iter().take(idx).filter(|t| !self.track_blocked(t)).count().min(tracks.len() - 1);
-        self.expect_start(label, uri, &tracks[start]);
+        let tracks = self.radio_order(label, uri, tracks, start);
+        self.expect_start(label, uri, &tracks[start], ms);
         let first = tracks[start].uri.clone();
         self.player
             .play_context(label.into(), uri.into(), tracks, start);
+        if ms > 0 {
+            self.player.seek_ms(ms)
+        }
         self.go_on_from(&first)
     }
     pub fn single(&mut self, t: &Track) {
@@ -1672,7 +1687,7 @@ impl Desk {
         self.v.started = true;
         self.v.pending_play = None;
         self.v.restore = None;
-        self.expect_start("Single", "", t);
+        self.expect_start("Single", "", t, 0);
         self.player.play_track(t.clone());
         self.go_on_from(&t.uri)
     }
@@ -1835,10 +1850,31 @@ impl Desk {
         } else if let Some(p) = self.pages.get(&Route::item(LIKED)).cloned() {
             if let Page::List(l) = p.as_ref() {
                 let ts = self.playlist_tracks_ordered(l);
-                self.start(&l.title, &l.uri, &ts, 0)
+                self.start_list(&l.title, &l.uri, &ts)
             } else if let Some((l, u, ts)) = p.playback() {
-                self.start(l, u, ts, 0)
+                self.start_list(l, u, ts)
             }
+        }
+    }
+    /// What the play button of a page starts: its name, its address and its songs.
+    pub fn playable(&self, p: &Page) -> Option<(String, String, Vec<Track>)> {
+        match p {
+            Page::List(l) => Some((
+                l.title.clone(),
+                l.uri.clone(),
+                self.playlist_tracks_ordered(l),
+            )),
+            Page::Album(a) if self.album_order(a).is_some() => {
+                let songs = self.album_order(a).into_iter().flatten().filter_map(|i| a.tracks.get(i).cloned());
+                Some((a.title.clone(), a.uri.clone(), songs.collect()))
+            }
+            Page::Episode(e) => {
+                let t = e.as_track();
+                Some((t.title.clone(), t.uri.clone(), vec![t]))
+            }
+            other => other
+                .playback()
+                .map(|(l, u, ts)| (l.to_string(), u.to_string(), ts.to_vec())),
         }
     }
     fn resolve(&mut self, ctx: &mut Context) {
@@ -1867,21 +1903,7 @@ impl Desk {
             }
             return;
         }
-        let data = match p.as_deref() {
-            Some(Page::List(l)) => Some((
-                l.title.clone(),
-                l.uri.clone(),
-                self.playlist_tracks_ordered(l),
-            )),
-            Some(Page::Episode(e)) => {
-                let t = e.as_track();
-                Some((t.title.clone(), t.uri.clone(), vec![t]))
-            }
-            Some(other) => other
-                .playback()
-                .map(|(l, u, ts)| (l.to_string(), u.to_string(), ts.to_vec())),
-            None => None,
-        };
+        let data = p.as_deref().and_then(|p| self.playable(p));
         if restore {
             if let Some((_, _, ts)) = data.as_ref() {
                 if let Some(idx) = ts.iter().position(|t| t.uri == self.prefs.last_track_uri) {
@@ -1903,7 +1925,7 @@ impl Desk {
                 self.v.restore = Some(other)
             }
         } else if let Some((l, u, ts)) = data.filter(|x| !x.2.is_empty()) {
-            self.start(&l, &u, &ts, 0)
+            self.start_list(&l, &u, &ts)
         } else {
             ctx.toast(
                 Some(Icon::Info),
@@ -1926,17 +1948,8 @@ impl Desk {
             }
         }
     }
-    pub fn tick(&mut self, ctx: &mut Context) {
-        self.art.away = false;
-        if let Some(edit) = ctx.take_toast_action() {
-            self.undo(ctx, Some(edit))
-        }
-        self.themes_tick(ctx);
-        #[cfg(windows)]
-        setup::handoff(ctx, &mut self.setup_child);
-        if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
-            self.v.loading_since = Some(ctx.time);
-        }
+    /// What plays now, here or on another device.
+    fn player_now(&mut self, ctx: &mut Context) -> Arc<PlayerState> {
         self.sync_connect(ctx);
         let local = self.player.snapshot();
         self.local = local.clone();
@@ -1970,13 +1983,36 @@ impl Desk {
         } else {
             local.clone()
         };
-        let display = self.with_start(display);
+        self.with_start(display)
+    }
+    /// The same for an order from outside, which may come while the window draws nothing.
+    pub fn look_at_player(&mut self, ctx: &mut Context) {
+        self.audio = self.player_now(ctx)
+    }
+    pub fn tick(&mut self, ctx: &mut Context) {
+        self.art.away = false;
+        match ctx.take_toast_action() {
+            Some(backup::UNDO) => self.take_back(),
+            Some(places::BACK) => self.place_back(),
+            Some(edit) => self.undo(ctx, Some(edit)),
+            None => {}
+        }
+        self.themes_tick(ctx);
+        #[cfg(windows)]
+        setup::handoff(ctx, &mut self.setup_child);
+        if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
+            self.v.loading_since = Some(ctx.time);
+        }
+        let display = self.player_now(ctx);
         self.track_transition(ctx, &display);
         self.audio = display;
         self.touch_library();
         self.remember_played();
         self.remember_heard();
         self.count_listening();
+        self.tell_song();
+        self.follow_heard();
+        self.follow_queue(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);
@@ -1986,6 +2022,7 @@ impl Desk {
             Quality::Reduced
         };
         ctx.theme.reduce_motion = self.extra.reduce;
+        self.feel(ctx);
         for _ in 0..10 {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
@@ -2364,6 +2401,8 @@ impl Desk {
                         self.set_playlist_cover(ctx, &playlist, path.as_deref())
                     }
                 }
+                Event::BackupTo(folder) => self.save_backup(folder),
+                Event::Backup(news) => self.backup_news(ctx, news),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }

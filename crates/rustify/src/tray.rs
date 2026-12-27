@@ -70,6 +70,18 @@ pub fn request_quit(hwnd: isize) {
     imp::request_quit(hwnd)
 }
 
+/// Whether the system can show a [`crate::notices::Note`].
+pub const NOTES: bool = cfg!(any(windows, target_os = "linux"));
+
+/// Shows a note next to the notification area, in place of the last one. A press on it brings the window
+/// back. It may wait for the system, so it is not for the thread that draws.
+pub fn note(note: &crate::notices::Note) {
+    #[cfg(any(windows, target_os = "linux"))]
+    imp::note(note);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = note;
+}
+
 /// Asks the copy that owns `hwnd` to show its window. Returns whether it did.
 #[cfg(windows)]
 pub fn request_show(hwnd: isize) -> bool {
@@ -563,6 +575,49 @@ mod imp {
         refresh_menu();
     }
 
+    const NOTIFIER: &str = "org.freedesktop.Notifications";
+    const NOTIFIER_PATH: &str = "/org/freedesktop/Notifications";
+
+    /// Brings the window back when the note with the id in `last` is pressed.
+    fn follow_notes(conn: &zbus::blocking::Connection, last: &AtomicU32) -> zbus::Result<()> {
+        let proxy = zbus::blocking::Proxy::new(conn, NOTIFIER, NOTIFIER_PATH, NOTIFIER)?;
+        for pressed in proxy.receive_signal("ActionInvoked")? {
+            let (id, _action): (u32, String) = pressed.body().deserialize()?;
+            if id == last.load(Ordering::Relaxed) {
+                push(Command::Show)
+            }
+        }
+        Ok(())
+    }
+
+    pub fn note(note: &crate::notices::Note) {
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        static FOLLOWS: AtomicBool = AtomicBool::new(false);
+        let Some(conn) = CONN.get() else { return };
+        if !FOLLOWS.swap(true, Ordering::Relaxed) {
+            let conn = conn.clone();
+            let _ = std::thread::Builder::new().name("rustify-notes".into()).spawn(move || {
+                let _ = follow_notes(&conn, &LAST);
+            });
+        }
+        // Some desktops read marks like those of HTML in it.
+        let body = note.text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let mut hints: HashMap<&str, Value> = HashMap::new();
+        hints.insert("desktop-entry", Value::from(crate::APP_ID));
+        hints.insert("transient", Value::from(true));
+        hints.insert("suppress-sound", Value::from(true));
+        if let Some(p) = &note.cover {
+            let side = p.side as i32;
+            hints.insert("image-data", Value::new((side, side, side * 4, true, 8i32, 4i32, p.rgba.clone())));
+        }
+        let actions = ["default", tr("Show Rustify")];
+        let args = ("Rustify", LAST.load(Ordering::Relaxed), icon_name(), note.title.as_str(), body.as_str(), &actions[..], hints, -1i32);
+        let reply = conn.call_method(Some(NOTIFIER), NOTIFIER_PATH, Some(NOTIFIER), "Notify", &args);
+        if let Some(id) = reply.ok().and_then(|r| r.body().deserialize::<u32>().ok()) {
+            LAST.store(id, Ordering::Relaxed)
+        }
+    }
+
     pub fn refresh_icon() {
         let Some(conn) = CONN.get() else { return };
         for signal in ["NewIcon", "NewToolTip"] {
@@ -900,11 +955,13 @@ mod imp {
             UI::{
                 Shell::{
                     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
-                    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-                    NOTIFYICONDATAW,
+                    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME, NIF_TIP, NIIF_LARGE_ICON,
+                    NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE,
+                    NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
                 },
                 WindowsAndMessaging::{
-                    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, KillTimer, LoadIconW,
+                    AppendMenuW, CreateIcon, CreatePopupMenu, DestroyIcon, DestroyMenu,
+                    GetCursorPos, KillTimer, LoadIconW,
                     PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW,
                     SetForegroundWindow, SetTimer, TrackPopupMenu, HICON, ICON_SMALL, IDI_APPLICATION,
                     MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
@@ -1117,7 +1174,7 @@ mod imp {
         }
         if msg == CALLBACK && wp.0 as u32 == TRAY_ID {
             match lp.0 as u32 {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => show_window(),
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK => show_window(),
                 WM_RBUTTONUP => popup(window.0 as isize),
                 _ => {}
             }
@@ -1200,6 +1257,59 @@ mod imp {
         }
     }
 
+    /// Fills a text of the icon, which has a fixed length and ends with a zero.
+    fn fill(to: &mut [u16], text: &str) {
+        let most = to.len() - 1;
+        let mut n = 0;
+        for c in text.chars() {
+            let mut units = [0; 2];
+            let units = c.encode_utf16(&mut units);
+            if n + units.len() > most {
+                break;
+            }
+            to[n..n + units.len()].copy_from_slice(units);
+            n += units.len()
+        }
+        to[n..].fill(0)
+    }
+
+    fn picture(p: &crate::notices::Picture) -> Option<HICON> {
+        let bgra: Vec<u8> = p.rgba.chunks_exact(4).flat_map(|c| [c[2], c[1], c[0], c[3]]).collect();
+        // Nothing of it is cut out. Its lines are padded to 16 bits.
+        let mask = vec![0u8; (p.side.div_ceil(16) * 2 * p.side) as usize];
+        let side = p.side as i32;
+        unsafe { CreateIcon(None, side, side, 1, 32, mask.as_ptr(), bgra.as_ptr()) }.ok()
+    }
+
+    pub fn note(note: &crate::notices::Note) {
+        if !ACTIVE.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut data = icon_data();
+        // One that cannot be shown at once would only come when it is no longer true.
+        data.uFlags |= NIF_INFO | NIF_REALTIME;
+        // The last one would be shown for its whole time first.
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        let quiet = NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        fill(&mut data.szInfoTitle, &note.title);
+        // Without a text there would be no note at all.
+        fill(&mut data.szInfo, if note.text.is_empty() { " " } else { &note.text });
+        let cover = note.cover.as_ref().and_then(picture);
+        let shown = cover.is_some_and(|cover| {
+            data.hBalloonIcon = cover;
+            data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | quiet;
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
+        });
+        if !shown {
+            data.dwInfoFlags = quiet;
+            data.hBalloonIcon = HICON::default();
+            let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        }
+        if let Some(cover) = cover {
+            let _ = unsafe { DestroyIcon(cover) };
+        }
+    }
+
     pub fn set_visible(_visible: bool) {}
 
     pub fn enabled() -> bool {
@@ -1251,6 +1361,18 @@ mod imp {
 
     pub fn refresh_language() {
         thumbnail::refresh();
+    }
+
+    #[test]
+    fn a_long_name_ends_between_two_characters() {
+        let mut to = [7u16; 6];
+        fill(&mut to, "abcd\u{1f600}");
+        assert_eq!(to, [97, 98, 99, 100, 0, 0]);
+        fill(&mut to, "abc\u{1f600}de");
+        assert_eq!((String::from_utf16_lossy(&to[..5]).as_str(), to[5]), ("abc\u{1f600}", 0));
+        fill(&mut to, "");
+        assert_eq!(to, [0; 6]);
+        assert!(picture(&crate::notices::Picture { side: 48, rgba: vec![255; 48 * 48 * 4] }).is_some_and(|i| unsafe { DestroyIcon(i) }.is_ok()));
     }
 }
 

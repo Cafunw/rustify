@@ -24,6 +24,7 @@ pub mod playplay;
 pub mod podcast;
 pub mod proxy;
 pub mod readings;
+pub mod released;
 pub mod spclient;
 pub mod time_zone;
 pub mod user_data;

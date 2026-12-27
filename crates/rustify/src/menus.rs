@@ -1,6 +1,7 @@
 use super::*;
 use actions::{PlaylistPosition as Position, RootlistPosition as Root};
 use changes::Change;
+use columns::Column;
 use rust_glass::{geometry::smoothstep, widgets::popup::{place, Bubble}};
 
 pub struct MenuExit {
@@ -28,6 +29,8 @@ pub enum Menu {
     Clear,
     /// Everything that was counted for the page with the numbers.
     ClearStats,
+    /// What of a file with settings is loaded.
+    Import(Box<backup::Found>),
     Song(Box<Track>, Option<(String, String)>),
     /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
     /// Spotify has. On the page of an artist it has a bit more, and does not lead there.
@@ -50,8 +53,9 @@ pub enum Menu {
     },
     /// What the page shows, and in which order.
     Sorting(Sorted),
-    /// Which columns a list of songs has, or an album. `last` tells whether there is anything for the last one.
-    Columns { album: bool, last: bool },
+    /// Which columns a list of songs has, or an album. `of` are those there is something for, and whether each is
+    /// there by itself.
+    Columns { album: bool, of: Vec<(Column, bool)> },
     /// The rare controls of the player.
     Controls,
     /// How fast a podcast is played.
@@ -124,6 +128,7 @@ impl Menu {
             Logout => "logout".into(),
             Clear => "clear".into(),
             ClearStats => "clear-stats".into(),
+            Import(_) => "import".into(),
             Whole { item, .. } => format!("whole:{}", item.uri),
             Sorting(_) => "sorting".into(),
             Columns { album, .. } => format!("columns:{album}"),
@@ -139,7 +144,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Logout | ProfileEdit { .. })
     }
 }
 
@@ -297,6 +302,7 @@ enum Part {
     List,
     Like,
     Queue,
+    After,
     Radio,
     Artist,
     Album,
@@ -311,6 +317,7 @@ impl Part {
             Self::List => matches!(e.submenu, Some(SubKind::Pick(_))),
             Self::Like => matches!(e.action, Some(Do::Change(Change::Like(..)))),
             Self::Queue => matches!(e.action, Some(Do::Queue(false))),
+            Self::After => matches!(e.action, Some(Do::After(_))),
             Self::Radio => matches!(e.action, Some(Do::Radio(_))),
             Self::Artist => matches!(e.submenu, Some(SubKind::Artists(_))) || matches!(&e.action, Some(Do::Open(r)) if artist(r)),
             // That of an episode is its podcast.
@@ -336,6 +343,8 @@ enum Do {
     PlayTrack,
     Queue(bool),
     QueueAll(Arc<[Track]>),
+    /// Once what plays now is over.
+    After(Arc<[Track]>),
     Edit(String),
     Pin(String, bool),
     Sleep(SleepChoice),
@@ -367,8 +376,11 @@ enum Do {
     /// The name at Spotify, and the one to show.
     Person(String, String, PersonChange),
     Order(Sorted, OrderPick),
-    /// Shows or hides a column of songs, see [`Extras::song_hidden`].
-    Column(bool, usize),
+    /// Shows or hides a column of songs, on albums or elsewhere, which is there by itself or not.
+    Column(bool, Column, bool),
+    /// Shows the columns again that are there by themselves.
+    UsualColumns(bool),
+    ShowPlaying,
     /// Show only the songs that are liked, or all of them again.
     Loved(bool),
     SongOptions,
@@ -560,8 +572,10 @@ impl Desk {
             Sorted::Songs { uri, liked, plays } => {
                 use PlaylistSort::*;
                 let now = self.playlist_sort_for(uri, *liked).key;
-                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Duration, Title] {
-                    if key == Custom && *liked || key == Plays && !*plays {
+                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Mine, Duration, Title, Released, Tempo, PlaylistSort::Key] {
+                    // All songs of a record came out on one day.
+                    let record = uri.starts_with("spotify:album:");
+                    if key == Custom && *liked || key == Plays && !*plays || record && key == Released {
                         continue;
                     }
                     let label = if key == Duration { tr("Time") } else { playlist_sort_label(key, *liked) };
@@ -723,6 +737,7 @@ impl Desk {
                     (Part::List, false),
                     (Part::Like, false),
                     (Part::Queue, false),
+                    (Part::After, false),
                     (Part::Radio, true),
                     (Part::Artist, false),
                     (Part::Album, false),
@@ -743,12 +758,12 @@ impl Desk {
                             list.push(entry);
                             continue;
                         }
-                        list.push(if part == Part::Share { Entry { divider, ..Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(t.uri.clone())) } } else { entry });
-                        if part == Part::Queue {
+                        if part == Part::Radio {
                             let ignored = self.v.ignored.as_ref().is_some_and(|s| s.contains(&t.uri));
                             let (icon, label) = if ignored { (Icon::Check, tr("Include in your taste profile")) } else { (Icon::Minus, tr("Exclude from your taste profile")) };
                             list.push(Entry::new(icon, label, Do::Ignore(t.uri.clone(), !ignored)))
                         }
+                        list.push(if part == Part::Share { Entry { divider, ..Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(t.uri.clone())) } } else { entry });
                     }
                 }
             }
@@ -767,6 +782,9 @@ impl Desk {
                 let artist = page.and_then(|a| a.artists.iter().find(|a| a.uri.starts_with("spotify:artist:"))).map(|a| a.uri.clone());
                 let queue = Entry::new(Icon::Queue, tr("Add to queue"), Do::Queue(false));
                 list.push(Entry { action: songs.clone().map(Do::QueueAll), ..queue });
+                if let Some(label) = self.after_entry() {
+                    list.push(Entry { action: songs.clone().map(Do::After), ..Entry::new(Icon::MusicQueue, label, Do::Shuffle) })
+                }
                 list.push(Entry { action: artist.map(Do::Radio), ..Entry::new(Icon::Music, tr("Go to artist radio"), Do::Shuffle) });
                 list.push(Entry { submenu: songs.map(SubKind::Pick), ..Entry::submenu(Icon::Plus, tr("Add to playlist"), SubKind::Sleep) }.divider());
                 list.push(if self.download.as_ref().is_some_and(|d| canonical_uri(&d.uri) == canonical_uri(u)) {
@@ -820,6 +838,9 @@ impl Desk {
                         tr("Add to queue"),
                         Do::Queue(false),
                     ));
+                }
+                if let Some(label) = self.after_entry() {
+                    list.push(Entry::new(Icon::MusicQueue, label, Do::After(Arc::from([track.clone()]))))
                 }
                 if !local && offline::can_download(&track) {
                     if self
@@ -1290,11 +1311,16 @@ impl Desk {
                     list.push(if n == 0 && !list.is_empty() { show.divider() } else { show })
                 }
             }
-            Columns { album, last } => {
-                let names = if *album { ["Artist", "Plays"] } else { ["Album", "Date added"] };
+            Columns { album, of } => {
+                let choice = &self.extra.columns[*album as usize];
                 list.push(Entry::heading(tr("Columns")));
-                for (n, name) in names.into_iter().enumerate().take(1 + *last as usize) {
-                    list.push(Entry::mark(tr(name), !self.extra.song_hidden[*album as usize][n], Do::Column(*album, n)))
+                // As in the menu of orders, what everybody knows comes first.
+                let (rare, usual): (Vec<_>, Vec<_>) = of.iter().copied().partition(|c| matches!(c.0, Column::Tempo | Column::Key));
+                for (c, usual) in usual.into_iter().chain(rare) {
+                    list.push(Entry::mark(c.label(), choice.wants(c, usual), Do::Column(*album, c, usual)))
+                }
+                if !choice.untouched() {
+                    list.push(Entry::mark(tr("Reset"), false, Do::UsualColumns(*album)).divider())
                 }
             }
             Pace => {
@@ -1305,7 +1331,8 @@ impl Desk {
             }
             Controls => {
                 if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
-                    list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions))
+                    list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions));
+                    list.push(Entry::new(Icon::Locate, tr("Show playing song"), Do::ShowPlaying).hint(self.extra.shortcuts.label(shortcuts::Action::ShowPlaying)))
                 }
                 if let Some(t) = self.movable() {
                     let shift = self.extra.transpose.of(&t.uri);
@@ -1409,7 +1436,7 @@ impl Desk {
     }
 
     fn menu_dims(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | ProfileEdit { .. });
+        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | ProfileEdit { .. });
         let w = if matches!(m, ProfileEdit { .. }) {
             448.
         } else if let Again(a) = m {
@@ -1443,6 +1470,7 @@ impl Desk {
             Edit { .. } => 200.,
             ProfileEdit { .. } => 330.,
             Delete(..) | Block(..) | Clear | ClearStats => 206.,
+            Import(found) => 146. + found.tall(),
             Again(a) => {
                 let words = ctx.layout_text(&a.told(), &TextStyle::new(14.).wrap(w - 2. * pad)).size.y;
                 let lines = again_places(ctx, a, w - 2. * pad).last().map_or(1, |b| b.3 + 1);
@@ -1750,6 +1778,10 @@ impl Desk {
                         if self.v.menu_focus {
                             ui.ctx.set_focus(Some(r.id));
                             self.v.menu_focus = false;
+                            // A name that was made up goes away with the first letter of a better one.
+                            if create && !name.is_empty() {
+                                rust_glass::widgets::text_edit::select_all(ui.ctx, r.id)
+                            }
                         }
                         if !*folder && !create {
                             ui.add(
@@ -1813,9 +1845,21 @@ impl Desk {
                                     selected = Some(Do::Change(Change::Delete(u.clone())))
                                 }
                                 Block(u, n) => selected = Some(Do::Person(u.clone(), n.clone(), PersonChange::Block(true))),
-                                ClearStats => _ = self.v.meter.clear(),
+                                ClearStats => {
+                                    if self.v.meter.clear() {
+                                        self.forget_heard()
+                                    }
+                                }
                                 _ => self.jobs.cache(true),
                             }
+                            close = true
+                        }
+                    }
+                    Import(found) => {
+                        heading(ui, tr("What should be loaded?"));
+                        found.choose(ui);
+                        if buttons_if(ui, a, tr("Load"), Tone::Main, found.any(), &mut close) {
+                            self.load_backup((**found).clone());
                             close = true
                         }
                     }
@@ -2148,9 +2192,13 @@ impl Desk {
                     self.new_list_of(ctx, tracks)
                 }
             }
-        } else if let Some(Do::Column(album, n)) = selected {
+        } else if let Some(Do::Column(..) | Do::UsualColumns(_)) = selected {
             // It stays open, so that one can see what the list looks like and go on.
-            self.extra.song_hidden[album as usize][n] ^= true;
+            match selected {
+                Some(Do::Column(album, c, usual)) => self.extra.columns[album as usize].toggle(c, usual),
+                Some(Do::UsualColumns(album)) => self.extra.columns[album as usize] = Default::default(),
+                _ => (),
+            }
             self.save();
             self.v.menu = Some(m);
             ctx.request_repaint()
@@ -2170,7 +2218,8 @@ impl Desk {
                 Do::Pin(u, on) => self.change(ctx, Change::Pin(u, on)),
                 Do::Next(menu) => self.popup_from(ctx, menu, self.v.menu_anchor),
                 Do::Order(what, pick) => self.set_order(&what, pick),
-                Do::Column(..) => (),
+                Do::Column(..) | Do::UsualColumns(_) => (),
+                Do::ShowPlaying => self.show_playing(ctx),
                 Do::Loved(on) => {
                     self.v.apple.loved = on;
                     if on {
@@ -2246,6 +2295,7 @@ impl Desk {
                     }
                     ctx.toast(Some(Icon::Queue), tr("Added to queue"))
                 }
+                Do::After(tracks) => self.play_after(ctx, &tracks),
                 Do::Queue(next) => {
                     if let Song(t, _) | Short(t, _) = m {
                         if self.track_blocked(&t) {
@@ -2750,6 +2800,10 @@ fn again_places(ctx: &mut Context, a: &repeats::Adding, room: f32) -> Vec<(&'sta
     all.iter().enumerate().map(|(n, (l, pick))| (*l, at[n].0 + room - end(at[n].1), widths[n], at[n].1, *pick)).collect()
 }
 fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool {
+    buttons_if(ui, a, ok, tone, true, close)
+}
+/// The same, where there may be nothing to confirm yet.
+fn buttons_if(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, ready: bool, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
     if pill(
@@ -2762,7 +2816,7 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool
     ) {
         *close = true
     }
-    button(ui, "confirm", b, ok, None, 14., tone, true)
+    ui.add_enabled(ready, |ui| button(ui, "confirm", b, ok, None, 14., tone, true))
 }
 
 #[test]

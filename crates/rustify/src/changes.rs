@@ -462,6 +462,10 @@ impl Change {
         }
     }
 }
+/// Whether the listener can like it: neither a file of this computer nor what the DJ says.
+pub fn likeable(t: &Track) -> bool {
+    t.narration.is_none() && (t.uri.starts_with("spotify:track:") || t.uri.starts_with("spotify:episode:"))
+}
 impl Desk {
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
         if self.pending.is_some() {
@@ -474,6 +478,9 @@ impl Desk {
     /// Takes back the edit with this number, or the last one. One that is still being saved is taken back
     /// when it is.
     pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
+        if self.undo_clear(ctx, number) {
+            return;
+        }
         if self.pending.is_some() {
             self.v.undo_waits = Some(number);
             return;
@@ -547,14 +554,20 @@ impl Desk {
         let j = self.jobs.clone();
         #[cfg(feature = "lab")]
         if self.v.edits_are_saved {
-            return j.send(Event::Changed(Ok(None)));
+            // A new playlist has an address only where something is done with it.
+            let new = self.v.create_add_track.is_some().then(|| "spotify:playlist:saved".to_owned());
+            return j.send(Event::Changed(Ok(new.filter(|_| matches!(c, Create(_, false))))));
         }
+        // Many songs are sent in many requests.
+        let patience = 40 + if let Add(_, ts) = &c { ts.len() as u64 / 50 } else { 0 };
         tokio::spawn(async move {
-            let result = match tokio::time::timeout(Duration::from_secs(40), c.apply(&j)).await {
+            let result = match tokio::time::timeout(Duration::from_secs(patience), c.apply(&j)).await {
                 Ok(Ok(new)) => Ok(new),
                 _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
             };
             j.send(Event::Changed(result));
+            // Nobody else would tell a window that is hidden.
+            tray::wake()
         });
     }
     pub fn finish_change(&mut self, ctx: &mut Context, res: Result<Option<String>, &'static str>) {
@@ -582,6 +595,7 @@ impl Desk {
                 // It would be the one before that now.
                 undo_after = undo_after.filter(Option::is_some);
                 self.v.undos.extend(undo.undoes);
+                self.tell_liked(msg);
                 if let Some(Page::List(l)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref)
                 {
                     self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
@@ -589,6 +603,7 @@ impl Desk {
                 ctx.toast(Some(Icon::Warning), msg)
             }
             Ok(new) => {
+                self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
                     let n = self.v.undo_number;
                     self.v.undo_number += 1;
@@ -639,6 +654,68 @@ impl Desk {
         }
         if let Some(number) = undo_after {
             self.undo(ctx, number)
+        }
+        if let Some((t, on, tells)) = self.v.like_waits.take() {
+            self.like_blind(ctx, t, on, tells)
+        }
+    }
+    /// Finishes an edit that was saved while the window is in no hurry to draw, or away.
+    pub fn finish_behind(&mut self, ctx: &mut Context, away: bool) {
+        if self.pending.is_none() {
+            return;
+        }
+        self.drop_pictures();
+        self.waiting.extend(self.rx.try_iter());
+        while let Some(at) = self.waiting.iter().position(|e| matches!(e, Event::Changed(_))) {
+            let Some(Event::Changed(result)) = self.waiting.remove(at) else { return };
+            self.finish_change(ctx, result);
+            // Its message would be the first thing to see when the window comes back, however late.
+            if let Some((n, _)) = self.v.undos.last().filter(|_| away) {
+                ctx.close_toast(*n)
+            }
+        }
+    }
+    /// Likes the song that plays. `takes` likes one no longer that was liked already.
+    pub fn like_playing(&mut self, ctx: &mut Context, takes: bool) {
+        // Without frames nobody has looked at the player since.
+        let here = self.v.behind && self.v.connect_remote.is_empty();
+        let song = if here { self.player.snapshot().now_playing.clone() } else { self.audio.now_playing.clone() };
+        let Some(t) = song else { return self.answer(ctx, None, tr("Nothing is playing.")) };
+        if !likeable(&t) {
+            self.answer(ctx, Some(&t), tr("Only songs from Spotify can be liked"))
+        } else if takes {
+            self.like(ctx, &t)
+        } else if self.saved(&t.uri) {
+            // Nobody looks at the heart from there, so a second press takes nothing away.
+            self.answer(ctx, Some(&t), tr("Already in Liked Songs"))
+        } else {
+            self.like_blind(ctx, t, true, self.v.behind)
+        }
+    }
+    /// Likes a song or no longer does, once the edit before it is saved. The system `tells` what came of it.
+    fn like_blind(&mut self, ctx: &mut Context, t: Track, on: bool, tells: bool) {
+        if self.pending.is_some() {
+            self.v.like_waits = Some((t, on, tells))
+        } else if self.saved(&t.uri) != on {
+            self.v.like_told = tells.then(|| t.clone());
+            if t.uri.starts_with("spotify:track:") { self.change(ctx, Like(t, on)) } else { self.like(ctx, &t) }
+        }
+    }
+    /// The same for an order from outside.
+    pub fn like_ordered(&mut self, ctx: &mut Context, t: Track, on: bool) -> &'static str {
+        match (self.saved(&t.uri) == on, on) {
+            (true, true) => "Already in Liked Songs",
+            (true, false) => "Not in Liked Songs",
+            (_, on) => {
+                self.like_blind(ctx, t, on, false);
+                if on { "Added to Liked Songs" } else { "Removed from Liked Songs" }
+            }
+        }
+    }
+    /// Answers a like from another window with what became of it.
+    fn tell_liked(&mut self, said: &str) {
+        if let Some(t) = self.v.like_told.take() {
+            self.note(Some(&t), said)
         }
     }
     pub fn like(&mut self, ctx: &mut Context, t: &Track) {

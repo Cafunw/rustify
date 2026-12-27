@@ -1,10 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod api;
 mod apple;
 mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
+mod backup;
+mod beat;
 mod chrome;
+mod columns;
 mod connect;
 mod cover_cache;
 mod cover_view;
@@ -21,12 +25,14 @@ mod equalizer;
 mod feed;
 mod find;
 mod folders;
+mod fresh;
 mod glass;
 mod glide;
 mod hotkeys;
 mod i18n;
 mod icons;
 mod instance;
+mod jump;
 #[cfg(feature = "lab")]
 mod lab;
 mod media;
@@ -48,12 +54,17 @@ mod memory;
 mod menus;
 mod motion;
 mod native;
+mod notices;
 mod offline;
+mod orders;
 mod pace;
 mod pages;
 mod picking;
+mod pipe;
+mod places;
 mod playback;
 mod proxy;
+mod queue;
 mod repeats;
 mod session;
 mod shows;
@@ -135,6 +146,7 @@ struct Rustify {
     stored_skin: Option<Skin>,
     mini: mini::MiniWindow,
     tidy: memory::Tidy,
+    orders: orders::Office,
 }
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = (760., 540.);
@@ -167,8 +179,17 @@ impl Rustify {
     fn sync_tray_visibility(&self) {
         tray::set_visible(self.on_screen());
     }
+    /// Notices whether the listener looks at another window. The input knows it only while there are frames.
+    fn sync_behind(&mut self) {
+        let there = self.on_screen();
+        let front = there && self.window.as_ref().is_some_and(|w| w.has_focus());
+        if let Some(d) = self.desk.as_mut() {
+            d.v.behind = !front;
+            d.v.mini_there = there && self.mini.active()
+        }
+    }
     fn pump_tray(&mut self, ctx: &mut Context) {
-        let mut show = false;
+        let mut show = self.orders.work(ctx, self.desk.as_mut());
         let mut hide = false;
         let mut quit = false;
         while let Some(command) = tray::next() {
@@ -521,6 +542,7 @@ impl App for Rustify {
     fn minimized_update(&mut self) {
         self.poll_auth();
         self.sync_tray_visibility();
+        self.sync_behind();
         if let Some(d) = &mut self.desk {
             let a = d.player.snapshot();
             d.poll_remote_ab_minimized(&a);
@@ -534,9 +556,11 @@ impl App for Rustify {
             }
             d.sleep_poll(None);
             d.count_listening();
+            d.tell_song();
             d.sync_discord();
             d.sync_tray();
-            d.drop_pictures()
+            d.drop_pictures();
+            self.orders.tell(None, d)
         }
     }
     fn rest(&mut self, ctx: &mut Context) {
@@ -587,11 +611,17 @@ impl App for Rustify {
         tray::set_visible(false);
     }
     fn woken(&mut self, ctx: &mut Context) {
+        self.sync_behind();
         self.pump_tray(ctx);
+        let away = !self.on_screen();
+        if let Some(d) = self.desk.as_mut().filter(|d| d.v.behind) {
+            d.finish_behind(ctx, away)
+        }
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
             d.local = d.player.snapshot();
             d.count_listening();
+            d.tell_song();
             d.mix_tick()
         }
     }
@@ -625,6 +655,7 @@ impl App for Rustify {
             ctx.request_repaint()
         }
         self.sync_tray_visibility();
+        self.sync_behind();
         self.poll_auth();
         let i = &ctx.input;
         let used = i.down || i.delta != Vec2::ZERO || i.scroll != Vec2::ZERO || !i.keys.is_empty() || !i.text.is_empty();
@@ -758,6 +789,9 @@ impl App for Rustify {
             chrome::controls(ctx, w)
         }
         self.mini.finish_frame(ctx, drew_mini);
+        if let Some(d) = self.desk.as_mut() {
+            self.orders.tell(Some(ctx), d)
+        }
     }
     fn file_dropped(&mut self, ctx: &mut Context, p: &std::path::Path) {
         if let Some(d) = self.desk.as_mut() {
@@ -807,6 +841,9 @@ impl App for Rustify {
 const APP_ID: &str = "io.github.davidonchik.Rustify";
 
 fn run_app() -> Result<(), String> {
+    if let Some(code) = pipe::command() {
+        std::process::exit(code)
+    }
     #[cfg(windows)]
     if let Some(result) = setup::startup() {
         return result;
@@ -837,6 +874,8 @@ fn run_app() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
+    let orders = orders::Office::new();
+    pipe::serve(orders.line().clone());
     let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
@@ -866,6 +905,7 @@ fn run_app() -> Result<(), String> {
         stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
         mini: mini::MiniWindow::default(),
         tidy: memory::Tidy::default(),
+        orders,
     };
     let result = run(
         Options {

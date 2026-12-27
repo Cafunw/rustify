@@ -585,12 +585,17 @@ pub enum PlaylistSort {
     Album,
     Added,
     Duration,
-    /// How often everybody played it. Only the Apple Music version offers it.
+    /// How often everybody played it.
     Plays,
+    /// How often it was played on this computer.
+    Mine,
+    Released,
+    Tempo,
+    Key,
 }
 impl PlaylistSort {
     pub fn default_desc(self) -> bool {
-        matches!(self, Self::Added | Self::Plays)
+        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -671,6 +676,10 @@ pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
         PlaylistSort::Added => tr("Added to playlist"),
         PlaylistSort::Duration => tr("Duration"),
         PlaylistSort::Plays => tr("Plays"),
+        PlaylistSort::Mine => tr("Your plays"),
+        PlaylistSort::Released => tr("Release date"),
+        PlaylistSort::Tempo => tr("BPM"),
+        PlaylistSort::Key => tr("Key"),
     }
 }
 #[test]
@@ -726,6 +735,8 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
                     (a, b) => b.is_some().cmp(&a.is_some()),
                 };
             }
+            // Nobody knows them from the song alone, see [`Desk::song_order`].
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key => std::cmp::Ordering::Equal,
         };
         if desc {
             cmp.reverse()
@@ -774,8 +785,12 @@ pub struct Extras {
     /// Where the columns of songs end in the Apple Music version, as shares of their room: those of a
     /// list, and those of an album. 0 is the usual place.
     pub song_columns: [[f32; 2]; 2],
-    /// Which of these columns are hidden, in a list and on an album: the one behind the title, and the last.
+    /// From before all versions had the same columns: which ones were hidden, in a list and on an album. The one
+    /// behind the title, and the last. [`Desk::new`] turns it into `columns`.
+    #[serde(skip_serializing)]
     pub song_hidden: [[bool; 2]; 2],
+    /// Which columns of songs the listener wants, in a list and on an album.
+    pub columns: [columns::Choice; 2],
     /// Width the listener gave the column of the artists in the Apple Music version. 0 is the usual one.
     pub artists_width: f32,
     /// Width the listener gave the library. 0 is the usual one.
@@ -797,6 +812,9 @@ pub struct Extras {
     /// Draws every frame in full, however busy the graphics card is.
     pub no_tune: bool,
     pub close_behavior: CloseBehavior,
+    /// The system says which song plays while another window is in front.
+    #[serde(default)]
+    pub song_notes: bool,
     pub plain: bool,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
@@ -812,6 +830,11 @@ pub struct Extras {
     /// Shortcuts that work in other windows too.
     #[serde(default)]
     pub hotkeys: bool,
+    /// Whether programs on this computer may control the player, and the port they use if it is not the usual one.
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default)]
+    pub control_port: u16,
     pub no_connect: bool,
     pub custom_css: bool,
     /// From before every theme was a part of the app: a style sheet that changed one.
@@ -832,11 +855,21 @@ pub struct Extras {
     pub colors: crate::css::ThemeColors,
     pub glass: glass::GlassStyle,
     pub skip_dj_speech: bool,
+    /// Shuffle is plain chance, and does not go by what was heard lately.
+    pub plain_shuffle: bool,
+    /// Songs heard within this many days come last, or not at all. 0 for all of them.
+    pub spare_days: u32,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
     #[serde(default)]
     pub heard: HashMap<String, shows::Heard>,
+    /// Where playlists and albums were left, the last one first.
+    pub places: Vec<places::Place>,
+    /// Lists do not offer to go on where they were left.
+    pub no_places: bool,
+    /// What moves with the music.
+    pub beat: beat::Beat,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -1148,6 +1181,17 @@ pub struct View {
     pub key_at: Option<f32>,
     pub local_filter: String,
     pub meter: stats::Meter,
+    pub facts: columns::Facts,
+    pub here: places::Here,
+    pub jump: jump::Jump,
+    pub feel: beat::Feel,
+    pub fresh: fresh::Record,
+    /// The queue that becomes a playlist.
+    pub queue_saving: Option<queue::Saving>,
+    /// What was cleared in it, while it goes out of sight.
+    pub queue_gone: Option<queue::Gone>,
+    /// The number that takes back what was cleared in the queue last, and the context it belongs to.
+    pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,
@@ -1338,6 +1382,24 @@ pub struct View {
     pub selection_uri: String,
     pub selected_tracks: HashSet<String>,
     pub selection_anchor: Option<usize>,
+    /// The songs that the list on the page has for the queue, and the row that the keyboard is on, with its frame.
+    pub to_queue: Vec<Track>,
+    pub key_row: Option<(u64, Vec2)>,
+    /// The listener looks at another window.
+    pub behind: bool,
+    /// The small player is on the screen.
+    pub mini_there: bool,
+    /// The song that the listener knows of.
+    pub song_told: String,
+    pub backup: backup::Backup,
+    /// The server for other programs.
+    pub api: api::Api,
+    /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
+    pub like_waits: Option<(Track, bool, bool)>,
+    pub like_told: Option<Track>,
+    /// The notes there would have been.
+    #[cfg(feature = "lab")]
+    pub notes: Vec<(String, String)>,
     /// What the list on the page was asked to do, and in which frame.
     pub rows_act: Option<(picking::RowsAct, u64)>,
     /// The edit that comes of it, for when the page is drawn: until then its rows are the ones from before.

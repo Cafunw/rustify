@@ -11,7 +11,7 @@ pub const BAD_EMPTY: &str = "spotify:playlist:empty";
 pub const BAD_FIELDS: &str = "spotify:album:broken";
 pub const BAD_HUGE: &str = "spotify:playlist:huge";
 /// A page of the catalog shows up after this long, so loading states can be seen.
-const LATENCY: Duration = Duration::from_millis(320);
+pub const LATENCY: Duration = Duration::from_millis(320);
 const LONG: &str = "The Unreasonably Long Name of an Interlude That Became the Closing Track (Live at the Old Observatory, 2025 Remaster)";
 
 /// Id, name, portrait, monthly listeners.
@@ -518,6 +518,15 @@ pub fn tempos(uris: &[String]) -> HashMap<String, rustify_core::mix::Tempo> {
         rustify_core::mix::Tempo { bpm: 118. + (n % 16) as f32, key: format!("{}{}", n / 16 % 12 + 1, if n % 2 == 0 { "A" } else { "B" }), color: None }
     };
     uris.iter().map(|u| (u.clone(), of(u))).collect()
+}
+/// When these songs came out. Of some only the year is known, and of a few nothing at all.
+pub fn released(uris: &[String]) -> HashMap<String, u32> {
+    let of = |u: &String| {
+        let n = u.bytes().fold(3u32, |n, b| n.wrapping_mul(31).wrapping_add(b as u32));
+        let year = (1968 + n % 58) * 10_000;
+        (n % 11 > 0).then_some(if n % 5 == 0 { year } else { year + (n / 58 % 12 + 1) * 100 + n / 700 % 28 + 1 })
+    };
+    uris.iter().filter_map(|u| Some((u.clone(), of(u)?))).collect()
 }
 pub fn grid(uri: &str) -> rustify_core::mix::Grid {
     let beat = 60_000. / tempos(&[uri.into()])[uri].bpm;

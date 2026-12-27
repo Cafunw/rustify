@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Rustify</title>
+<style>
+  html { background: transparent; color: #fff; font: 600 18px/1.3 system-ui, "Segoe UI", sans-serif; }
+  body { margin: 0; padding: 12px; overflow: hidden; }
+  #card {
+    display: flex; gap: 14px; align-items: center; box-sizing: border-box; max-width: 520px; padding: 12px;
+    border-radius: 16px; background: rgb(18 18 20 / .78); transition: opacity .4s, transform .4s;
+  }
+  #card.away { opacity: 0; transform: translateY(12px); }
+  #card.paused { opacity: .55; }
+  img { width: 76px; height: 76px; flex: none; border-radius: 9px; object-fit: cover; }
+  img:not([src]) { display: none; }
+  #words { flex: 1; min-width: 0; transition: opacity .2s; }
+  #card.turning #words, #card.turning img { opacity: 0; }
+  img { transition: opacity .2s; }
+  p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #artist { margin-top: 2px; font-size: 15px; font-weight: 500; opacity: .72; }
+  #line { height: 4px; margin-top: 11px; border-radius: 2px; background: rgb(255 255 255 / .2); overflow: hidden; }
+  #line i { display: block; width: 0; height: 100%; border-radius: 2px; background: #fff; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div id="card" class="away"><img alt=""><div id="words"><p id="title"></p><p id="artist"></p><div id="line"><i></i></div></div></div>
+<script nonce="{nonce}">
+  const at = id => document.getElementById(id), card = at("card"), picture = card.querySelector("img"), bar = card.querySelector("i");
+  let now = null, shown = "";
+  function fill() {
+    at("title").textContent = now.title;
+    at("artist").textContent = now.artist;
+    now.cover ? picture.src = now.cover : picture.removeAttribute("src");
+  }
+  function move() {
+    if (!now || !now.duration_ms) return;
+    const gone = now.status === "playing" ? Math.max(0, Date.now() - now.time_ms) : 0;
+    bar.style.width = Math.min(100, (now.position_ms + gone) / now.duration_ms * 100) + "%";
+  }
+  function open() {
+    const stream = new EventSource("/v1/events" + location.search);
+    stream.addEventListener("state", e => {
+      now = JSON.parse(e.data);
+      const song = now.title + "\n" + now.artist + "\n" + now.cover;
+      if (song !== shown && now.status !== "stopped") {
+        shown = song;
+        card.classList.add("turning");
+        setTimeout(() => { fill(); card.classList.remove("turning"); }, 200);
+      }
+      card.classList.toggle("away", now.status === "stopped");
+      card.classList.toggle("paused", now.status === "paused");
+      move();
+    });
+    // Rustify was closed. It comes back when it is opened again.
+    stream.onerror = () => {
+      card.classList.add("away");
+      if (stream.readyState === EventSource.CLOSED) setTimeout(open, 5000);
+    };
+  }
+  open();
+  setInterval(move, 500);
+</script>
+</html>

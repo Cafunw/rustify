@@ -85,6 +85,9 @@ pub enum Event {
     IgnoreChanged(String, bool, bool),
     PickedDownloadFolder(Option<String>),
     PickedCover(String, Option<String>),
+    /// The folder that the settings are saved to, and how that and loading them went.
+    BackupTo(String),
+    Backup(backup::News),
 }
 #[derive(Clone)]
 pub struct Jobs {
@@ -353,8 +356,8 @@ impl Jobs {
             }
         })
     }
-    /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
-    pub fn image(&self, url: String, avatar: bool, full: bool) {
+    /// The file of a picture, whether there is none at that address, and whether it was on this computer.
+    pub async fn picture(&self, url: &str) -> (Option<Vec<u8>>, bool, bool) {
         fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
             use std::path::Component;
             let raw = url.strip_prefix("rustify-cover:")?;
@@ -372,6 +375,29 @@ impl Jobs {
             }
             std::fs::read(&path).ok()
         }
+        if let Some(bytes) = themes::bundled(url).or_else(|| local_cover_bytes(url)) {
+            return (Some(bytes), false, true);
+        }
+        if let Some(bytes) = cover_cache::load(url) {
+            return (Some(bytes), false, true);
+        }
+        let data = tokio::time::timeout(
+            Duration::from_secs(14),
+            self.api
+                .get_public_bytes(url, &[("User-Agent", "Spotify/1.3.14.3042")]),
+        )
+        .await;
+        let gone = matches!(&data, Ok(Err(SpotifyError::Status { status: 404, .. })));
+        let data = data.ok().and_then(Result::ok);
+        if let Some(bytes) = &data {
+            cover_cache::store(url, bytes);
+        }
+        #[cfg(feature = "lab")]
+        let data = data.or_else(|| lab::fixture::image(url));
+        (data, gone, false)
+    }
+    /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
+    pub fn image(&self, url: String, avatar: bool, full: bool) {
         let j = self.clone();
         tokio::spawn(async move {
             // The profile photo has its own slot, even while Home is fetching covers.
@@ -383,26 +409,7 @@ impl Jobs {
                 };
                 Some(slot)
             };
-            let (data, gone, cached) = if let Some(bytes) = themes::bundled(&url).or_else(|| local_cover_bytes(&url)) {
-                (Some(bytes), false, true)
-            } else if let Some(bytes) = cover_cache::load(&url) {
-                (Some(bytes), false, true)
-            } else {
-                let data = tokio::time::timeout(
-                    Duration::from_secs(14),
-                    j.api
-                        .get_public_bytes(&url, &[("User-Agent", "Spotify/1.3.14.3042")]),
-                )
-                .await;
-                let gone = matches!(&data, Ok(Err(SpotifyError::Status { status: 404, .. })));
-                let data = data.ok().and_then(Result::ok);
-                if let Some(bytes) = &data {
-                    cover_cache::store(&url, bytes);
-                }
-                #[cfg(feature = "lab")]
-                let data = data.or_else(|| lab::fixture::image(&url));
-                (data, gone, false)
-            };
+            let (data, gone, cached) = j.picture(&url).await;
             let img = tokio::task::spawn_blocking(move || {
                 let data = data?;
                 let img = image::load_from_memory(&data).ok()?;

@@ -504,6 +504,13 @@ impl EqRuntime {
         self.live.limiter = db(std::mem::replace(&mut self.lowest, 1.));
         self.shared.report.write(&self.live)
     }
+    /// [`Self::begin_buffer`] for one whose first frame is heard `delay` after `now`.
+    pub(crate) fn begin_buffer_at(&mut self, now: std::time::Instant, delay: Option<std::time::Duration>) {
+        self.begin_buffer();
+        if self.capture {
+            self.shared.tap.starts(now + delay.unwrap_or_default())
+        }
+    }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
         self.room.go(self.shared.place.distance());

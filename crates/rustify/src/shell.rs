@@ -299,6 +299,7 @@ impl Desk {
             self.backdrop(ctx, g);
             self.layout(ctx)
         }
+        self.queue_asked(ctx);
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]
         self.tuner(ctx);

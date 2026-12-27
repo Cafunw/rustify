@@ -216,7 +216,7 @@ fn copy_of_gallery() -> PathBuf {
     user_data::data_dir().join("theme-gallery.json")
 }
 /// Whether a name from the gallery may become a file name.
-fn is_id(id: &str) -> bool {
+pub fn is_id(id: &str) -> bool {
     (2..=40).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 /// A name for a file made of any text.
@@ -251,6 +251,32 @@ fn files() -> Vec<(String, Stamp)> {
     all.dedup();
     all.truncate(MOST_THEMES);
     all
+}
+/// The color themes in the folder, by their names, for another computer.
+pub fn own() -> Vec<(String, String)> {
+    files().into_iter().filter(|f| is_id(&f.0)).filter_map(|(id, _)| open(&id).map(|t| (id, t.css))).collect()
+}
+/// Puts one from another computer there, next to one that has its name but other colors. Says how it is called
+/// if it is new.
+pub fn bring(id: &str, css: &str) -> Result<Option<String>, ()> {
+    if !is_id(id) || css.len() as u64 > MOST_BYTES || css.trim().is_empty() {
+        return Err(());
+    }
+    if open(id).is_some_and(|mine| mine.css == css) {
+        return Ok(None);
+    }
+    let name = free(id);
+    if !is_id(&name) {
+        return Err(());
+    }
+    std::fs::create_dir_all(folder()).map_err(|_| ())?;
+    user_data::write_settings(&file(&name), css.as_bytes()).map_err(|_| ())?;
+    Ok(Some(name))
+}
+pub fn take_back(id: &str) {
+    if is_id(id) {
+        let _ = std::fs::remove_file(file(id));
+    }
 }
 /// The gallery in the form [`GALLERY`] has. What is not right about a theme leaves only that one out.
 fn gallery(bytes: &[u8]) -> Option<Vec<Rc<Theme>>> {
@@ -734,7 +760,7 @@ impl Desk {
     }
     /// Shows the theme with the chosen colors, as their file is now. When it cannot be read, as while
     /// another program writes it, everything stays as it is until [`Self::themes_tick`] tries again.
-    fn dress(&mut self, ctx: &mut Context) -> bool {
+    pub fn dress(&mut self, ctx: &mut Context) -> bool {
         (self.themes.shown, self.themes.missing) = (None, 0);
         let id = self.extra.theme.as_deref();
         let draft = self.themes.draft.as_ref().map(|d| (*d.0).clone());
