@@ -2210,7 +2210,7 @@ impl Desk {
                 ui.ctx.request_repaint_after(Duration::from_millis(33));
             }
         }
-        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ", "Crossfeed", "Balance", "Headphones"]) {
+        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ", "Crossfeed", "Balance", "Headphones", "Headphone correction"]) {
             if searching {
                 settings_mark();
             }

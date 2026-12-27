@@ -917,6 +917,8 @@ pub struct Extras {
     pub eq_crossfeed: u8,
     /// From -1, only the left side, to 1.
     pub eq_balance: f32,
+    /// What makes up for the headphones on this output.
+    pub eq_headphones: Option<headphones::Headphones>,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,
@@ -1175,6 +1177,7 @@ pub struct View {
     pub more: Rect,
     pub more_has_volume: bool,
     pub signal: signal::Shown,
+    pub headphones: headphones::Chooser,
     pub away: distance::Away,
     /// What the menu of the key grows out of, and whether that is the button for more controls.
     pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,

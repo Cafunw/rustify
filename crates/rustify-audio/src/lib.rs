@@ -3,6 +3,7 @@
 mod bands;
 pub mod chain;
 mod compare;
+mod correct;
 pub mod eq;
 mod exclusive;
 pub mod flac;
@@ -24,6 +25,7 @@ pub mod text;
 mod wasapi;
 pub use bands::{Bands, BANDS};
 pub use compare::Listen;
+pub use correct::{Correction, Filter, Shape, Unusable};
 pub use space::Crossfeed;
 pub use spectrum::Spectrum;
 

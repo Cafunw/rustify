@@ -92,3 +92,89 @@ async fn an_output_of_its_own() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Headphones by their model: looked for, chosen with the mouse and the keys, switched off, taken back and removed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn headphones_by_model() {
+    let label = "Headphone correction";
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let tag = if size == SMALL { format!("{tag}-small") } else { tag.to_owned() };
+            let y = if size == SMALL { 230. } else { 430. };
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            play_sound(&mut w, "water").await;
+            w.go(Route::Settings).await;
+            w.scroll_to("Headphone correction: Choose headphones", y).await;
+            w.save(&format!("headphones-{tag}"));
+            assert!(w.find(label).is_none(), "nothing to switch yet");
+            w.click("Headphone correction: Choose headphones");
+            w.wait().await;
+            w.save(&format!("headphones-{tag}-list"));
+            w.text("hd600");
+            w.wait().await;
+            w.save(&format!("headphones-{tag}-found"));
+            let first = w.host.ctx.access_nodes().iter().find(|n| n.label.contains(", oratory1990")).map(|n| n.label.clone());
+            assert_eq!(first.as_deref(), Some("Sennheiser HD 600, oratory1990"));
+            w.tap(Key::Enter);
+            w.frames(2);
+            w.wait().await;
+            w.wait().await;
+            let own = w.desk().extra.eq_headphones.clone().expect("the filters");
+            assert_eq!((own.name.as_str(), own.by.as_str(), own.correction.filters.len()), ("Sennheiser HD 600", "oratory1990", 5));
+            assert_eq!(w.desk().player.equalizer().live().filters, 5, "they are heard without the equalizer");
+            w.save(&format!("headphones-{tag}-used"));
+            w.tap(Key::Escape);
+            w.wait().await;
+            w.save(&format!("headphones-{tag}-row"));
+
+            // Another one with the arrows, over the first.
+            w.click("Headphone correction: Sennheiser HD 600");
+            w.wait().await;
+            w.text("sony");
+            w.wait().await;
+            w.tap(Key::Down);
+            w.tap(Key::Enter);
+            w.wait().await;
+            w.wait().await;
+            let name = w.desk().extra.eq_headphones.clone().unwrap().name;
+            assert!(name.starts_with("Sony") && w.host.ctx.access_nodes().iter().filter(|n| n.label.starts_with("Sony")).nth(1).is_some_and(|n| n.label.starts_with(&name)), "{name}");
+            w.tap(Key::Escape);
+            w.wait().await;
+            w.click(label);
+            w.wait().await;
+            assert_eq!(w.desk().player.equalizer().live().filters, 0);
+            w.save(&format!("headphones-{tag}-off"));
+            w.scroll_to("Undo", 200.).await;
+            w.click("Undo");
+            w.wait().await;
+            assert_eq!(w.desk().player.equalizer().live().filters, 5);
+
+            w.scroll_to(&format!("{label}: {name}"), y).await;
+            w.click(&format!("{label}: {name}"));
+            w.wait().await;
+            w.click("Remove");
+            w.wait().await;
+            assert!(w.desk().extra.eq_headphones.is_none());
+            w.scroll_to("Undo", 200.).await;
+            w.click("Undo");
+            w.wait().await;
+            assert_eq!(w.desk().extra.eq_headphones.as_ref().unwrap().name, name, "and back");
+
+            // Without a list there is a way to ask again.
+            w.scroll_to(&format!("{label}: {name}"), y).await;
+            w.click(&format!("{label}: {name}"));
+            w.wait().await;
+            w.desk().v.headphones.forget();
+            w.frames(30);
+            w.save(&format!("headphones-{tag}-missed"));
+            w.click("Try again");
+            w.wait().await;
+            assert!(w.find("Try again").is_none());
+            w.tap(Key::Escape);
+            w.wait().await;
+            assert!(!w.host.ctx.popup_open(Desk::headphones_id()));
+        }
+    }
+}

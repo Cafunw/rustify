@@ -201,6 +201,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)
     }

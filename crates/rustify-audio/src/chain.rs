@@ -55,6 +55,8 @@ pub struct Live {
     pub crossfeed: Crossfeed,
     /// What is left of each side.
     pub sides: [f32; 2],
+    /// Filters for the headphones.
+    pub filters: u32,
     pub volume: f32,
     /// How far the limiter turns the loudest moment down, in dB.
     pub limiter: f32,
@@ -71,6 +73,7 @@ impl Default for Live {
             distance: 0.,
             crossfeed: Crossfeed::Off,
             sides: [1.; 2],
+            filters: 0,
             volume: 1.,
             limiter: 0.,
         }
@@ -79,7 +82,7 @@ impl Default for Live {
 
 /// The audio thread writes it once for a buffer, and anybody may read it.
 #[derive(Debug)]
-pub(crate) struct Report([AtomicU32; 12]);
+pub(crate) struct Report([AtomicU32; 13]);
 impl Default for Report {
     fn default() -> Self {
         let out = Self(Default::default());
@@ -90,13 +93,13 @@ impl Default for Report {
 impl Report {
     pub(crate) fn write(&self, l: &Live) {
         let floats = [l.level, l.shift, l.speed, l.preamp, l.sides[0], l.sides[1], l.volume, l.limiter, l.distance].map(f32::to_bits);
-        let numbers = [l.bands, l.effect.index() as u32, l.crossfeed as u32];
+        let numbers = [l.bands, l.effect.index() as u32, l.crossfeed as u32, l.filters];
         for (to, v) in self.0.iter().zip(floats.into_iter().chain(numbers)) {
             to.store(v, Ordering::Relaxed)
         }
     }
     pub(crate) fn read(&self) -> Live {
-        let v: [u32; 12] = std::array::from_fn(|i| self.0[i].load(Ordering::Relaxed));
+        let v: [u32; 13] = std::array::from_fn(|i| self.0[i].load(Ordering::Relaxed));
         let f = |i: usize| f32::from_bits(v[i]);
         Live {
             level: f(0),
@@ -110,6 +113,7 @@ impl Report {
             bands: v[9],
             effect: EqEffect::from_index(v[10] as usize),
             crossfeed: Crossfeed::from_index(v[11] as usize),
+            filters: v[12],
         }
     }
 }

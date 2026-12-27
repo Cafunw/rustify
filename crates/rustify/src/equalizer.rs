@@ -207,6 +207,8 @@ pub struct Profile {
     crossfeed: u8,
     #[serde(default)]
     balance: f32,
+    #[serde(default)]
+    headphones: Option<headphones::Headphones>,
 }
 impl Extras {
     fn profile(&self) -> Profile {
@@ -223,6 +225,7 @@ impl Extras {
             effect: self.eq_effect,
             crossfeed: self.eq_crossfeed,
             balance: self.eq_balance,
+            headphones: self.eq_headphones.clone(),
         }
     }
     /// Gives the player all that is set here.
@@ -230,6 +233,7 @@ impl Extras {
         eq.configure(self.eq_config());
         eq.set_crossfeed(Crossfeed::from_index(self.eq_crossfeed as usize));
         eq.set_balance(self.eq_balance);
+        eq.set_correction(self.eq_headphones.as_ref().and_then(|h| h.heard()));
     }
     fn set_curve(&mut self, c: Curve) {
         let c = c.clean();
@@ -246,6 +250,7 @@ impl Extras {
         self.eq_effect = EqEffect::from_index(p.effect as usize).index() as u8;
         self.eq_crossfeed = Crossfeed::from_index(p.crossfeed as usize) as u8;
         self.eq_balance = if p.balance.is_finite() { p.balance.clamp(-1., 1.) } else { 0. };
+        self.eq_headphones = p.headphones.filter(|h| h.correction.is_sane());
         self.eq_name = p.name.filter(|n| {
             self.eq_saved
                 .iter()
@@ -273,6 +278,9 @@ impl Extras {
             .remove(self.output.as_deref().unwrap_or_default())
         {
             self.restore_profile(p)
+        } else {
+            // But it is another pair of headphones, or none.
+            self.eq_headphones = None
         }
     }
     fn edited(&mut self) {
@@ -336,6 +344,14 @@ pub(crate) fn signed(v: f32) -> String {
 }
 
 impl Desk {
+    /// Changes the sound from elsewhere than its card, which has the way back.
+    pub fn change_profile(&mut self, change: impl FnOnce(&mut Extras)) {
+        let before = self.extra.profile();
+        change(&mut self.extra);
+        (self.v.eq.undo, self.v.eq.redo) = (Some(before), false);
+        self.extra.tune(self.player.equalizer());
+        self.save()
+    }
     pub fn equalizer(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let w = width - 32.;
@@ -352,7 +368,7 @@ impl Desk {
         let top = low + if name_row { 48. } else { 0. };
         let view = top + if tiny && remote { 24. } else { 0. };
         let trim = if narrow && manual { 38. } else { 0. };
-        let card = ui.allocate(vec2(width, 440. + view + trim + ears::height(narrow)));
+        let card = ui.allocate(vec2(width, 440. + view + trim + ears::height(narrow) + headphones::height(narrow)));
         if !card.intersects(&ui.clip) {
             return;
         }
@@ -580,6 +596,7 @@ impl Desk {
         }
 
         self.ears(ui, line(440. + view + trim, ears::height(narrow)), narrow, &mut held);
+        self.headphone_row(ui, line(440. + view + trim + ears::height(narrow), headphones::height(narrow)), narrow);
 
         self.hear(ui.ctx);
         if held && !self.v.eq.dragging {

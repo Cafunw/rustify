@@ -35,6 +35,7 @@ pub enum ExportOutcome {
 pub enum Event {
     Outputs(Vec<(String, String)>),
     DeviceFormat(Option<String>, Option<signal::DeviceFormat>),
+    Headphones(headphones::News),
     Account(String, String),
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),

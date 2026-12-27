@@ -23,6 +23,7 @@ mod dj;
 mod ears;
 mod equalizer;
 mod exclusive;
+mod headphones;
 mod feed;
 mod find;
 mod folders;

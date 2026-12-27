@@ -2029,6 +2029,7 @@ impl Desk {
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
                 Event::DeviceFormat(output, format) => self.took_device_format(output, format),
+                Event::Headphones(news) => self.headphone_news(ctx, news),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
                     self.v.market = market;
