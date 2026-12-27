@@ -43,7 +43,7 @@ async fn headphones_leave_and_come_back() {
         w.at(Vec2::ZERO);
         w.wait().await;
         w.save(&shot("card"));
-        assert!(w.node("Play here").is_some() && w.node("Always go on").is_some(), "{tag}");
+        assert!(w.node("Play here").is_some() && w.node("Always keep playing").is_some(), "{tag}");
 
         // The same headphones again: the music goes on by itself, a moment before the place.
         pretend::plug("Headphones", true);
@@ -76,7 +76,7 @@ async fn headphones_leave_and_come_back() {
         pretend::unplug("Headphones");
         until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
         w.wait().await;
-        w.click("Always go on");
+        w.click("Always keep playing");
         until(&mut w, "the music goes on", |d| d.audio.is_playing()).await;
         w.wait().await;
         w.save(&shot("always"));
@@ -92,9 +92,9 @@ async fn headphones_leave_and_come_back() {
 
         // The switch among the settings.
         w.go(Route::Settings).await;
-        w.scroll_to("Pause when headphones leave", 300.).await;
+        w.scroll_to("Pause when headphones disconnect", 300.).await;
         w.save(&shot("setting"));
-        w.click("Pause when headphones leave");
+        w.click("Pause when headphones disconnect");
         w.wait().await;
         assert!(!w.desk().extra.plays_on, "{tag}");
     }
@@ -119,12 +119,12 @@ async fn headphones_leave_a_small_window() {
             until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
             w.wait().await;
             w.save(&format!("unplugged-{tag}-{name}"));
-            for label in ["Play here", "Always go on"] {
+            for label in ["Play here", "Always keep playing"] {
                 let a = w.node(label).unwrap_or_else(|| panic!("{tag} {name}: no {label}")).rect;
                 assert!(w.host.ctx.screen.contains(a.min) && w.host.ctx.screen.contains(a.max), "{tag} {name}: {label} at {a:?}");
             }
             // With the keyboard: the cross, then the two buttons.
-            let id = w.node("Always go on").unwrap().id;
+            let id = w.node("Always keep playing").unwrap().id;
             w.host.ctx.set_focus(Some(id));
             w.key(Key::Tab, false, true);
             assert_eq!(w.on(), "Play here", "{tag} {name}");

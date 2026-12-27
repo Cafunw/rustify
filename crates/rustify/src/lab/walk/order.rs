@@ -447,7 +447,7 @@ async fn a_dj_set_becomes_a_playlist() {
         let shot = |s: &str| format!("e7-dj-{tag}-{s}");
         w.desk().open_dj();
         w.frames(60);
-        assert!(w.node("Save as playlist").is_none(), "{tag}: there is nothing to save yet");
+        assert!(w.node("Save as a playlist").is_none(), "{tag}: there is nothing to save yet");
         let field = w.find("Ask DJ for music…").expect("the field");
         w.press(field);
         w.text("late night synthwave, slow");
@@ -456,13 +456,13 @@ async fn a_dj_set_becomes_a_playlist() {
         for _ in 0..100 {
             w.frames(2);
             tokio::time::sleep(Duration::from_millis(15)).await;
-            if w.node("Save as playlist").is_some() { break }
+            if w.node("Save as a playlist").is_some() { break }
         }
         let at = w.desk().dj.bounds;
         assert!(w.strip(&shot("offer"), at, 40, 4) > 3, "{tag}");
         w.wait().await;
         w.save(&shot("offer-there"));
-        w.click("Save as playlist");
+        w.click("Save as a playlist");
         w.frames(40);
         w.save(&shot("name"));
         w.press(w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Create").expect("the button").rect.center());

@@ -174,7 +174,7 @@ impl Desk {
         all
     }
     pub fn past_settings(&mut self, ui: &mut Ui) {
-        if self.setting_switch(ui, tr("Your own past on Home"), !self.extra.no_past) {
+        if self.setting_switch(ui, tr("Your memories on Home"), !self.extra.no_past) {
             self.extra.no_past ^= true;
             self.put_past_on_home();
             self.save()

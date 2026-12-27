@@ -76,7 +76,7 @@ fn language() -> String {
 fn says(t: Trouble) -> &'static str {
     match t {
         Trouble::Key => tr("DeepL does not accept this key. You can enter another one in Settings, under Lyrics."),
-        Trouble::Spent => tr("Your DeepL key has no letters left for this month."),
+        Trouble::Spent => tr("Your DeepL key has no characters left for this month."),
         Trouble::Language => tr("DeepL does not translate into this language."),
         Trouble::Other => tr("DeepL did not answer. Try again in a moment."),
     }
@@ -235,7 +235,7 @@ impl Desk {
         }
         if !searching {
             let style = TextStyle::new(14.).wrap(ui.available_width());
-            ui.styled_text(tr("Spotify has one for some songs. With a key of your own, the words of the others are sent to DeepL."), style, muted_color());
+            ui.styled_text(tr("Spotify has a translation for some songs. With a key of your own, the lyrics of the others are sent to DeepL."), style, muted_color());
         }
         let id = ui.make_id("translation-key");
         let there = ui.ctx.animate_bool(id, self.extra.translate || self.v.translator.key || searching, motion::tune(motion::Move::Panel, Tuning::SMOOTH)).clamp(0., 1.);
@@ -255,8 +255,8 @@ impl Desk {
                 self.jobs.translation_use()
             }
             let words = match t.used {
-                Some(u) if u.most == 0 || u.most >= ENDLESS => tf("{count} letters this month", &[("count", &format_count(u.used))]),
-                Some(u) => tf("{count} of {total} letters this month", &[("count", &format_count(u.used)), ("total", &format_count(u.most))]),
+                Some(u) if u.most == 0 || u.most >= ENDLESS => tf("{count} characters this month", &[("count", &format_count(u.used))]),
+                Some(u) => tf("{count} of {total} characters this month", &[("count", &format_count(u.used)), ("total", &format_count(u.most))]),
                 None => tr("Saved").into(),
             };
             let l = clamp(ui, &words, 12.5, Weight::Medium, b.width() - 40., 2);

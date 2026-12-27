@@ -166,7 +166,7 @@ impl Desk {
             self.save()
         }
         if self.v.settings_query.trim().is_empty() {
-            ui.styled_text(tr("After a longer pause a song starts where the line or the bar began."), TextStyle::new(14.).wrap(ui.available_width()), muted_color());
+            ui.styled_text(tr("After a longer pause a song goes on from the start of the line or the bar."), TextStyle::new(14.).wrap(ui.available_width()), muted_color());
         }
     }
 }

@@ -226,7 +226,7 @@ impl Desk {
         self.v.stretch.found = match places {
             Some(p) if !p.lengths().is_empty() => Found::There(p),
             Some(_) => Found::Never(tr("No two places of this song sound alike.")),
-            None => Found::Never(tr("This song could not be looked through.")),
+            None => Found::Never(tr("This song could not be analyzed.")),
         };
         if let Some(length) = self.v.stretch.wanted.take() {
             self.set_song_length(ctx, Some(length))
@@ -325,7 +325,7 @@ impl Desk {
         }
         // The one it was pulled to.
         if let Some(Length::Ms(ms)) = now.filter(|_| !out.iter().any(|l| l.3)) {
-            out.push((tr("As pulled"), now, near_ms(ms), true))
+            out.push((tr("Your length"), now, near_ms(ms), true))
         }
         if self.never(true).is_none() {
             out.push((tr("Endless"), Some(Length::Endless), "∞".into(), now == Some(Length::Endless)))

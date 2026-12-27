@@ -350,7 +350,7 @@ impl Desk {
     }
 
     pub fn taste_settings(&mut self, ui: &mut Ui) {
-        if self.setting_switch(ui, tr("Listen under the pointer"), !self.extra.no_taste) {
+        if self.setting_switch(ui, tr("Preview under the pointer"), !self.extra.no_taste) {
             self.extra.no_taste ^= true;
             self.save()
         }

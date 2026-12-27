@@ -85,7 +85,7 @@ impl Desk {
         right(ui, sub(a, a.width() - end, 0., end, 40.), &percent(self.v.sing.off), 13., Weight::Medium, if on { accent_color() } else { muted_color() });
         let a = row(ui, 51.).shrink2(vec2(8., 0.));
         let stays = on && self.audio.one_sided;
-        let hint = if stays { tr("This song is the same on both sides, so its voice stays.") } else { tr("Takes away what both sides share: the voice, and some of what plays in the middle.") };
+        let hint = if stays { tr("This song is the same on both sides, so the voice cannot be taken out.") } else { tr("Takes away what both sides share: the voice, and some of what plays in the middle.") };
         let l = clamp(ui, hint, 12.5, Weight::Regular, a.width(), 3);
         ui.painter().text(vec2(a.left(), a.top()), &l, muted_color());
         if self.send_voice(r.held) {

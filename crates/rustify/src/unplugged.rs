@@ -51,11 +51,11 @@ impl Desk {
     }
     /// Whether the music stops when its output goes away, among the settings.
     pub fn unplugged_setting(&mut self, ui: &mut Ui) {
-        if self.setting_switch(ui, tr("Pause when headphones leave"), !self.extra.plays_on) {
+        if self.setting_switch(ui, tr("Pause when headphones disconnect"), !self.extra.plays_on) {
             self.set_plays_on(!self.extra.plays_on)
         }
         if self.v.settings_query.trim().is_empty() {
-            ui.styled_text(tr("The music goes on by itself when they come back."), TextStyle::new(14.).wrap(ui.available_width()), muted_color());
+            ui.styled_text(tr("The music goes on by itself when they are connected again."), TextStyle::new(14.).wrap(ui.available_width()), muted_color());
         }
     }
     /// The card over the button for the devices, from the loss of one until the music goes on.
@@ -82,7 +82,7 @@ impl Desk {
         let Some(told) = self.v.unplugged.told.clone() else { return };
         let title = tf("{device} disconnected", &[("device", &told.name)]);
         let place = tf("Paused at {time}", &[("time", &format_ms(told.position_ms))]);
-        let (here, always) = (tr("Play here"), tr("Always go on"));
+        let (here, always) = (tr("Play here"), tr("Always keep playing"));
         let wide = |ctx: &mut Context, s: &str, icon: f32| (ctx.measure(s, 14., Weight::Semibold).x + 32. + icon).ceil();
         let (w1, w2) = (wide(ctx, here, 22.), wide(ctx, always, 0.));
         let most = (ctx.screen.width() - 24.).min(400.);

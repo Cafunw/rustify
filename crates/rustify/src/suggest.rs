@@ -205,7 +205,7 @@ impl Desk {
         if icon(ui, "suggest-hide", sub(head, head.width() - 34., 1., 34., 34.), Icon::EyeOff, tr("Hide recommended songs"), false) {
             self.extra.no_suggestions = true;
             self.save();
-            ui.ctx.toast(Some(Icon::EyeOff), tr("Hidden. The settings can bring this back."))
+            ui.ctx.toast(Some(Icon::EyeOff), tr("Recommended songs are hidden now. You can turn them on again in the settings."))
         }
         ui.space(8.);
         let h = if css::apple() { 50. } else { self.look.row };

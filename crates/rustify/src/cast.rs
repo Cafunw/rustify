@@ -730,7 +730,7 @@ fn said(why: Trouble, name: &str) -> String {
     match why {
         Trouble::Gone => tf("{device} does not answer.", &device),
         Trouble::Refused => tf("{device} cannot play this file.", &device),
-        Trouble::Blocked => tf("{device} does not reach this computer. Its firewall has to let Rustify through.", &device),
+        Trouble::Blocked => tf("{device} does not reach this computer. The firewall of this computer has to let Rustify through.", &device),
         Trouble::Busy => tf("{device} is playing for somebody else.", &device),
         Trouble::Locked => tf("{device} wants a password or a newer AirPlay, so Rustify cannot play on it.", &device),
         Trouble::Missing => tr("The file is not there any more.").to_owned(),
