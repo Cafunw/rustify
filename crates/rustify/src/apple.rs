@@ -750,9 +750,9 @@ fn tool(ui: &mut Ui, key: &str, a: Rect, z: f32, i: Icon, label: &str) -> bool {
 /// Glass for buttons in a corner of the big player. Its shadow follows the colors that drift below it. That
 /// moves in steps of less than one shade of the screen, because a change in two corners at once draws all of
 /// the window between them.
-fn stage_glass(ui: &mut Ui, key: &str, a: Rect, material: Material) {
+pub fn stage_glass(ui: &mut Ui, key: &str, a: Rect, material: Material, seen: f32) {
     const STEPS: f32 = 32.;
-    let mut g = Glass::new(a, Corner::Circular(a.height() * 0.5), material);
+    let mut g = Glass::new(a, Corner::Circular(a.height() * 0.5), material).presence(seen);
     ui.ctx.prepare_glass(ui.make_id(key), &mut g, false);
     g.shadow_boost = (g.shadow_boost * STEPS).round() / STEPS;
     ui.painter().glass(&g)
@@ -1643,7 +1643,7 @@ impl Desk {
         let own = Tools { field: 0., gap: 0., share: shares, previews: previews.is_some() }.wide();
         let least = 44. * (searches as u8 + what.is_some() as u8) as f32 + if subject.is_some() { own + 8. } else { 0. };
         let room = right - least - history.right() - 52.;
-        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats);
+        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats | Route::Journey);
         // While something is to be found on the page, the search of Spotify makes room for that.
         let gives = if searches && self.v.apple.find_asked { (room - 36.).clamp(0., FIELD - 36.) } else { 0. };
         let (least, fits) = (least + gives, room - gives >= LEAST);
@@ -1853,7 +1853,7 @@ impl Desk {
     }
     /// Shuffle and repeat around previous, play and next. An episode has its speed and the way to the next
     /// one there, and goes 15 seconds back and forward.
-    fn transport_apple(&mut self, ui: &mut Ui, at: [Vec2; 5], sizes: [f32; 3], rest: f32) {
+    pub fn transport_apple(&mut self, ui: &mut Ui, at: [Vec2; 5], sizes: [f32; 3], rest: f32) {
         let a = self.audio.clone();
         let dj = a.context_uri == rustify_core::dj::URI;
         let speech = a.now_playing.as_ref().is_some_and(rustify_player::is_speech);
@@ -1916,7 +1916,7 @@ impl Desk {
         }
     }
     /// The seek line in `a`. Returns where it stands, from 0 to 1.
-    fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
+    pub fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
         let now = self.seek_at(ui.ctx);
         let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"));
         self.seek_to(to, done, now)
@@ -2534,9 +2534,10 @@ impl Desk {
             let can_mini = self.can_mini_player();
             let tl_x = if self.v.whole_screen || chrome::own_frame() { a.left() + 14. } else { a.left() + 80. };
             let out = self.can_stand_aside();
-            let tl_w = 32. + 34. * (can_mini as u8 + out as u8 + own as u8) as f32;
+            // The last one of them is the visualizer, which only the main window has.
+            let tl_w = 66. + 34. * (can_mini as u8 + out as u8) as f32;
             let tl_pill = rect(tl_x, top_y - 16., tl_w, 32.);
-            stage_glass(ui, "stage-tl-pill", tl_pill, glass_mat);
+            stage_glass(ui, "stage-tl-pill", tl_pill, glass_mat, 1.);
             let close_at = vec2(tl_pill.left() + 17., tl_pill.center().y);
             let close = if own { tr("Close window") } else { tr("Close player") };
             if glyph(ui, "stage-close", close_at, 14., Icon::Close, close, 0.88, false).clicked() {
@@ -2556,11 +2557,14 @@ impl Desk {
                 }
             }
             if can_mini {
-                let pip_at = vec2(tl_pill.right() - 18., tl_pill.center().y);
+                let pip_at = vec2(tl_pill.right() - 52., tl_pill.center().y);
                 if glyph(ui, "stage-mini", pip_at, 16., Icon::MiniPlayer, tr("Mini player"), 0.88, false).clicked() {
                     self.v.mini_requested = true;
                     (self.v.expanded, self.v.fullscreen) = (false, false);
                 }
+            }
+            if !own && glyph(ui, "stage-visual", vec2(tl_pill.right() - 18., tl_pill.center().y), 16., Icon::Sparkles, tr("Visualizer"), 0.88, false).clicked() {
+                self.open_visual(ui.ctx)
             }
 
             // Top-right Liquid Glass volume capsule (slider with thumb + speaker/mute icon).
@@ -2568,7 +2572,7 @@ impl Desk {
             let vol_w = 166. + away;
             let vol_right = (a.right() - 14.).min(chrome::buttons(ui.ctx, self.v.whole_screen).left() - 8.);
             let vol_pill = rect(vol_right - vol_w, top_y - 16., vol_w, 32.);
-            stage_glass(ui, "stage-vol-pill", vol_pill, glass_mat);
+            stage_glass(ui, "stage-vol-pill", vol_pill, glass_mat, 1.);
             if away > 0. {
                 let on = self.away_place().is_some() || ui.ctx.popup_open(Self::away_popup());
                 let r = glyph(ui, "stage-away", vec2(vol_pill.left() + 19., vol_pill.center().y), 15., Icon::Doorway, &self.away_label(), 0.82, on);
@@ -2601,7 +2605,7 @@ impl Desk {
 
             // Bottom-right Liquid Glass segmented toggle pill: [ Lyrics | Queue ].
             let br_pill = rect(a.right() - 88., a.bottom() - 48., 72., 34.);
-            stage_glass(ui, "stage-br-pill", br_pill, glass_mat);
+            stage_glass(ui, "stage-br-pill", br_pill, glass_mat, 1.);
             let slots = [
                 (vec2(br_pill.left() + 19., br_pill.center().y), Icon::Quote, "Lyrics", words, false),
                 (vec2(br_pill.right() - 19., br_pill.center().y), Icon::ListBullet, "Queue", queue, true),

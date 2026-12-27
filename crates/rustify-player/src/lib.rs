@@ -27,7 +27,7 @@ pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 #[cfg(feature = "lab")]
 pub use rustify_audio::outputs::pretend;
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
-pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Refusal, Source, Spectrum, Unusable, BANDS, EXCLUSIVE};
+pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Refusal, Scope, Source, Spectrum, Tones, Unusable, BANDS, EXCLUSIVE, TONES};
 use rustify_core::catalog::{self, Track};
 use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
 

@@ -19,6 +19,7 @@ pub mod lyrics;
 mod lyrics_timing;
 pub mod mix;
 pub mod moods;
+pub mod path;
 pub mod pathfinder;
 pub mod playplay;
 pub mod podcast;

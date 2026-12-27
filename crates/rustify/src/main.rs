@@ -37,6 +37,7 @@ mod hotkeys;
 mod i18n;
 mod icons;
 mod instance;
+mod journey;
 mod jump;
 mod keep;
 #[cfg(feature = "lab")]
@@ -104,6 +105,7 @@ mod unplugged;
 mod updater;
 mod upnext;
 mod versions;
+mod visual;
 mod worker;
 
 use motion::Move;
@@ -852,7 +854,7 @@ impl App for Rustify {
             background(ctx, self.glow.unwrap(), 0x8056fa);
             self.login_screen(ctx)
         }
-        if drew_mini {
+        if drew_mini || self.desk.as_ref().is_some_and(|d| d.v.visual.alone()) {
             chrome::no_controls()
         } else if let Some(w) = &self.window {
             chrome::controls(ctx, w)

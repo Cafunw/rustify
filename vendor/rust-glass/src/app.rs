@@ -995,6 +995,9 @@ impl<A: App> Host<A> {
         }
 
         if live.cursor != self.ctx.cursor {
+            if (live.cursor == Cursor::Hidden) != (self.ctx.cursor == Cursor::Hidden) {
+                live.window.set_cursor_visible(live.cursor == Cursor::Hidden)
+            }
             live.cursor = self.ctx.cursor;
             show_cursor(&live.window, live.cursor, live.hand.as_ref())
         }
@@ -1246,7 +1249,7 @@ fn hear(ev: &accesskit_winit::WindowEvent, ctx: &mut Context, events: &mut Vec<E
 /// `hand` is the closed one, where the system has none.
 fn show_cursor(window: &Window, cursor: Cursor, hand: Option<&CustomCursor>) {
     let icon = match cursor {
-        Cursor::Default => CursorIcon::Default,
+        Cursor::Default | Cursor::Hidden => CursorIcon::Default,
         Cursor::Pointer => CursorIcon::Pointer,
         Cursor::Text => CursorIcon::Text,
         Cursor::Grab => CursorIcon::Default,

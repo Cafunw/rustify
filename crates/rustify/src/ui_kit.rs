@@ -1615,6 +1615,8 @@ struct ImageEntry {
     before: Option<ImageId>,
     bytes: usize,
     avg: u32,
+    /// Three colors of it, for the visualizer.
+    palette: [u32; 3],
     born: f64,
     loaded: f64,
     seen: u64,
@@ -1958,6 +1960,7 @@ impl Art {
         self.images.insert(
             u,
             ImageEntry {
+                palette: visual::palette(w, h, &bytes),
                 bytes: size,
                 blur: ctx.add_image(edge, edge, backdrop),
                 id: ctx.add_image(w, h, bytes),
@@ -2102,6 +2105,9 @@ impl Art {
         let entry = self.images.get_mut(&source.url)?;
         entry.seen = self.clock + self.lead;
         Some(entry.blur)
+    }
+    pub fn palette(&self, art: &ImageSet) -> Option<[u32; 3]> {
+        urls(art).find_map(|u| self.images.get(&*u).map(|i| i.palette))
     }
     pub fn color(&self, art: &ImageSet) -> Option<u32> {
         urls(art).find_map(|u| self.images.get(&*u).map(|i| i.avg))
