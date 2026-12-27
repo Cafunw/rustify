@@ -596,9 +596,10 @@ impl Desk {
             return;
         }
         let a = self.player.snapshot();
+        let own = self.own_volume(a.volume);
         let p = &mut self.prefs;
         if self.v.snapshot_ready {
-            p.volume = a.volume;
+            p.volume = own;
             if !a.volumes.is_empty() {
                 self.extra.output_volumes = a.volumes.as_ref().clone()
             }
@@ -637,6 +638,7 @@ impl Desk {
         self.save();
         self.v.meter.write();
         self.connect.close();
+        self.cast_close();
         self.player.stop();
         // It would go on with the old login and the old proxy, and nobody would save its result.
         if let Some(download) = self.download.take() {
@@ -1675,9 +1677,7 @@ impl Desk {
     }
     /// Plays these songs from the one at `idx`, and that one from `ms`.
     pub fn start_at(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize, ms: u64) {
-        if ts.is_empty() {
-            return;
-        }
+        let Some(idx) = self.first_here(uri, ts, idx).filter(|_| !ts.is_empty()) else { return };
         let tracks: Vec<Track> = if self.extra.blocked_artists.is_empty() {
             ts.to_vec()
         } else {
@@ -2041,6 +2041,8 @@ impl Desk {
             Some(coming::OPEN) => self.open_told(),
             Some(scrobble::BACK) => self.signed_in_again(),
             Some(smart::SHOW) => self.show_smart(ctx),
+            Some(cast::HERE) => self.cast_home(),
+            Some(own_files::FILES) => self.go(Route::Files),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2064,6 +2066,7 @@ impl Desk {
         self.wave_tick(ctx);
         self.tell_song();
         self.tell_refusal(ctx);
+        self.cast_tick();
         self.follow_heard();
         self.follow_ai();
         self.follow_rules();
@@ -2358,8 +2361,10 @@ impl Desk {
                     self.save();
                     self.jobs.send(Event::Scanned(!self.v.unsaved))
                 }
+                Event::OwnFiles(news) => self.own_files_news(ctx, news),
                 Event::Scanned(ok) => {
                     self.v.scanning = false;
+                    self.look_for_own_files();
                     if std::mem::take(&mut self.v.rescan) {
                         self.scan()
                     } else if ok {
@@ -2489,6 +2494,7 @@ impl Desk {
                 Event::BackupTo(folder) => self.save_backup(folder),
                 Event::Backup(news) => self.backup_news(ctx, news),
                 Event::Care(news) => self.care_news(ctx, news),
+                Event::Cast(news) => self.cast_news(ctx, news),
                 Event::Journey(news) => self.journey_news(ctx, news),
                 Event::Places(uri, places) => self.places_found(ctx, uri, places),
                 Event::PickedDownloadFolder(path) => {
@@ -2567,10 +2573,12 @@ impl Desk {
         }
         if self.local.error_serial != self.v.error_serial {
             self.v.error_serial = self.local.error_serial;
-            ctx.toast(
-                Some(Icon::Warning),
-                friendly(self.local.error.as_deref().unwrap_or_default()),
-            );
+            let error = self.local.error.as_deref().unwrap_or_default();
+            if error == rustify_player::ONLY_FILES {
+                self.cast_stays(ctx)
+            } else {
+                ctx.toast(Some(Icon::Warning), friendly(error))
+            }
         }
         if self.local.finished_serial != self.v.finished {
             self.v.finished = self.local.finished_serial;

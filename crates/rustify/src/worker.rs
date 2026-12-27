@@ -53,6 +53,7 @@ pub enum Event {
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),
     Scanned(bool),
+    OwnFiles(own_files::News),
     /// The songs of these folders and files are off the list.
     Forgotten(Vec<String>),
     Cache(Option<u64>),
@@ -100,6 +101,7 @@ pub enum Event {
     Announced(Vec<rustify_core::prerelease::Announced>),
     /// The friends with their last songs, or why nobody knows them.
     Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
+    Cast(cast::News),
     Journey(journey::News),
     /// Which places of a song sound alike, if somebody could look through it.
     Places(String, Option<Arc<rustify_player::Places>>),

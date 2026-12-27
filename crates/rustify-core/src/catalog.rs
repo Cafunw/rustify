@@ -2924,7 +2924,8 @@ pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize
         let Some(data) = it.pointer("/itemV2/data") else {
             continue;
         };
-        if data.get("__typename").and_then(|t| t.as_str()) != Some("Track") {
+        let own = it.get("itemV2").and_then(crate::own_files::read);
+        if own.is_none() && data.get("__typename").and_then(|t| t.as_str()) != Some("Track") {
             continue;
         }
         let fallback = data
@@ -2932,7 +2933,7 @@ pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize
             .and_then(|u| u.as_str())
             .or_else(|| it.pointer("/itemV2/data/uri").and_then(|u| u.as_str()))
             .unwrap_or("");
-        let mut track = parse_track(data, fallback);
+        let mut track = own.unwrap_or_else(|| parse_track(data, fallback));
         track.added_at = parse_added_at(it);
         if track.art.sources.is_empty() && !page.art.sources.is_empty() {
             // keep empty so the loader can fall back to the first track's art
@@ -3002,6 +3003,7 @@ async fn fetch_graphql_playlist_page(
             page.art = first.art.clone();
         }
     }
+    crate::own_files::look_here(&mut page.tracks);
     Ok(page)
 }
 
@@ -3031,14 +3033,15 @@ async fn fetch_graphql_library_tracks(pf: &Pathfinder) -> Result<Vec<Track>, Spo
             let Some(data) = it.pointer("/track/data") else {
                 continue;
             };
-            if data.get("__typename").and_then(|t| t.as_str()) != Some("Track") {
+            let own = it.get("track").and_then(crate::own_files::read);
+            if own.is_none() && data.get("__typename").and_then(|t| t.as_str()) != Some("Track") {
                 continue;
             }
             let fallback = it
                 .pointer("/track/_uri")
                 .and_then(|u| u.as_str())
                 .unwrap_or("");
-            let mut track = parse_track(data, fallback);
+            let mut track = own.unwrap_or_else(|| parse_track(data, fallback));
             track.added_at = parse_added_at(it);
             tracks.push(track);
         }
@@ -3048,6 +3051,7 @@ async fn fetch_graphql_library_tracks(pf: &Pathfinder) -> Result<Vec<Track>, Spo
             break;
         }
     }
+    crate::own_files::look_here(&mut tracks);
     Ok(tracks)
 }
 
@@ -3347,6 +3351,8 @@ pub fn parse_library_v3_page(v: &Value, viewer: Option<&str>) -> LibraryV3 {
             continue;
         }
         match typename {
+            // The imported files are no songs that the listener likes, and nobody knows how to ask for them.
+            "PseudoPlaylist" if crate::own_files::is_collection(&uri) => continue,
             "PseudoPlaylist" => {
                 entry.name = data
                     .get("name")
@@ -4788,6 +4794,24 @@ mod tests {
         assert_eq!(page.tracks[1].duration_ms, 2000);
         assert!(page.tracks[1].added_at.is_empty());
         assert!(!page.tracks[1].playable);
+    }
+
+    #[test]
+    fn own_files_keep_their_place_in_a_playlist() {
+        let song = |id: &str| json!({"uid": format!("uid-{id}"), "itemV2": {"data": {"__typename": "Track", "uri": format!("spotify:track:{id}"), "name": id}}});
+        let file = json!({"uid": "uid-file", "addedAt": {"isoString": "2026-12-20T10:00:00Z"}, "itemV2": {"__typename": "LocalTrackResponseWrapper",
+            "data": {"__typename": "LocalTrack", "uri": "spotify:local:Vera+Lund::Demo:61", "name": "Demo"}}});
+        let pl = json!({"name": "Mix", "content": {"items": [song("a"), file, {"uid": "x", "itemV2": {"data": {"__typename": "Something"}}}, song("b")]}});
+        let mut page = graphql_playlist_meta(&pl, "spotify:playlist:p");
+        assert_eq!(parse_graphql_playlist_page(&pl, &mut page), 4);
+        assert_eq!(page.uids, ["uid-a", "uid-file", "uid-b"]);
+        let demo = &page.tracks[1];
+        assert_eq!((demo.title.as_str(), demo.artist_names.as_str(), demo.playable), ("Demo", "Vera Lund", false));
+        assert_eq!(demo.added_at, "2026-12-20T10:00:00Z");
+        // Their collection is not a second list of liked songs.
+        let list = |uri: &str| json!({"item": {"_uri": uri, "data": {"__typename": "PseudoPlaylist", "name": "N"}}});
+        let v = json!({"data": {"me": {"libraryV3": {"items": [list("spotify:collection:local-files"), list("spotify:user:local:collection")]}}}});
+        assert_eq!(parse_library_v3_page(&v, None).items.iter().map(|i| i.kind).collect::<Vec<_>>(), [LibraryKind::LikedSongs]);
     }
 
     #[test]

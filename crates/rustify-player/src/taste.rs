@@ -50,7 +50,7 @@ impl Engine {
             (None, Some(data)) => StreamDecoder::bytes(data, "mp3")?,
             (None, None) => level(StreamDecoder::cached(kept().ok_or("not on the disk")?.1)?),
         };
-        AudioOutput::cue_decoder(decoder, 0, self.output.as_deref(), self.eq.clone(), self.state.volume)
+        AudioOutput::cue_decoder(decoder, 0, self.own_output(), self.eq.clone(), self.state.volume)
     }
 
     /// The pointer has left the song. What plays goes on waiting, as another one may come.

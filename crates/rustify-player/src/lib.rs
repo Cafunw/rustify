@@ -3,6 +3,7 @@
 //! read immutable snapshots.
 
 mod ab_repeat;
+mod away;
 mod fresh;
 mod level;
 mod loader;
@@ -17,6 +18,7 @@ mod taste;
 mod rules;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
+pub use away::{is_away, AWAY, CLOCK, ONLY_FILES};
 pub use fresh::{Freshness, Heard};
 pub use longer::{FoundPlaces, Length, Longer};
 pub use rustify_audio::{Leap, Places, LONGEST_MS};
@@ -35,7 +37,7 @@ pub use rustify_audio::{outline, StreamDecoder};
 #[cfg(feature = "lab")]
 pub use rustify_audio::outputs::pretend;
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
-pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Refusal, Scope, Source, Spectrum, Tones, Unusable, BANDS, EXCLUSIVE, TONES};
+pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Pcm, Refusal, Scope, Source, Spectrum, Tones, Unusable, BANDS, EXCLUSIVE, TONES};
 use rustify_core::catalog::{self, Track};
 use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
 
@@ -1393,6 +1395,7 @@ struct Engine {
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
     auto_skips: u8,
+    way: away::Way,
     dj_levels: Vec<f32>,
     device_losses: Vec<Instant>,
     outputs: outputs::Outputs,
@@ -1446,6 +1449,7 @@ impl Engine {
             levels,
             pending_auto: false,
             auto_skips: 0,
+            way: Default::default(),
             dj_levels: Vec::new(),
             device_losses: Vec::new(),
             outputs: Default::default(),
@@ -1670,6 +1674,7 @@ impl Engine {
 
     fn prefetch_uri(&mut self, uri: &str) {
         if uri.is_empty()
+            || self.is_away()
             || rustify_core::local_files::is_local_uri(uri)
             || self.cache.open(uri).is_some()
         {
@@ -1780,6 +1785,7 @@ impl Engine {
     fn start_load(&mut self, uri: &str) {
         self.release_load(Some(uri));
         if self.active.is_none()
+            && !self.is_away()
             && uri.starts_with("spotify:")
             && !rustify_core::local_files::is_local_uri(uri)
             && self.cache.open(uri).is_none()
@@ -1863,7 +1869,8 @@ impl Engine {
             return self.prepare_joining(pos);
         }
         let Some(player) = &self.player else { return };
-        if self.state.mixing || self.bypassed_from.is_some() {
+        // A speaker in the network plays one file after the other.
+        if self.state.mixing || self.bypassed_from.is_some() || self.is_away() {
             return;
         }
         let wanted = self.state.now_playing.as_ref()
@@ -2046,7 +2053,8 @@ impl Engine {
         let mut auto = self.pending_auto;
         self.pending_auto = false;
         'load: loop {
-            track = self.begin_track(track);
+            let Some(goes) = self.goes_away(track, &mut auto) else { return };
+            track = self.begin_track(goes);
             self.release_load(Some(&track.uri));
             if let Some(clip) = &track.narration {
                 match clip.decode() {
@@ -4245,6 +4253,49 @@ mod blends {
         until(&player, "a no", |s| s.exclusive == Some(Exclusive::Refused(Refusal::InUse)) && s.playing && s.position_ms > 600);
         player.send(PlayerCommand::SetOutput(None));
         until(&player, "the shared one", |s| s.exclusive.is_none() && s.playing);
+    }
+
+    #[test]
+    fn a_song_goes_on_as_far_as_the_speaker_that_plays_it() {
+        let (player, tracks) = play(0);
+        until(&player, "half a second", |s| s.position_ms > 500);
+        let jumps = CLOCK.jumps();
+        CLOCK.hold(true);
+        player.send(PlayerCommand::SetOutput(Some(AWAY.into())));
+        let state = until(&player, "the speaker", |s| s.audio_backend == "a speaker in the network" && s.playing);
+        assert!(CLOCK.jumps() > jumps, "it is told where to begin");
+        let from = state.position_ms;
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(player.snapshot().position_ms, from, "it waits for the speaker");
+        player.set_volume(0.15);
+        let state = until(&player, "the volume of the speaker", |s| s.volume == 0.15);
+        assert!(state.volumes.values().all(|v| *v != 0.15), "no device here gets that: {:?}", state.volumes);
+        CLOCK.hold(false);
+        // On a busy computer the song may be far along by now, and it is short.
+        let far = 3000u64.saturating_sub(from).min(2000) / 2;
+        CLOCK.differs(far as i64);
+        let state = until(&player, "the place of the speaker", |s| title(s) != "a" || s.position_ms > from + far);
+        assert!(title(&state) == "a" && state.position_ms < from + far + 900, "{from}, {far}, {}", state.position_ms);
+        // A song of Spotify cannot follow, and the queue goes past it.
+        let song = |uri: &str| Track { uri: uri.into(), title: uri.into(), playable: true, duration_ms: 3000, ..Default::default() };
+        player.play_next(song("spotify:track:x"));
+        player.next();
+        until(&player, "the next file", |s| title(s) == "b" && s.playing);
+        player.play_track(song("spotify:track:x"));
+        let start = Instant::now();
+        let refused = |is: bool| {
+            while (player.snapshot().error.as_deref() == Some(ONLY_FILES)) != is {
+                assert!(start.elapsed() < Duration::from_secs(10), "refused: {is}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        refused(true);
+        assert!(!player.snapshot().is_on());
+        player.play_context("Mix".into(), CONTEXT.into(), tracks, 2);
+        refused(false);
+        until(&player, "a file again", |s| title(s) == "c" && s.playing);
+        player.send(PlayerCommand::SetOutput(None));
+        until(&player, "this computer", |s| title(s) == "c" && s.audio_backend == "silent lab output" && s.playing);
     }
 
     #[test]

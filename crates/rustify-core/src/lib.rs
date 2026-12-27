@@ -20,6 +20,7 @@ pub mod lyrics;
 mod lyrics_timing;
 pub mod mix;
 pub mod moods;
+pub mod own_files;
 pub mod path;
 pub mod pathfinder;
 pub mod playplay;

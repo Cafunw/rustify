@@ -608,7 +608,7 @@ impl Desk {
         let format_line = (self.audio.stream_format.is_some()
             && t.narration.is_none()
             && self.audio.now_playing.as_ref().is_some_and(|n| n.uri == t.uri))
-        .then(|| quality_line(&self.audio.format_label))
+        .then(|| self.cast_line().or_else(|| quality_line(&self.audio.format_label)))
         .flatten();
         let three = (format_line.is_some() || old_format.is_some()) && a.height() >= size * 3.05;
         fn name(t: &Track) -> &str {

@@ -199,7 +199,7 @@ pub fn save_registry(files: &[LocalFile]) -> Result<(), SpotifyError> {
     save_registry_to(&registry_path(), files)
 }
 
-fn enc_component(s: &str) -> String {
+pub(crate) fn enc_component(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -501,14 +501,13 @@ fn scan(mut existing: Vec<LocalFile>, folders: &[PathBuf]) -> Result<Scanned, Sp
 }
 
 pub fn path_for_uri(uri: &str) -> Option<PathBuf> {
-    load_registry()
-        .into_iter()
-        .find(|f| f.uri == uri)
-        .map(|f| f.path)
+    entry_for_uri(uri).map(|f| f.path)
 }
 
+/// The file of this URI, which may also be the one that Spotify gives it in a playlist.
 pub fn entry_for_uri(uri: &str) -> Option<LocalFile> {
-    load_registry().into_iter().find(|f| f.uri == uri)
+    let files = load_registry();
+    files.iter().find(|f| f.uri == uri).or_else(|| crate::own_files::find(uri, &files)).cloned()
 }
 
 pub fn track_for_uri(uri: &str) -> Option<Track> {

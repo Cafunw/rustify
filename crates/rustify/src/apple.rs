@@ -3574,7 +3574,7 @@ impl Desk {
             }
             let carried = live && self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
             let (tasted, there) = if live { self.taste_row(ui, id, &t.uri, b, 6.) } else { (0., 1.) };
-            ui.opacity = opacity * way.opacity() * there * self.row_there(ui, r.id, carried);
+            ui.opacity = opacity * way.opacity() * there * self.row_there(ui, r.id, carried) * own_files::shown(list.uri, t);
             let menu = matches!(&self.v.menu, Some(Menu::Song(song, _) | Menu::Short(song, _)) if song.uri == t.uri);
             let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);

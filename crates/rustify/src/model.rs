@@ -969,6 +969,8 @@ pub struct Extras {
     pub blocked_artists: Vec<String>,
     /// All songs are played at the same loudness.
     pub even_out: bool,
+    /// A speaker in the network was played on once.
+    pub cast_used: bool,
     pub eq_enabled: bool,
     #[serde(default = "flat_eq")]
     pub eq_gains: [f32; EQ_BANDS],
@@ -1378,6 +1380,7 @@ pub struct View {
     pub outputs: Option<Vec<(String, String)>>,
     /// Why an output is shared that was wanted alone, once it was said.
     pub refused: Option<rustify_player::Refusal>,
+    pub cast: cast::Cast,
     pub fullscreen: bool,
     /// Whether the window has the whole screen already. It gets there after `fullscreen` was asked for.
     pub whole_screen: bool,

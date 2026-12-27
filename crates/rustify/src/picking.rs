@@ -70,7 +70,8 @@ pub fn mark(ui: &mut Ui, at: Vec2, shown: f32, picked: f32, hover: f32, ink: Col
 }
 /// Whether the song can be selected in `list`. Those that cannot be downloaded can still leave the list.
 pub fn pickable(list: &Rows, t: &Track) -> bool {
-    offline::can_download(t) || !t.uri.is_empty() && leaves(list).is_some()
+    // Nobody knows how to put a file of the listener back into a playlist, so it cannot be taken out.
+    offline::can_download(t) || !t.uri.is_empty() && !local_files::is_local_uri(&t.uri) && leaves(list).is_some()
 }
 /// What taking songs out of the list is called, if the listener can do that.
 fn leaves(list: &Rows) -> Option<&'static str> {

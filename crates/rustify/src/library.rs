@@ -739,7 +739,11 @@ impl Desk {
     }
     /// Puts what is carried in front of the song `at` of those that come, or at the end of the queue.
     pub fn queue_carried(&mut self, ctx: &mut Context, songs: &Carried, at: Option<usize>) {
-        let tracks: Vec<Track> = songs.tracks.iter().filter(|t| !self.track_blocked(t)).cloned().collect();
+        let list = songs.list.as_str();
+        if let Some(t) = songs.tracks.first().filter(|_| songs.tracks.iter().all(|t| own_files::is_away(list, t))) {
+            return self.tell_away(t);
+        }
+        let tracks: Vec<Track> = songs.tracks.iter().filter(|t| !self.track_blocked(t) && !own_files::is_away(list, t)).cloned().collect();
         if tracks.is_empty() {
             return ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
         }
@@ -1503,6 +1507,9 @@ impl Desk {
         if ts.get(idx).is_none_or(|t| self.track_blocked(t)) {
             return;
         }
+        if own_files::is_away(u, &ts[idx]) {
+            return self.tell_away(&ts[idx]);
+        }
         if self.is_here(u, &ts[idx], idx) {
             if self.v.recent_start.as_ref().is_some_and(|(uri, at)| uri == &ts[idx].uri && now - *at < 0.45) {
                 return;
@@ -1650,7 +1657,7 @@ impl Desk {
             }
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
             let carried = live && self.carry_song(ui, &r, &list, src, from);
-            ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried);
+            ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried) * own_files::shown(list.uri, t);
             if live {
                 self.taste_row(ui, id, &t.uri, b, if flat { 4. } else { h * 0.24 });
             }

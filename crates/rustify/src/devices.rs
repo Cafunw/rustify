@@ -97,13 +97,14 @@ impl Desk {
             para(ui, tr("Output unavailable. Choose a connected device."))
         }
         let mut change = None;
+        let away = self.is_cast();
         let room = self.exclusive_switch(ui);
         ScrollArea::new().id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
             let g = lines(ui, "outputs", devices.len() + 1, 54., 18.);
             let all = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str())));
             for (n, (id, name)) in all.enumerate() {
                 let b = sub(g, 0., n as f32 * 54., g.width(), 54.);
-                let on = self.extra.output.as_ref() == id;
+                let on = self.extra.output.as_ref() == id && !away;
                 let (r, h) = hit(ui, id, b, name);
                 let down = press(ui, &r);
                 mark(ui, b, h, down, on as u8 as f32);
@@ -118,6 +119,7 @@ impl Desk {
                     change = Some(id.cloned());
                 }
             }
+            self.cast_rows(ui)
         });
         if let Some(output) = change {
             self.pick_output(output)
@@ -128,7 +130,9 @@ impl Desk {
         self.v.eq = Default::default();
         self.v.refused = None;
         self.extra.tune(self.player.equalizer());
-        self.player.send(PlayerCommand::SetOutput(self.extra.output_id()));
+        if !self.cast_end() {
+            self.send_output()
+        }
         self.save()
     }
     pub fn connect_pane(&mut self, ui: &mut Ui) {
