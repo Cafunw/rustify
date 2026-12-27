@@ -2,7 +2,8 @@
 //! button or is cut. It reads the list of what was painted, so it finds what nobody would see in some
 //! thousands of pictures. Of every finding there is one picture and a line in `audit.txt`.
 //!
-//! `AUDIT` picks parts of the walk by name, and `AUDIT_LANGUAGES` some languages.
+//! `AUDIT` picks parts of the walk by name, and `AUDIT_LANGUAGES` some languages, of which every place is
+//! saved as a picture then.
 use super::*;
 use menus::Menu;
 use rust_glass::paint::{Mark, Painted};
@@ -160,6 +161,8 @@ struct Audit {
     tag: String,
     languages: Vec<(i18n::Language, Words)>,
     only: Option<Vec<String>>,
+    /// Whether only some languages were asked for.
+    few: bool,
     /// Kind and key, with where it was seen in which languages.
     found: BTreeMap<(&'static str, String), (BTreeSet<String>, BTreeSet<String>, String, String)>,
     places: usize,
@@ -169,7 +172,7 @@ impl Audit {
         let some = std::env::var("AUDIT_LANGUAGES").ok();
         let languages = i18n::Language::ALL.into_iter().filter(|l| *l == i18n::Language::English || some.as_ref().is_none_or(|s| s.split(',').any(|s| s == format!("{l:?}")))).map(|l| (l, Words::of(l))).collect();
         let only = std::env::var("AUDIT").ok().map(|s| s.split(',').map(str::to_owned).collect());
-        Self { tag: String::new(), languages, only, found: BTreeMap::new(), places: 0 }
+        Self { tag: String::new(), languages, only, few: some.is_some(), found: BTreeMap::new(), places: 0 }
     }
     fn wants(&self, part: &str) -> bool {
         self.only.as_ref().is_none_or(|o| o.iter().any(|s| s == part))
@@ -184,10 +187,10 @@ impl Audit {
             // Long steps: only where everything comes to rest counts.
             (0..9).for_each(|_| w.host.step(&mut w.app, 0.1, &[]));
             let mut all = faults(&w.host.ctx, words, &w.desk_ref().v.floating);
-            // What a menu covers cannot be told from it here.
-            all.retain(|f| f.kind != "control on control" || !place.starts_with("menu") && !place.starts_with("open"));
+            // What a menu or a window covers cannot be told from it here.
+            all.retain(|f| f.kind != "control on control" || !["menu", "open", "sheet"].iter().any(|s| place.starts_with(s)));
             let english = *language == i18n::Language::English;
-            if matches!(language, i18n::Language::Russian | i18n::Language::German) {
+            if self.few && !english || matches!(language, i18n::Language::Russian | i18n::Language::German) {
                 w.save(&format!("au-{}-{place}-{language:?}", self.tag));
             }
             for f in all {
@@ -263,7 +266,7 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
     let mut w = Walk::playing(size).await;
     w.app.0.set_skin(&mut w.host.ctx, skin);
     w.wait().await;
-    let part = |a: &Audit, s: &str| a.only.as_ref().is_none_or(|o| !o.iter().any(|s| ["pages", "settings", "panes", "menus", "player"].contains(&s.as_str())) || o.iter().any(|p| p == s));
+    let part = |a: &Audit, s: &str| a.only.as_ref().is_none_or(|o| !o.iter().any(|s| ["pages", "settings", "panes", "menus", "player", "sheets"].contains(&s.as_str())) || o.iter().any(|p| p == s));
     if part(a, "pages") {
         for (name, route, screens) in [
             ("home", Route::home(), 2),
@@ -289,6 +292,8 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             ("error", Route::item(BAD_OFFLINE), 1),
             ("empty", Route::item(BAD_EMPTY), 1),
             ("records", Route::Records("spotify:artist:juno".into()), 1),
+            ("stats", Route::Stats, 3),
+            ("journey", Route::Journey, 1),
             ("themes", Route::Themes, 2),
             ("theme", Route::Theme("nord".into()), 2),
         ] {
@@ -305,7 +310,7 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             (extra.eq_enabled, extra.eq_preamp, extra.eq_gains) = (true, Some(-3.5), [4.5, -2.5, 0., 1.5, -6., 6.]);
         }
         w.go(Route::Settings).await;
-        screens_of(a, &mut w, "settings", 24).await;
+        screens_of(a, &mut w, "settings", 40).await;
         w.desk().extra.eq_pro = true;
         w.scroll_up().await;
         w.scroll_to("Equalizer", 60.).await;
@@ -325,7 +330,7 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
         w.scroll_up().await;
     }
     if part(a, "panes") {
-        for (name, pane) in [("queue", Pane::Queue), ("lyrics", Pane::Lyrics), ("details", Pane::Details), ("devices", Pane::Connect), ("output", Pane::AudioOutput)] {
+        for (name, pane) in [("queue", Pane::Queue), ("lyrics", Pane::Lyrics), ("details", Pane::Details), ("devices", Pane::Connect), ("output", Pane::AudioOutput), ("friends", Pane::Friends)] {
             w.go(list("m_road")).await;
             w.desk().v.pane = pane;
             w.wait().await;
@@ -392,6 +397,9 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             ("columns-album", Menu::Columns { album: true, of: vec![(crate::columns::Column::Artist, true), (crate::columns::Column::Plays, true)] }),
             ("controls", Menu::Controls),
             ("pace", Menu::Pace),
+            ("pictures", Menu::Pictures),
+            ("length", Menu::Length),
+            ("clear-stats", Menu::ClearStats),
             ("profile", Menu::Profile { username: "mira".into(), own: true }),
             ("profile-other", Menu::Profile { username: "loop".into(), own: false }),
             ("profile-edit", Menu::ProfileEdit { username: "mira".into(), name: "Mira".into(), original: "Mira".into(), avatar: ImageSet::default(), saving: false, error: true }),
@@ -407,6 +415,7 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
         if let Some(i) = item(&mut w, LibraryKind::Playlist) {
             menus.push(("whole", Menu::Whole { item: i, own: true, tracks: tracks.iter().cloned().collect() }))
         }
+        menus.push(("list", Menu::Details("spotify:playlist:m_road".into(), "Дорога домой".into(), true)));
         for (name, menu) in menus {
             w.at(vec2(size.0 as f32 * 0.4, size.1 as f32 * 0.3));
             w.app.0.popup(&mut w.host.ctx, menu);
@@ -415,8 +424,8 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
                 continue;
             }
             a.look(&mut w, &format!("menu-{name}"));
-            if name == "song" {
-                for sub in ["Add to playlist", "Sleep timer", "Share"] {
+            if matches!(name, "song" | "list") {
+                for sub in ["Add to playlist", "Sleep timer", "Share", "Playlist tools"] {
                     if let Some(p) = w.find(sub) {
                         w.press(p);
                         w.wait().await;
@@ -451,6 +460,48 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
         a.look(&mut w, "open-search");
         w.tap(Key::Escape);
         w.wait().await;
+    }
+    if part(a, "sheets") {
+        let (uri, title) = ("spotify:playlist:m_kitchen", "Kitchen radio");
+        for name in ["filter", "smart", "order", "clean", "versions", "stars"] {
+            w.go(if name == "filter" { Route::item(LIKED) } else { list("m_kitchen") }).await;
+            let songs = w.app.0.pages[&w.app.0.route].playback().expect("songs").2[..2].to_vec();
+            let Demo(desk, ..) = &mut w.app;
+            let ctx = &mut w.host.ctx;
+            match name {
+                "filter" => desk.open_focus(ctx),
+                "smart" => desk.new_smart(ctx, Vec::new(), Default::default(), title.into()),
+                "order" => desk.open_arrange(ctx, uri, title),
+                "clean" => desk.open_clean(ctx, uri, title),
+                "versions" => desk.open_versions(ctx, uri, title),
+                _ => desk.open_stars(ctx, songs),
+            }
+            w.wait().await;
+            a.look(&mut w, &format!("sheet-{name}"));
+            // The parts that open, as far as they are.
+            for (n, opens) in ["Release year", "In playlists", "Your stars", "Last played", "How many songs: All songs"].into_iter().enumerate() {
+                if !matches!(name, "filter" | "smart") || w.find(opens).is_none_or(|p| p.y < 100. || p.y > size.1 as f32 * 0.8) {
+                    continue;
+                }
+                w.click(opens);
+                w.wait().await;
+                a.look(&mut w, &format!("sheet-{name}-{n}"));
+                w.click(opens);
+                w.wait().await;
+            }
+            for n in 1..5 {
+                w.at(vec2(size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+                w.events(&[E::Scroll(vec2(0., -300.))]);
+                w.wait().await;
+                a.look(&mut w, &format!("sheet-{name}-below-{n}"));
+                if !matches!(name, "filter" | "smart") {
+                    break;
+                }
+            }
+            w.at(Vec2::ZERO);
+            w.desk().v.sheet = None;
+            w.wait().await;
+        }
     }
 }
 
