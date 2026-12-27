@@ -31,6 +31,8 @@ pub enum Menu {
     ClearStats,
     /// What of a file with settings is loaded.
     Import(Box<backup::Found>),
+    /// The listener's note on a song of a playlist.
+    Note(Box<notes::Draft>),
     Song(Box<Track>, Option<(String, String)>),
     /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
     /// Spotify has. On the page of an artist it has a bit more, and does not lead there.
@@ -62,6 +64,10 @@ pub enum Menu {
     Pace,
     /// The pictures of the visualizer.
     Pictures,
+    /// How long the song that plays is made.
+    Length,
+    /// One of the places where it jumps then.
+    Leap(rustify_player::Leap),
     /// An entry of the sidebar of the Apple Music version, with the menu it has elsewhere.
     Side(SideHidden, Option<Box<Menu>>),
     /// What is hidden in this part of the sidebar, to be shown again.
@@ -131,12 +137,15 @@ impl Menu {
             Clear => "clear".into(),
             ClearStats => "clear-stats".into(),
             Import(_) => "import".into(),
+            Note(d) => d.key(),
             Whole { item, .. } => format!("whole:{}", item.uri),
             Sorting(_) => "sorting".into(),
             Columns { album, .. } => format!("columns:{album}"),
             Controls => "controls".into(),
             Pace => "pace".into(),
             Pictures => "pictures".into(),
+            Length => "length".into(),
+            Leap(l) => format!("leap:{}:{}", l.from, l.to),
             Side(e, _) => format!("side:{}:{}", e.group, e.key),
             Hidden(group) => format!("hidden:{group}"),
             Profile { username, .. } => format!("profile:{username}"),
@@ -147,7 +156,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Note(_) | Logout | ProfileEdit { .. })
     }
 }
 
@@ -316,6 +325,7 @@ enum Part {
     Artist,
     Album,
     Credits,
+    Stars,
     Share,
     Copy,
 }
@@ -332,6 +342,7 @@ impl Part {
             // That of an episode is its podcast.
             Self::Album => matches!(&e.action, Some(Do::Open(r)) if !artist(r)),
             Self::Credits => matches!(e.action, Some(Do::Credits(_))),
+            Self::Stars => matches!(e.action, Some(Do::Stars(_))),
             Self::Share => matches!(e.action, Some(Do::Share(_))),
             Self::Copy => matches!(e.action, Some(Do::Copy(_))),
         }
@@ -341,6 +352,11 @@ impl Part {
 enum Do {
     Pace(f32),
     Picture(visual::Pick),
+    /// How long the song gets. Nothing for the length it has by itself.
+    Length(Option<rustify_player::Length>),
+    HearLeap(rustify_player::Leap),
+    LeaveLeap(rustify_player::Leap),
+    AllLeaps,
     Visualizer,
     /// Hides this entry of the sidebar, or shows it again.
     Hide(SideHidden, bool),
@@ -364,6 +380,9 @@ enum Do {
     Journey(Option<Track>),
     /// What can be put right in it.
     Clean(String, String),
+    /// Something about playlists that fill themselves.
+    Smart(smart::Wish),
+    Arrange(String, String),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -372,6 +391,9 @@ enum Do {
     /// Once what plays now is over.
     After(Arc<[Track]>),
     Edit(String),
+    /// Opens the note on this row of a playlist, or writes one down.
+    Note(String, String),
+    KeepNote(Box<notes::Draft>),
     Pin(String, bool),
     Sleep(SleepChoice),
     /// Of this artist or song.
@@ -385,6 +407,8 @@ enum Do {
         blocked: bool,
     },
     Credits(Box<Track>),
+    /// What the listener notes about a song.
+    Stars(Box<Track>),
     Cover(String),
     CoverReset(String),
     Download(String),
@@ -409,6 +433,8 @@ enum Do {
     ShowPlaying,
     /// Show only the songs that are liked, or all of them again.
     Loved(bool),
+    /// The window with the filters of this page.
+    Focus,
     SongOptions,
     Key,
     Signal,
@@ -552,7 +578,7 @@ impl Desk {
         let from = if ctx.input.secondary_clicked { None } else { from.or(pressed_button(ctx)) };
         self.v.menu_anchor = from;
         ctx.set(open_button(), from.unwrap_or_default());
-        self.v.menu_focus = matches!(menu, Edit { .. } | ProfileEdit { .. });
+        self.v.menu_focus = matches!(menu, Edit { .. } | ProfileEdit { .. } | Note(_));
         self.v.menu = Some(menu);
         self.v.menu_exit = None;
         self.v.menu_time = ctx.time;
@@ -600,10 +626,10 @@ impl Desk {
             Sorted::Songs { uri, liked, plays } => {
                 use PlaylistSort::*;
                 let now = self.playlist_sort_for(uri, *liked).key;
-                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Mine, Duration, Title, Released, Tempo, PlaylistSort::Key] {
+                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Mine, Duration, Title, Released, Tempo, PlaylistSort::Key, Stars] {
                     // All songs of a record came out on one day.
                     let record = uri.starts_with("spotify:album:");
-                    if key == Custom && *liked || key == Plays && !*plays || record && key == Released {
+                    if key == Custom && *liked || key == Plays && !*plays || record && key == Released || key == Stars && self.v.stars.is_empty() {
                         continue;
                     }
                     let label = if key == Duration { tr("Time") } else { playlist_sort_label(key, *liked) };
@@ -756,8 +782,18 @@ impl Desk {
             list.push(Entry::new(Icon::Sparkles, tr("Clean up"), Do::Clean(uri.to_owned(), name.to_owned())))
         }
         if own {
+            list.push(Entry::new(Icon::Wave, tr("Smart order"), Do::Arrange(uri.to_owned(), name.to_owned())));
             list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
         }
+        if own {
+            let there = self.smart_of(uri).is_some();
+            let label = if there { tr("Edit smart playlist") } else { tr("Make it a smart playlist") };
+            list.push(Entry::new(Icon::Layers, label, Do::Smart(smart::Wish::Edit(uri.to_owned(), name.to_owned()))));
+            if there {
+                list.push(Entry::new(Icon::Repeat, tr("Update now"), Do::Smart(smart::Wish::Now(uri.to_owned()))))
+            }
+        }
+        list.push(Entry::new(Icon::Layers, tr("Smart playlist from this"), Do::Smart(smart::Wish::Of(uri.to_owned(), name.to_owned()))));
         list.push(Entry::new(Icon::Download, tr("Save as a file"), Do::SaveList(uri.to_owned(), name.to_owned())));
         list
     }
@@ -781,6 +817,7 @@ impl Desk {
                         }),
                     ))
                 }
+                list.push(Entry::new(Icon::Layers, tr("Smart playlist"), Do::Smart(smart::Wish::New)));
                 list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider());
                 list.push(Entry::new(Icon::Journey, tr("Path between two songs"), Do::Journey(None)))
             }
@@ -790,6 +827,7 @@ impl Desk {
                 for (part, divider) in [
                     (Part::List, false),
                     (Part::Like, false),
+                    (Part::Stars, false),
                     (Part::Queue, false),
                     (Part::After, false),
                     (Part::Radio, true),
@@ -854,8 +892,13 @@ impl Desk {
             Song(t, src) => {
                 let track = (**t).clone();
                 let local = local_files::is_local_uri(&track.uri);
-                list.push(Entry::new(Icon::Play, tr("Play"), Do::PlayTrack));
-                list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
+                let away = self.route != Route::Files && own_files::is_away("", &track);
+                if away {
+                    list.push(Entry::new(Icon::Folder, tr("Local files"), Do::Open(Route::Files)))
+                } else {
+                    list.push(Entry::new(Icon::Play, tr("Play"), Do::PlayTrack));
+                    list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
+                }
                 // Another device keeps its own speed.
                 if rustify_player::is_speech(&track) && self.current(&track.uri) && self.remote_target().is_none() {
                     list.push(Entry::new(Icon::Sliders, tr("Playback speed"), Do::Next(Pace)).hint(pace_label(self.audio.pace)))
@@ -887,15 +930,20 @@ impl Desk {
                         tr("Add to queue"),
                         Do::Queue(false),
                     ));
-                } else {
+                } else if !away {
                     list.push(Entry::new(
                         Icon::Queue,
                         tr("Add to queue"),
                         Do::Queue(false),
                     ));
                 }
-                if let Some(label) = self.after_entry() {
+                if let Some(label) = self.after_entry().filter(|_| !away) {
                     list.push(Entry::new(Icon::MusicQueue, label, Do::After(Arc::from([track.clone()]))))
+                }
+                if !rustify_player::is_speech(&track) {
+                    let n = self.v.stars.of(&track.uri).stars;
+                    let entry = Entry::new(Icon::Star, tr("Stars and tags"), Do::Stars(Box::new(track.clone())));
+                    list.push(if n > 0 { entry.hint(stars::told(n)) } else { entry.hint(self.extra.shortcuts.label(shortcuts::Action::Stars)) })
                 }
                 if !local && offline::can_download(&track) {
                     if self
@@ -1005,6 +1053,8 @@ impl Desk {
                                         list.push(entry);
                                     }
                                 };
+                                let noted = self.note_draft(u, id).is_some_and(|d| d.there());
+                                add(Entry::new(Icon::Memo, if noted { tr("Edit note") } else { tr("Add note") }, Do::Note(u.clone(), id.clone())));
                                 if self.playlist_sort_for(u, false).key == PlaylistSort::Custom {
                                     if i > 0 {
                                         add(Entry::new(
@@ -1149,15 +1199,22 @@ impl Desk {
                     }
                     _ => u.clone(),
                 };
+                let coming = rustify_core::prerelease::is_uri(&u);
                 let route = if u.starts_with("spotify:author:") {
                     Route::Author(u.clone())
+                } else if coming {
+                    Route::item(&u)
                 } else {
                     let route = Route::link(&u).filter(|r| matches!(r, Route::Genre(_))).unwrap_or_else(|| Route::item(&u));
                     list.push(Entry::new(Icon::Play, tr("Play"), Do::Play(route.clone())));
                     route
                 };
                 list.push(Entry::new(Icon::ChevronRight, tr("Open"), Do::Open(route)));
-                if let Some(i) = item {
+                if coming {
+                    let (icon, label, on) = if self.saved(&u) { (Icon::Minus, tr("Remove pre-save"), false) } else { (Icon::Plus, tr("Pre-save"), true) };
+                    list.push(Entry::new(icon, label, Do::Change(Change::Save(self.pre_save(&u, name), on))))
+                }
+                if let Some(i) = item.filter(|_| !coming) {
                     list.push(Entry::new(
                         Icon::Pin,
                         if i.pinned {
@@ -1350,6 +1407,11 @@ impl Desk {
                 if some {
                     list.push(Entry::mark(tr("Only favourites"), loved, Do::Loved(true)))
                 }
+                if let Sorted::Songs { uri, .. } = what {
+                    if self.focus_list().is_some_and(|l| l == uri || pages::is_liked(l) && pages::is_liked(uri)) {
+                        list.push(Entry::new(Icon::Decrease, tr("Filter songs"), Do::Focus).hint(self.extra.shortcuts.label(shortcuts::Action::Filter)).divider())
+                    }
+                }
                 list.push(Entry::submenu(Icon::Decrease, tr("Sort options"), SubKind::Order(what.clone())).divider())
             }
             Side(entry, menu) => {
@@ -1401,6 +1463,27 @@ impl Desk {
                 list.push(Entry::new(Icon::Forward, tr("Next picture"), Do::Picture(visual::Pick::Next)).hint("N").divider());
                 list.push(Entry::switch(Icon::Wave, tr("Change on the beat"), self.extra.visual.roams, Do::Picture(visual::Pick::Roam)))
             }
+            Length => {
+                let (lengths, why) = self.song_lengths();
+                list.push(Entry::heading(tr("Song length")));
+                for (label, length, hint, on) in lengths {
+                    list.push(Entry::mark(label, on, Do::Length(length)).hint(hint))
+                }
+                if let Some(why) = why {
+                    list.push(Entry::heading(why))
+                }
+                if self.left_out_leaps() {
+                    list.push(Entry::new(Icon::Undo, tr("Bring back all jumps"), Do::AllLeaps).divider())
+                }
+            }
+            Leap(leap) => {
+                list.push(Entry::heading(stretch::leap_name(leap)));
+                list.push(Entry::new(Icon::Play, tr("Hear this jump"), Do::HearLeap(*leap)));
+                list.push(Entry::new(Icon::Trash, tr("Leave out this jump"), Do::LeaveLeap(*leap)));
+                if self.left_out_leaps() {
+                    list.push(Entry::new(Icon::Undo, tr("Bring back all jumps"), Do::AllLeaps).divider())
+                }
+            }
             Controls => {
                 if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
                     list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions));
@@ -1410,6 +1493,9 @@ impl Desk {
                     let shift = self.extra.transpose.of(&t.uri);
                     let entry = Entry::new(Icon::Sliders, tr("Key"), Do::Key);
                     list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) });
+                    if self.can_stretch() {
+                        list.push(Entry::new(Icon::Journey, tr("Song length"), Do::Next(Length)).hint(self.length_label()))
+                    }
                     list.push(Entry::switch(Icon::Mic, tr("Sing along"), self.sings(), Do::Sing).hint(self.extra.shortcuts.label(shortcuts::Action::SingAlong)))
                 }
                 if self.signal_light().is_some() {
@@ -1432,7 +1518,7 @@ impl Desk {
                         list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
                     }
                 }
-                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Volume, tr("Audio output"), Pane::AudioOutput)].into_iter().enumerate() {
+                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Volume, tr("Audio output"), Pane::AudioOutput), (Icon::Friends, tr("Friend activity"), Pane::Friends)].into_iter().enumerate() {
                     let entry = Entry::switch(icon, label, self.v.pane == pane, Do::Flip(pane));
                     list.push(if n == 0 { entry.divider() } else { entry })
                 }
@@ -1456,6 +1542,7 @@ impl Desk {
                         tr("Edit profile"),
                         Do::EditProfile(username.clone()),
                     ));
+                    list.push(Entry::switch(Icon::Friends, tr("Friend activity"), self.v.pane == Pane::Friends, Do::Flip(Pane::Friends)));
                 } else {
                     let page = self.pages.values().find_map(|p| match &**p {
                         Page::User(u) if u.username == *username => Some(u),
@@ -1513,7 +1600,7 @@ impl Desk {
     }
 
     fn menu_dims(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | ProfileEdit { .. });
+        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Note(_) | ProfileEdit { .. });
         let w = if matches!(m, ProfileEdit { .. }) {
             448.
         } else if let Again(a) = m {
@@ -1548,6 +1635,7 @@ impl Desk {
             ProfileEdit { .. } => 330.,
             Delete(..) | Block(..) | Clear | ClearStats => 206.,
             Import(found) => 146. + found.tall(),
+            Note(_) => 330.,
             Again(a) => {
                 let words = ctx.layout_text(&a.told(), &TextStyle::new(14.).wrap(w - 2. * pad)).size.y;
                 let lines = again_places(ctx, a, w - 2. * pad).last().map_or(1, |b| b.3 + 1);
@@ -1897,6 +1985,11 @@ impl Desk {
                                     desc.trim().into(),
                                 )
                             }))
+                        }
+                    }
+                    Note(d) => {
+                        if notes::dialog(ui, a, d, &mut self.v.menu_focus, &mut close) {
+                            selected = Some(Do::KeepNote(d.clone()))
                         }
                     }
                     Delete(..) | Block(..) | Clear | ClearStats => {
@@ -2318,6 +2411,9 @@ impl Desk {
                 Do::Paste(u) => self.ask_paste(ctx, u),
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
+                Do::Smart(wish) => self.wish_smart(ctx, wish),
+                Do::Stars(t) => self.open_stars(ctx, vec![*t]),
+                Do::Arrange(u, name) => self.open_arrange(ctx, &u, &name),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
                 Do::LoadList => self.ask_list_file(ctx),
                 Do::Journey(song) => self.open_journey(song),
@@ -2332,6 +2428,7 @@ impl Desk {
                 Do::Order(what, pick) => self.set_order(&what, pick),
                 Do::Column(..) | Do::UsualColumns(_) => (),
                 Do::ShowPlaying => self.show_playing(ctx),
+                Do::Focus => self.open_focus(ctx),
                 Do::Loved(on) => {
                     self.v.apple.loved = on;
                     if on {
@@ -2348,6 +2445,10 @@ impl Desk {
                     self.save()
                 }
                 Do::Picture(pick) => self.pick_visual(ctx, pick),
+                Do::Length(length) => self.set_song_length(ctx, length),
+                Do::HearLeap(leap) => self.hear_leap(leap),
+                Do::LeaveLeap(leap) => self.leave_out_leap(ctx, leap),
+                Do::AllLeaps => self.bring_back_leaps(ctx),
                 Do::Visualizer => self.open_visual(ctx),
                 Do::Pace(pace) => {
                     self.extra.pace = (pace != 1.).then_some(pace);
@@ -2377,6 +2478,8 @@ impl Desk {
                 Do::Mini => self.v.mini_requested = true,
                 Do::FullScreen => self.full_screen(),
                 Do::OwnWindow => self.show_aside(!self.v.beside.aside.on),
+                Do::Note(list, row) => self.write_note(ctx, &list, &row),
+                Do::KeepNote(d) => self.keep_note(ctx, &d),
                 Do::Edit(u) => {
                     if let Some(Page::List(p)) = self.pages.get(&Route::item(&u)).map(AsRef::as_ref)
                     {
@@ -2932,7 +3035,7 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool
     buttons_if(ui, a, ok, tone, true, close)
 }
 /// The same, where there may be nothing to confirm yet.
-fn buttons_if(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, ready: bool, close: &mut bool) -> bool {
+pub fn buttons_if(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, ready: bool, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
     if pill(

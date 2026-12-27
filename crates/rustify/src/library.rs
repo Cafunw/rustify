@@ -111,7 +111,7 @@ pub struct Carried {
     /// The list they are dragged from.
     list: String,
     /// The ids of their rows there, if it is the listener's own playlist.
-    rows: Vec<String>,
+    pub rows: Vec<String>,
     /// Where on the plate the pointer holds them, as if the plate had been lifted off their row.
     hold: Vec2,
     /// How far the left end of the plate was from that of the row.
@@ -215,6 +215,10 @@ fn drop_mark(ui: &mut Ui, id: Id, a: Rect, round: f32, t: f32) {
 /// The line between two rows where what is dragged goes, `t` of it: a drop of glass that is drawn long in the
 /// version of that, the thin line of Spotify, and in Music the one of macOS, which begins with a ring.
 pub fn slot_line(ui: &mut Ui, id: Id, a: Rect, t: f32) {
+    slot_line_ex(ui, id, a, t, 0.)
+}
+/// [`slot_line`], drawn stronger by `swell` where what is dragged goes well.
+fn slot_line_ex(ui: &mut Ui, id: Id, a: Rect, t: f32, swell: f32) {
     if t < 0.005 {
         return;
     }
@@ -222,15 +226,17 @@ pub fn slot_line(ui: &mut Ui, id: Id, a: Rect, t: f32) {
     let line = |tall: f32| Rect::from_center_size(a.center(), vec2(a.width() * lerp(0.86, 1., t), tall));
     match css::skin() {
         Skin::Glass => {
-            ui.painter().fill(line(12.), Corner::Capsule, accent.fade(0.14 * t));
+            ui.painter().fill(line(12. + 8. * swell), Corner::Capsule, accent.fade((0.14 + 0.1 * swell) * t));
             let m = Material { tint: Some(accent.fade(0.8)), shadow: 0.1, ..ui.ctx.theme.regular };
-            let mut g = Glass::new(line(5.), Corner::Capsule, m).presence(t);
+            let drop = line(5. + 3. * swell);
+            let mut g = Glass::new(drop, Corner::Capsule, m).presence(t);
             ui.ctx.prepare_glass(id, &mut g, false);
             ui.painter().glass(&g);
-            ui.painter().stroke(line(5.), Corner::Capsule, 1., accent.lerp(Color::WHITE, 0.35).fade(0.9 * t))
+            ui.painter().stroke(drop, Corner::Capsule, 1., accent.lerp(Color::WHITE, 0.35).fade(0.9 * t))
         }
-        Skin::Spotify => ui.painter().fill(line(2.), 1., accent.fade(t)),
+        Skin::Spotify => ui.painter().fill(line(2. + 2. * swell), 1. + swell, accent.fade(t)),
         Skin::Apple => {
+            ui.painter().fill(line(3. + 11. * swell), Corner::Capsule, accent.fade(0.16 * swell.min(1.) * t));
             let ring = Rect::from_center_size(vec2(a.left() + 4., a.center().y), Vec2::splat(8.));
             ui.painter().fill(Rect { min: vec2(ring.right(), a.center().y - 1.), max: vec2(a.right(), a.center().y + 1.) }, 1., accent.fade(t));
             ui.painter().stroke(ring.shrink(1.), Corner::Capsule, 2., accent.fade(t))
@@ -273,6 +279,7 @@ pub fn item_line(i: &LibraryItem) -> String {
     use LibraryKind::*;
     let raw_kind = match i.kind {
         Playlist => "Playlist",
+        Album if rustify_core::prerelease::is_uri(&i.uri) => "Coming soon",
         Album => "Album",
         Artist => "Artist",
         Show | YourEpisodes | Episode => "Podcast",
@@ -680,6 +687,7 @@ impl Desk {
             return None;
         }
         let slot = (((p.y - area.top()) / step).round().max(0.) as usize).min(n);
+        let gap = area.top() + step * slot as f32 - if self.mixes(list.uri) { mixer::GAP * 0.5 } else { 0. };
         let moving = songs.rows.iter().map(String::as_str).collect();
         let place = place_between(&list.own?.uids, &moving, slot)?;
         if ui.ctx.take_drop::<Carried>(seen).is_some() {
@@ -692,6 +700,7 @@ impl Desk {
             self.change(ui.ctx, changes::Change::Move(list.uri.into(), songs.rows, place));
             return None;
         }
+        self.over_gap(ui.ctx, list, &songs, slot, gap);
         Some(slot)
     }
     /// The line in front of row `slot`, which comes and goes with a motion. `y` is where it is.
@@ -704,17 +713,23 @@ impl Desk {
             ui.ctx.set(id, at)
         }
         let y = y(at);
-        slot_line(ui, id.with("line"), rect(area.left() + 4., y - 8., area.width() - 8., 16.), t)
+        let swell = self.gap_swell(ui.ctx, id.with("swell"));
+        slot_line_ex(ui, id.with("line"), rect(area.left() + 4., y - 8., area.width() - 8., 16.), t, swell)
     }
-    /// How far a row is out of the way of what is held in front of row `slot`. Those of Spotify stay.
-    pub fn row_aside(&mut self, ui: &mut Ui, id: Id, i: usize, slot: Option<usize>) -> f32 {
+    /// How far a row is out of the way of what is held in front of row `slot`. Those of Spotify stay, and so do those
+    /// that have `room` between them already, unless the gap tells how the songs go there.
+    pub fn row_aside(&mut self, ui: &mut Ui, id: Id, i: usize, slot: Option<usize>, room: bool) -> f32 {
         if slot.is_some() {
             self.v.rows_part = ui.ctx.time
         }
-        if css::spotify() || ui.ctx.time - self.v.rows_part > 1. || self.v.rows_part == 0. {
+        if ui.ctx.time - self.v.rows_part > 1. || self.v.rows_part == 0. {
             return 0.;
         }
-        ui.ctx.animate(id.with("aside"), gives_way(i, slot), Tuning::SNAP)
+        let (to, tuning) = match self.magnet(ui.ctx).filter(|_| slot.is_some()) {
+            Some(m) => (m.way(i), magnet::Magnet::opens()),
+            None => (if room || css::spotify() { 0. } else { gives_way(i, slot) }, Tuning::SNAP),
+        };
+        ui.ctx.animate(id.with("aside"), to, tuning)
     }
     /// Plays what is carried, as a click on its row does. Several songs are played one after the other.
     pub fn play_carried(&mut self, ctx: &mut Context, songs: &Carried) {
@@ -738,7 +753,11 @@ impl Desk {
     }
     /// Puts what is carried in front of the song `at` of those that come, or at the end of the queue.
     pub fn queue_carried(&mut self, ctx: &mut Context, songs: &Carried, at: Option<usize>) {
-        let tracks: Vec<Track> = songs.tracks.iter().filter(|t| !self.track_blocked(t)).cloned().collect();
+        let list = songs.list.as_str();
+        if let Some(t) = songs.tracks.first().filter(|_| songs.tracks.iter().all(|t| own_files::is_away(list, t))) {
+            return self.tell_away(t);
+        }
+        let tracks: Vec<Track> = songs.tracks.iter().filter(|t| !self.track_blocked(t) && !own_files::is_away(list, t)).cloned().collect();
         if tracks.is_empty() {
             return ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
         }
@@ -810,17 +829,21 @@ impl Desk {
             1 => item_title(&t.uri, &t.title).to_string(),
             n => tf("{count} selected", &[("count", &n.to_string())]),
         };
-        let (held, status, sign) = match (leaves, self.v.song_drop) {
-            (Some(s), _) => (Held::Leaves, s, Icon::Trash),
-            (_, Some((s, sign))) => (Held::Joins, s, sign),
+        let gap = self.gap_says(ctx);
+        let fits = gap.as_ref().is_some_and(|g| g.2);
+        let (held, status, sign) = match (leaves, self.v.song_drop, &gap) {
+            (Some(s), ..) => (Held::Leaves, s, Icon::Trash),
+            (_, Some((s, sign)), _) => (Held::Joins, s, sign),
+            (.., Some((s, sign, _))) => (Held::Rests, s.as_str(), *sign),
             _ => (Held::Rests, if songs.tracks.len() == 1 { t.artist_names.as_str() } else { "" }, Icon::Music),
         };
         // Over the library and the queue it is small, so that the names there can be read.
         let small = self.v.drag_in_library || self.v.drag_over_small;
-        self.drag_plate(ctx, (p, songs.hold, small), held, (&t.art, false, Icon::Music), &name, (status, sign, false))
+        self.drag_plate(ctx, (p, songs.hold, small), held, (&t.art, false, Icon::Music), &name, (status, sign, fits && held == Held::Rests))
     }
     /// Floating preview that follows the pointer while a saveable card or a song is dragged.
     pub fn drag_preview(&mut self, ctx: &mut Context) {
+        self.leave_gap(ctx);
         let songs = ctx.dragged::<Carried>();
         let item = ctx.dragged::<LibraryItem>();
         let outside = |p: Vec2| !ctx.screen.expand(OUTSIDE).contains(p);
@@ -843,7 +866,7 @@ impl Desk {
         } else if item.subtitle.is_empty() {
             tr("Your Library").to_string()
         } else {
-            i18n::subtitle(&item.subtitle)
+            coming::card_words(&item.uri, &item.subtitle)
         };
         let held = if over { Held::Joins } else { Held::Rests };
         let art = (&item.art, item.kind == LibraryKind::Artist, item_icon(&item));
@@ -861,11 +884,12 @@ impl Desk {
         let lift = toward("drag-lift", true);
         let (tile, signed) = (toward("drag-small", small), toward("drag-signed", held != Held::Rests));
         let out = toward("drag-out", !s.contains(p));
-        let (whole, h) = (PLATE.x.min((s.width() - 16.).max(140.)), PLATE.y);
+        let (lean, wide) = self.gap_lean(ctx, Rect::from_min_size(p - vec2(0., hold.y.clamp(10., PLATE.y - 10.)), PLATE));
+        let (whole, h) = ((PLATE.x + 44. * wide).min((s.width() - 16.).max(140.)), PLATE.y);
         let w = lerp(whole, h + 34. * signed, tile);
         // It starts out where the row is. A row is longer than the plate, which comes into the hand then.
         let near = vec2(hold.x.clamp(14., whole - 14.), hold.y.clamp(10., h - 10.));
-        let at = plate_at(p, hold.lerp(near, lift).lerp(PLATE_CORNER, tile), vec2(w, h), s, out);
+        let at = plate_at(p, hold.lerp(near, lift).lerp(PLATE_CORNER, tile), vec2(w, h), s, out).translate(vec2(0., lean));
         let p = landing::Plate { at, whole, tile, signed, held, art: art.clone(), round, icon: fallback, name: name.into(), status: status.into(), sign, known, speed: Vec2::ZERO };
         self.draw_plate(ctx, &p, 0., 1.);
         self.keep_plate(ctx, p)
@@ -1502,6 +1526,9 @@ impl Desk {
         if ts.get(idx).is_none_or(|t| self.track_blocked(t)) {
             return;
         }
+        if own_files::is_away(u, &ts[idx]) {
+            return self.tell_away(&ts[idx]);
+        }
         if self.is_here(u, &ts[idx], idx) {
             if self.v.recent_start.as_ref().is_some_and(|(uri, at)| uri == &ts[idx].uri && now - *at < 0.45) {
                 return;
@@ -1627,8 +1654,7 @@ impl Desk {
             let id = ui.make_id((if live { "row" } else { "row-gone" }, list.limit, i, &t.uri));
             ui.enabled = enabled && live;
             let targets = self.v.right_targets.len();
-            // Between mixed songs there is room already.
-            let aside = if mix || !live { 0. } else { self.row_aside(ui, id, i, slot) };
+            let aside = if live { self.row_aside(ui, id, i, slot, mix) } else { 0. };
             let b = sub(area, 0., place.y + aside, w, if flat { h } else { h - 2. });
             self.lifted_row(ui, id.with("lifted"), b, if flat { 4. } else { h * 0.24 }, place.lift);
             self.jump_light(ui, i, t, b, if flat { 4. } else { h * 0.24 });
@@ -1649,7 +1675,7 @@ impl Desk {
             }
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
             let carried = live && self.carry_song(ui, &r, &list, src, from);
-            ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried);
+            ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried) * own_files::shown(list.uri, t);
             if live {
                 self.taste_row(ui, id, &t.uri, b, if flat { 4. } else { h * 0.24 });
             }
@@ -1695,7 +1721,14 @@ impl Desk {
             let y = b.height() * 0.5;
             let title = sub(b, text_x, if artists { y - 20. } else { y - 11. }, title_w, 22.);
             let (size, weight) = if flat { (14.5, Weight::Regular) } else { (14.5, Weight::Semibold) };
+            let noted = self.note_on(&list, src).is_some();
+            let comes = self.note_comes(ui, id, noted);
+            let title = Rect { max: vec2(title.right() - 24. * comes.min(1.), title.bottom()), ..title };
             text(ui, title, name, size, weight, if on { accent_color() } else { WHITE });
+            if comes > 0.01 {
+                let wide = ui.ctx.measure(name, size, weight).x.min(title.width());
+                self.note_mark(ui, id, vec2(title.left() + wide + 5., title.center().y), comes, &list, src, MUTED);
+            }
             let mut on_artist = false;
             if artists {
                 let mut artists_x = text_x;
@@ -1719,7 +1752,12 @@ impl Desk {
             // The player passes over what it cannot play.
             let later = (i + 1..n).filter(|_| mix && live && t.is_playable()).filter_map(|n| ts.get(list.order.map_or(n, |o| o[n])));
             if let Some(next) = later.into_iter().find(|t| t.is_playable() && !self.track_blocked(t)) {
-                self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, place.y + h, w - 46., mixer::GAP), list.uri, [t, next])
+                // Where a song is held there will be two others in its place.
+                let parts = ui.ctx.animate_bool(id.with("parts"), slot == Some(i + 1), Tuning::SNAP).clamp(0., 1.);
+                let whole = ui.opacity;
+                ui.opacity *= 1. - 0.7 * parts;
+                self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, place.y + h + aside * (1. - parts), w - 46., mixer::GAP), list.uri, [t, next]);
+                ui.opacity = whole
             }
             let on_album = self.song_cells(ui, id, b, t, &table.cells, MUTED);
             self.heart(ui, id.with("like"), sub(b, time_x - 34., y - 17., 34., 34.), t, hover);
@@ -2248,6 +2286,8 @@ impl Desk {
             self.toggle_shuffle_active()
         }
         self.fresh_settings(ui);
+        self.skip_settings(ui);
+        self.ai_settings(ui);
         if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }
@@ -2260,6 +2300,10 @@ impl Desk {
         self.taste_settings(ui);
         self.wave_settings(ui);
         self.past_settings(ui);
+        if self.setting_switch(ui, tr("Recommended songs below my playlists"), !self.extra.no_suggestions) {
+            self.extra.no_suggestions ^= true;
+            self.save()
+        }
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
             self.save()
@@ -2503,6 +2547,8 @@ impl Desk {
             }
         }
         self.overlay_settings(ui);
+        if !searching { group(ui, tr("Scrobbling")); }
+        self.scrobble_settings(ui, &q);
         if !searching { group(ui, tr("Discord Rich Presence")); }
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;

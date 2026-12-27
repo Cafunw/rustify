@@ -24,7 +24,8 @@ const PLACE: f32 = 48.;
 const APART: f32 = 10.;
 const PICTURE: f32 = 24.;
 const LEAD: f32 = (PLACE + PICTURE) * 0.5 + 8.;
-const PLACES: [(Icon, &str, Route); 4] = [(Icon::Palette, "Themes", Route::Themes), (Icon::Clock, "Recents", Route::Recents(0)), (Icon::Folder, "Local files", Route::Files), (Icon::Chart, "Listening stats", Route::Stats)];
+/// Without a page it is the panel with the friends.
+const PLACES: [(Icon, &str, Option<Route>); 5] = [(Icon::Palette, "Themes", Some(Route::Themes)), (Icon::Clock, "Recents", Some(Route::Recents(0))), (Icon::Folder, "Local files", Some(Route::Files)), (Icon::Chart, "Listening stats", Some(Route::Stats)), (Icon::Friends, "Friend activity", None)];
 
 /// Color of the panels.
 pub fn panel_color() -> Color {
@@ -270,6 +271,7 @@ impl Desk {
             Some(Page::Track(t)) => Some(&t.art),
             Some(Page::Show(p, _)) => Some(&p.show.art),
             Some(Page::Episode(e)) => Some(&e.art),
+            Some(Page::Coming(a)) => Some(&a.art),
             Some(Page::User(p)) => Some(&p.image),
             _ => None,
         };
@@ -318,7 +320,7 @@ impl Desk {
             self.history_buttons(ui, sub(a, 12., 16., 72., 32.));
             let field = (w * 0.36).clamp(220., 474.).round();
             // In the middle, unless that leaves no room for the names on its other side.
-            let names = [0, 1, 2, 3].map(|n| n as f32 * (PLACE + APART) + Self::named_place(ui, n)).into_iter().fold(0., f32::max);
+            let names = [0, 1, 2, 3, 4].map(|n| n as f32 * (PLACE + APART) + Self::named_place(ui, n)).into_iter().fold(0., f32::max);
             let x = ((w - field - 56.) * 0.5).min(w - 52. - names - 8. - field - 56.).max(96.).round();
             let b = sub(a, x, 8., 48., 48.);
             let (r, h) = hit(ui, "Home", b, tr("Home"));
@@ -360,7 +362,10 @@ impl Desk {
                 let out = r.hovered || ui.ctx.shows_focus(r.id);
                 let tuning = if out { Tuning::SMOOTH } else { Tuning::new(0.42, 1.) };
                 let t = ui.ctx.animate_bool(r.id.with("name"), out, tuning).max(0.);
-                let on = self.route == route || route == Route::Themes && matches!(self.route, Route::Theme(_));
+                let on = match &route {
+                    Some(route) => self.route == *route || *route == Route::Themes && matches!(self.route, Route::Theme(_)),
+                    None => self.v.pane == Pane::Friends,
+                };
                 if r.clicked() {
                     chosen = Some(route)
                 }
@@ -393,8 +398,10 @@ impl Desk {
             let seen = 1. - hidden * (1. - t.min(1.));
             ui.painter().icon(b.center(), PICTURE * gel.scale, i, color.fade(seen))
         }
-        if let Some(route) = chosen {
-            self.visit(route)
+        match chosen {
+            Some(Some(route)) => self.visit(route),
+            Some(None) => self.flip(Pane::Friends),
+            None => (),
         }
     }
     fn spotify_shelf(&mut self, ui: &mut Ui) {

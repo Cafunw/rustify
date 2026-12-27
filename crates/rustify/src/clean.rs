@@ -74,7 +74,7 @@ fn artist(t: &Track) -> String {
 }
 fn twice(list: &[Track]) -> Vec<Twice> {
     let mut places: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, t) in list.iter().enumerate().filter(|(_, t)| !t.uri.is_empty()) {
+    for (i, t) in list.iter().enumerate().filter(|(_, t)| !t.uri.is_empty() && !local_files::is_local_uri(&t.uri)) {
         places.entry(&t.uri).or_default().push(i)
     }
     let mut out: Vec<Twice> = places.into_values().filter(|rows| rows.len() > 1).map(|rows| Twice { rows, picked: false }).collect();
@@ -85,7 +85,7 @@ fn alike(list: &[Track]) -> Vec<Alike> {
     let mut seen = HashSet::new();
     let mut named: HashMap<(String, String), Vec<usize>> = HashMap::new();
     for (i, t) in list.iter().enumerate() {
-        if !t.title.is_empty() && !artist(t).is_empty() && t.is_playable() && seen.insert(t.uri.as_str()) {
+        if !t.title.is_empty() && !artist(t).is_empty() && t.is_playable() && !local_files::is_local_uri(&t.uri) && seen.insert(t.uri.as_str()) {
             named.entry((plain(&t.title), artist(t))).or_default().push(i)
         }
     }

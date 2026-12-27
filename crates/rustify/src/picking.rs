@@ -19,6 +19,8 @@ pub enum RowsAct {
     Queue,
     /// Puts links to the same songs on the clipboard.
     Copy,
+    /// The stars and tags of the same songs.
+    Stars,
     /// Copies the selected songs and takes them out of the list, if the listener can do that.
     Cut,
 }
@@ -68,7 +70,8 @@ pub fn mark(ui: &mut Ui, at: Vec2, shown: f32, picked: f32, hover: f32, ink: Col
 }
 /// Whether the song can be selected in `list`. Those that cannot be downloaded can still leave the list.
 pub fn pickable(list: &Rows, t: &Track) -> bool {
-    offline::can_download(t) || !t.uri.is_empty() && leaves(list).is_some()
+    // Nobody knows how to put a file of the listener back into a playlist, so it cannot be taken out.
+    offline::can_download(t) || !t.uri.is_empty() && !local_files::is_local_uri(&t.uri) && leaves(list).is_some()
 }
 /// What taking songs out of the list is called, if the listener can do that.
 fn leaves(list: &Rows) -> Option<&'static str> {
@@ -118,7 +121,7 @@ impl Desk {
                         self.remove_selected(list)
                     }
                 }
-                RowsAct::Queue | RowsAct::Copy => {
+                RowsAct::Queue | RowsAct::Copy | RowsAct::Stars => {
                     let marked = self.marked_songs(list);
                     if !marked.is_empty() {
                         self.v.to_queue = marked
@@ -185,9 +188,9 @@ impl Desk {
         let place = list.order.map_or(*i, |o| o.get(*i).copied().unwrap_or(*i));
         list.tracks.get(place).filter(|t| t.uri == *uri).cloned().into_iter().collect()
     }
-    /// Queues or copies what was asked for with [`RowsAct::Queue`] or [`RowsAct::Copy`], once everything is laid out.
+    /// Queues or copies the songs, or opens their stars, as [`RowsAct`] has it, once everything is laid out.
     pub fn queue_asked(&mut self, ctx: &mut Context) {
-        let Some((act, asked)) = self.v.rows_act.filter(|a| matches!(a.0, RowsAct::Queue | RowsAct::Copy)) else { return };
+        let Some((act, asked)) = self.v.rows_act.filter(|a| matches!(a.0, RowsAct::Queue | RowsAct::Copy | RowsAct::Stars)) else { return };
         let songs = std::mem::take(&mut self.v.to_queue);
         if songs.is_empty() && asked == ctx.frame && !self.v.selected_tracks.is_empty() {
             // Asked by the bar, which comes after the list.
@@ -197,6 +200,9 @@ impl Desk {
         if act == RowsAct::Copy && !songs.is_empty() {
             self.copy_songs(ctx, songs, true);
             return;
+        }
+        if act == RowsAct::Stars && !songs.is_empty() {
+            return self.open_stars(ctx, songs);
         }
         let targets = &self.v.right_targets;
         let song = |m: &Menu| match m {
@@ -218,7 +224,9 @@ impl Desk {
             Some((_, t)) if act == RowsAct::Copy => {
                 self.copy_songs(ctx, vec![t], true);
             }
+            Some((_, t)) if act == RowsAct::Stars => self.open_stars(ctx, vec![t]),
             Some((r, t)) => self.queue_songs(ctx, vec![t], Some(r)),
+            None if act == RowsAct::Stars => self.open_stars(ctx, self.audio.now_playing.iter().cloned().collect()),
             None => ctx.toast(Some(Icon::Info), tr("Point at a song or select some first")),
         }
     }
@@ -262,9 +270,11 @@ impl Desk {
         let mut all: Vec<(RowsAct, &'static str, Icon, bool)> = Vec::new();
         all.extend(leaves.map(|l| (RowsAct::Remove, l, Icon::Trash, some)));
         all.push((RowsAct::Queue, tr("Add to queue"), Icon::Queue, some));
+        all.push((RowsAct::Stars, tr("Stars and tags"), Icon::Star, some));
         all.push((RowsAct::Download, tr("Download"), Icon::Download, loads));
         all.push((RowsAct::DownloadTo, tr("Download to…"), Icon::Folder, loads));
-        let mut wide: Vec<f32> = all.iter().map(|a| (ctx.measure(a.1, 14., Weight::Semibold).x + 51.).ceil()).collect();
+        // Everybody knows a star, and the bar covers less of the songs.
+        let mut wide: Vec<f32> = all.iter().map(|a| if a.0 == RowsAct::Stars { 36. } else { (ctx.measure(a.1, 14., Weight::Semibold).x + 51.).ceil() }).collect();
         let most = area.width() - 16.;
         let need = |wide: &[f32]| 20. + words + 16. + wide.iter().map(|w| w + 6.).sum::<f32>() + 36. + 8.;
         for n in (0..wide.len()).rev() {

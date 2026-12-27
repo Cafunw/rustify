@@ -389,9 +389,20 @@ async fn the_playing_song_is_shown_in_its_list() {
 /// Twenty seconds with a drum twice a second, a hiss between two of them, a soft voice, and nothing at all in the
 /// tenth to the fourteenth. The second song of `album` is made of it.
 pub(super) async fn play_drums(w: &mut Walk, album: &str) -> Route {
-    let uri = "spotify:local:drums";
-    let path = local_files::registry_path().with_file_name("drums.wav");
-    let (rate, len) = (44_100u32, 44_100 * 20u32);
+    play_made(w, album, "drums", 20, |t, noise| {
+        let wave = |hz: f32| (t * hz * std::f32::consts::TAU).sin();
+        let (drum, hiss) = ((-(t % 0.5) * 14.).exp(), (-((t + 0.25) % 0.5) * 22.).exp());
+        let voice = 0.5 + 0.5 * (t * 2.3).sin();
+        let x = 0.6 * drum * wave(70.) + 0.25 * hiss * noise + 0.12 * voice * (wave(260.) + 0.5 * wave(900.) + 0.25 * wave(2700.));
+        if (10. ..14.).contains(&t) { 0. } else { x }
+    })
+    .await
+}
+/// The second song of `album` becomes a file of so many seconds, made of what `sound` gives for a time and some noise.
+pub(super) async fn play_made(w: &mut Walk, album: &str, name: &str, seconds: u32, sound: impl Fn(f32, f32) -> f32) -> Route {
+    let uri = format!("spotify:local:{name}");
+    let path = local_files::registry_path().with_file_name(format!("{name}.wav"));
+    let (rate, len) = (44_100u32, 44_100 * seconds);
     let mut wav = b"RIFF".to_vec();
     wav.extend((len * 2 + 36).to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
@@ -400,14 +411,9 @@ pub(super) async fn play_drums(w: &mut Walk, album: &str) -> Route {
     wav.extend((len * 2).to_le_bytes());
     let mut seed = 1u32;
     for n in 0..len {
-        let t = n as f32 / rate as f32;
-        let wave = |hz: f32| (t * hz * std::f32::consts::TAU).sin();
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let noise = seed as f32 / u32::MAX as f32 - 0.5;
-        let (drum, hiss) = ((-(t % 0.5) * 14.).exp(), (-((t + 0.25) % 0.5) * 22.).exp());
-        let voice = 0.5 + 0.5 * (t * 2.3).sin();
-        let x = 0.6 * drum * wave(70.) + 0.25 * hiss * noise + 0.12 * voice * (wave(260.) + 0.5 * wave(900.) + 0.25 * wave(2700.));
-        let x = if (10. ..14.).contains(&t) { 0. } else { x };
+        let x = sound(n as f32 / rate as f32, noise);
         wav.extend(((x * 30_000.) as i16).to_le_bytes())
     }
     std::fs::write(&path, wav).expect("a profile to write to");
@@ -416,11 +422,11 @@ pub(super) async fn play_drums(w: &mut Walk, album: &str) -> Route {
     let page = w.desk().pages.get_mut(&r).expect("the page of an album");
     let Page::Album(page) = std::sync::Arc::make_mut(page) else { panic!("an album") };
     let song = &mut page.tracks[1];
-    (song.uri, song.duration_ms) = (uri.into(), len as u64 * 1000 / rate as u64);
+    (song.uri, song.duration_ms) = (uri.clone(), len as u64 * 1000 / rate as u64);
     let song = song.clone();
-    let file = local_files::LocalFile { uri: uri.into(), path, title: song.title.clone(), artist: String::new(), album: String::new(), duration_ms: song.duration_ms, playable: true, disk: None };
+    let file = local_files::LocalFile { uri: uri.clone(), path, title: song.title.clone(), artist: String::new(), album: String::new(), duration_ms: song.duration_ms, playable: true, disk: None };
     local_files::save_registry(&[file]).expect("a profile to write to");
-    w.desk().start("Drums", uri, &[song], 0);
+    w.desk().start("Drums", &uri, &[song], 0);
     w.wait().await;
     assert!(w.desk().audio.is_playing(), "{:?}", w.desk().audio.error);
     r

@@ -183,7 +183,7 @@ pub fn card_library_item(c: &Card) -> Option<LibraryItem> {
     let uri = canonical_uri(&c.uri);
     let kind = if uri.starts_with("spotify:playlist:") {
         LibraryKind::Playlist
-    } else if uri.starts_with("spotify:album:") {
+    } else if uri.starts_with("spotify:album:") || rustify_core::prerelease::is_uri(&uri) {
         LibraryKind::Album
     } else if uri.starts_with("spotify:artist:") {
         LibraryKind::Artist
@@ -284,6 +284,7 @@ impl Desk {
                 Page::Browse(cards) => self.browse(ui, cards),
                 Page::List(_) | Page::Album(_) | Page::Artist(_) | Page::Track(_) | Page::Show(..) => self.collection(ui, p),
                 Page::Episode(e) => self.episode(ui, e),
+                Page::Coming(a) => self.coming(ui, a),
                 Page::User(u) => self.user(ui, route, u),
                 Page::Cards(c) => self.cards_page(ui, route, c),
                 Page::Records(a) => self.discography(ui, a),
@@ -295,7 +296,7 @@ impl Desk {
         if *route == Route::Settings {
             return ui.with_max_width(TEXT, draw);
         }
-        let most = if covers { f32::MAX } else if matches!(p, Some(Page::Episode(_))) { TEXT } else { PAGE };
+        let most = if covers { f32::MAX } else if matches!(p, Some(Page::Episode(_) | Page::Coming(_))) { TEXT } else { PAGE };
         // Narrower pages keep the left edge of the others, so titles do not jump.
         let w = ui.available_width().min(most);
         ui.vertical(w, draw);
@@ -447,7 +448,8 @@ impl Desk {
             // Rows of this playlist can be taken to where only scrolling shows it.
             let sorts = ui.ctx.dragged::<library::Carried>().is_some_and(|s| s.rows_of(&route.uri()));
             if sorts && ui.ctx.input.pointer.is_some_and(|p| !self.floats(p)) {
-                scroll = scroll.drag_scroll(true)
+                // Below them are others that they cannot go to.
+                scroll = scroll.drag_scroll(true).drag_end(self.v.suggest.begins(ui.ctx))
             }
             if css::apple() {
                 // At the edge of the window, not on the covers.
@@ -511,6 +513,7 @@ impl Desk {
                 // Play and Shuffle take those that are shown.
                 order = order.map(|o| self.in_mood(&l.tracks, o))
             }
+            order = order.map(|o| self.in_focus(ui.ctx, &l.tracks, o))
         }
         if let Page::Album(a) = p {
             order = self.album_order(a)
@@ -534,7 +537,12 @@ impl Desk {
             return self.artist_apple(ui, a, &h);
         }
         self.head(ui, &h, order.as_deref());
+        self.smart_line(ui, p);
         self.place_line(ui, p);
+        if let Page::Artist(a) = p {
+            self.ai_line(ui, &a.uri);
+            self.coming_card(ui, a)
+        }
         ui.space(if css::apple() { 20. } else { 12. });
         // A playlist has its description in the head there.
         let told = css::spotify() && matches!(p, Page::List(_));
@@ -583,9 +591,15 @@ impl Desk {
                     self.v.focus_search = true;
                     self.go(Route::Search(String::new()))
                 }
+                if let (Page::List(l), true) = (p, own) {
+                    self.suggestions(ui, l)
+                }
             }
             Page::Track(t) => self.song(ui, t, h.rows),
             Page::List(l) => {
+                if own {
+                    self.prompt_line(ui, l)
+                }
                 let above = self.mix_beside(ui, l);
                 let picked = if css::apple() {
                     // The button next to the search field has the orders there.
@@ -609,6 +623,7 @@ impl Desk {
                         ui.space(8.)
                     }
                 }
+                self.filter_strip(ui, &l.tracks);
                 let art = h.rows.art && ui.available_width() >= TIGHT;
                 if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
                     self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
@@ -619,13 +634,16 @@ impl Desk {
                 }
                 let found = self.found_in_page(ui.ctx, &l.tracks, order.as_deref());
                 self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
-                self.nothing_found(ui, found.as_deref())
+                self.nothing_found(ui, found.as_deref(), &l.tracks);
+                if own && !liked_list && found.is_none() {
+                    self.suggestions(ui, l)
+                }
             }
             _ => {
                 let art = h.rows.art && ui.available_width() >= TIGHT;
                 let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref());
                 self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
-                self.nothing_found(ui, found.as_deref());
+                self.nothing_found(ui, found.as_deref(), h.rows.tracks);
                 if let Page::Album(a) = p {
                     ui.space(16.);
                     para(ui, &a.copyright);
@@ -662,14 +680,14 @@ impl Desk {
         }
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
-        let combo = self.order_place(ui, 38., labels[idx]);
+        let combo = self.order_place(ui, 76., labels[idx]);
         // In front of it in Spotify, whose list of orders is at the end of the line. Elsewhere behind it, and
         // behind the direction where there is one.
-        let to = if css::spotify() { -40. } else { combo.width() + if current.key == PlaylistSort::Custom { 6. } else { 42. } };
+        let ends = css::spotify() && combo.left() - 76. >= self.v.head_actions.left();
+        let to = if ends { -40. } else { combo.width() + if current.key == PlaylistSort::Custom { 6. } else { 42. } };
         let x = ui.ctx.animate(ui.make_id("find-at"), to, Tuning::SNAP);
-        if !css::spotify() || combo.left() - 40. >= self.v.head_actions.left() {
-            self.find_button(ui, sub(combo, x, 1., 32., 32.))
-        }
+        self.find_button(ui, sub(combo, x, 1., 32., 32.));
+        self.filter_button(ui, sub(combo, x + if ends { -36. } else { 36. }, 1., 32., 32.));
         if css::spotify() && self.mixes(uri) {
             let r = ui.interact(ui.make_id(("mixed-sort", uri)), combo, Sense::Hover);
             text(ui, sub(combo, 12., 0., combo.width() - 36., combo.height()), tr("Custom order"), 14., Weight::Medium, MUTED);
@@ -832,7 +850,7 @@ impl Desk {
     }
     /// The head of a page without songs: a cover and a name, in one of two `sizes`. Returns what is
     /// next to the cover, its height, and where the lines under the name begin.
-    fn small_head(&mut self, ui: &mut Ui, cover: (&ImageSet, bool, Icon), kind: &str, title: &str, sizes: (f32, f32)) -> (Rect, f32, f32) {
+    pub fn small_head(&mut self, ui: &mut Ui, cover: (&ImageSet, bool, Icon), kind: &str, title: &str, sizes: (f32, f32)) -> (Rect, f32, f32) {
         if css::spotify() {
             let below = 92.;
             return (self.poster(ui, cover, kind, title, None, below), below, 0.);
@@ -893,7 +911,8 @@ impl Desk {
                     if on {
                         self.toggle_shuffle_active()
                     } else if flat && self.mixes(uri) {
-                        self.request_mix_action(mixer::MixAction::ShuffleList(name.into(), uri.into(), ts.to_vec(), self.anywhere(ts)), ui.ctx);
+                        let at = self.anywhere(uri, ts);
+                        self.request_mix_action(mixer::MixAction::ShuffleList(name.into(), uri.into(), ts.to_vec(), at), ui.ctx);
                     } else {
                         self.start_shuffled(name, uri, ts)
                     }
@@ -1850,6 +1869,7 @@ impl Desk {
         ui.spacing = 0.;
         let filter = self.v.search_filter.min(SEARCH_FILTERS.len() - 1);
         let route = self.route.clone();
+        self.ai_results(ui, &route);
         match filter {
             0 => {
                 let kinds: Vec<(&'static str, &Vec<Card>)> = [
@@ -2084,7 +2104,7 @@ impl Desk {
             d.cover(ui, art, &c.art, c.round, fallback(c));
             let (x, y, w) = if tall { (16., z + 24., b.width() - 32. - 52. * h) } else { (132., 34., b.width() - 148. - 60. * h) };
             text(ui, sub(b, x, y, w, 30.), item_title(&c.uri, &c.title), size, Weight::Bold, WHITE);
-            text(ui, sub(b, x, y + 30., w, 20.), &i18n::subtitle(&strip_html(&c.subtitle)), 14., Weight::Regular, MUTED);
+            text(ui, sub(b, x, y + 30., w, 20.), &coming::card_words(&c.uri, &c.subtitle), 14., Weight::Regular, MUTED);
             d.card_play(ui, r.id, sub(b, b.width() - 60., if tall { b.height() - 60. } else { 42. }, 44., 44.), c, h.max(d.plays(c)))
         })
     }
@@ -2144,7 +2164,7 @@ impl Desk {
                     text(ui, line(7.), item_title(&c.uri, &c.title), 12.5, Weight::Medium, if on { accent_color() } else { WHITE });
                     let kept = d.kept_mark(ui, &c.uri, b.left(), line(23.).center().y);
                     let below = line(23.);
-                    text(ui, sub(below, kept, 0., w - kept, 17.), &i18n::subtitle(&strip_html(&c.subtitle)), 12., Weight::Regular, MUTED)
+                    text(ui, sub(below, kept, 0., w - kept, 17.), &coming::card_words(&c.uri, &c.subtitle), 12., Weight::Regular, MUTED)
                 }
                 let at = if c.round { w * 0.5 - 16. } else { 9. };
                 return on_color(ui, |ui| d.card_play(ui, r.id, sub(b, at, w - 41., 32., 32.), c, h.max(d.plays(c))));
@@ -2157,7 +2177,7 @@ impl Desk {
             d.cover(ui, art.translate(up).shrink(down * 2.), &c.art, c.round, fallback(c));
             let on = d.audio.is_context_active(&c.uri);
             text(ui, sub(b, 1., w + 7., w - 2., 21.), item_title(&c.uri, &c.title), size, weight, if on { accent_color() } else { WHITE });
-            text(ui, sub(b, 1., w + 27., w - 2., 19.), &i18n::subtitle(&strip_html(&c.subtitle)), small, Weight::Regular, MUTED);
+            text(ui, sub(b, 1., w + 27., w - 2., 19.), &coming::card_words(&c.uri, &c.subtitle), small, Weight::Regular, MUTED);
             let z = (w * 0.26).clamp(36., 48.);
             let shown = h.max(d.plays(c));
             // It rises into its place there.
@@ -2185,7 +2205,7 @@ impl Desk {
             let w = w + 72. - x;
             text(ui, sub(b, x, y, w, 22.), item_title(&c.uri, &c.title), if flat { 12.5 } else { 14. }, weight, if on { accent_color() } else { WHITE });
             if line {
-                text(ui, sub(b, x, if flat { 33. } else { 30. }, w, 19.), &i18n::subtitle(&strip_html(&c.subtitle)), if flat { 11.5 } else { 12.5 }, Weight::Regular, MUTED)
+                text(ui, sub(b, x, if flat { 33. } else { 30. }, w, 19.), &coming::card_words(&c.uri, &c.subtitle), if flat { 11.5 } else { 12.5 }, Weight::Regular, MUTED)
             }
             let a = sub(b, b.width() - 48., (b.height() - 36.) * 0.5, 36., 36.);
             if on && h < 0.99 {
@@ -2883,8 +2903,8 @@ impl Desk {
     }
     /// The play button of a card, as visible as `shown` says.
     pub fn card_play(&self, ui: &mut Ui, id: Id, b: Rect, c: &Card, shown: f32) -> bool {
-        // There is nothing of an author that plays as a whole.
-        if c.uri.starts_with("spotify:author:") {
+        // There is nothing of an author that plays as a whole, and of a record that is not out yet neither.
+        if c.uri.starts_with("spotify:author:") || rustify_core::prerelease::is_uri(&c.uri) {
             return false;
         }
         // Register the same target on every frame, even when the overlay is transparent.

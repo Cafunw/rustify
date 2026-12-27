@@ -175,7 +175,7 @@ fn home(facet: &str) -> HomeData {
             section("Shows to try", shows),
         ],
     };
-    HomeData { greeting: "Good evening".into(), chips, sections }
+    HomeData { greeting: "Good evening".into(), chips, sections, makers: makers() }
 }
 fn library() -> LibraryV3 {
     let item = |uri: String, kind, name: &str, subtitle: &str, cover: &str, pinned| LibraryItem { uri, kind, name: name.into(), subtitle: subtitle.into(), art: if cover.is_empty() { ImageSet::default() } else { art(cover) }, pinned, ..Default::default() };
@@ -380,6 +380,83 @@ pub fn transcript() -> podcast::Transcript {
     });
     podcast::Transcript { by_author: false, parts: parts.collect() }
 }
+/// The artists that are said to use AI. Only one of them is in this catalog.
+pub fn ai_artists() -> Option<HashSet<String>> {
+    Some((0..2_554).map(|n| format!("spotify:artist:{n:0>22}")).chain(["spotify:artist:mikro".into()]).collect())
+}
+/// A record that comes out in `left` seconds. One of its songs is out already.
+pub fn announced(left: u64) -> rustify_core::prerelease::Announced {
+    let by = artist_ref("juno");
+    let names = ["Low Water", "Violet Tides", "Moon Clock", "Salt Arcade", "Undertow, Interlude", "Buoy", "Everyone on the Pier", "Drift", "Last Bus from the Sea"];
+    let song = |(n, name): (usize, &&str)| {
+        let mut artists = vec![by.clone()];
+        if n == 3 {
+            artists.push(artist_ref("mikro"))
+        }
+        Track {
+            uri: if n == 1 { "spotify:track:towers1".into() } else { String::new() },
+            title: (*name).into(),
+            artist_names: artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
+            artists,
+            duration_ms: 142_000 + n as u64 * 17_300,
+            explicit: n == 2,
+            playable: n == 1,
+            art: art("marea"),
+            ..Default::default()
+        }
+    };
+    rustify_core::prerelease::Announced {
+        uri: "spotify:prerelease:tides".into(),
+        album: "spotify:album:towers".into(),
+        title: "Violet Tides".into(),
+        kind: "Album".into(),
+        artists: vec![by.clone()],
+        art: art("marea"),
+        color: Some(0x3a4f9c),
+        at: Some(crate::session::now_ms() / 1000 + left),
+        tracks: names.iter().enumerate().map(song).collect(),
+        copyright: "℗ 2027 Glass Arcade Records".into(),
+        saved: Some(false),
+    }
+}
+/// What the people that the listener follows have played. With `later` one of them has begun with another song.
+pub fn friends_now(later: bool) -> Vec<rustify_core::friends::Friend> {
+    use rustify_core::friends::{Friend, Named};
+    let named = |uri: &str, name: &str| Named { uri: uri.into(), name: name.into() };
+    let (songs, now) = (all_tracks(), crate::session::now_ms());
+    // Who it is, their picture, minutes ago, the song, and the playlist it is played from.
+    let people = [
+        ("ida", "Ida", "avatar", 0, 3, Some(("m_rain", "Rainy windows"))),
+        ("tomas", "Tomas Berg", "room", 4, 12, None),
+        ("noor", "Noor", "stripes", 38, 7, Some(("m_late", "Late night drive"))),
+        ("lev", "Лев Каменский", "", 190, 20, None),
+        ("loop", "Loop Collective, the whole crew of it", "marea", 1_600, 1, Some(("m_gym", "Gym"))),
+        ("juna.k", "juna.k", "badge", 9_000, 15, None),
+    ];
+    let mut all: Vec<Friend> = people
+        .iter()
+        .map(|(id, name, picture, minutes, song, list)| {
+            let (new, n) = (later && *id == "noor", if later && *id == "noor" { 9 } else { *song });
+            let t = &songs[n % songs.len()];
+            let by = t.artists.first().cloned().unwrap_or_default();
+            Friend {
+                uri: format!("spotify:user:{id}"),
+                name: (*name).into(),
+                picture: if picture.is_empty() { ImageSet::default() } else { art(picture) },
+                at: now - if new { 0 } else { minutes * 60_000 + 5_000 },
+                song: named(&t.uri, &t.title),
+                artist: named(&by.uri, &by.name),
+                cover: t.art.clone(),
+                from: list.map(|(l, n)| named(&format!("spotify:playlist:{l}"), n)).or_else(|| t.album.as_ref().map(|a| named(&a.uri, &a.name))),
+            }
+        })
+        .collect();
+    all.sort_by_key(|f| std::cmp::Reverse(f.at));
+    all
+}
+pub fn friends() -> Option<Vec<rustify_core::friends::Friend>> {
+    Some(friends_now(false))
+}
 /// What the search field offers while one types.
 pub fn suggestions(q: &str) -> Option<rustify_core::catalog::Suggestions> {
     let q_low = q.to_lowercase();
@@ -389,6 +466,9 @@ pub fn suggestions(q: &str) -> Option<rustify_core::catalog::Suggestions> {
     let who = ARTISTS.iter().map(artist_card).filter(|c| near(&c.title)).map(|c| (RecentItem { subtitle: "Artist".into(), ..recent_item_from_card(&c) }, false));
     let songs = tracks.iter().filter(|t| near(&t.title)).map(|t| (RecentItem { subtitle: format!("Track · {}", t.artist_names), ..recent_item_from_track(t) }, t.explicit));
     Some(rustify_core::catalog::Suggestions { query: q.into(), words, items: who.chain(songs).take(9).collect() })
+}
+fn makers() -> HashMap<String, String> {
+    ALBUMS.iter().map(|a| (format!("spotify:album:{}", a.0), format!("spotify:artist:{}", a.2))).collect()
 }
 fn search(q: &str) -> Page {
     let q = q.to_lowercase();
@@ -402,10 +482,11 @@ fn search(q: &str) -> Page {
     let data = SearchData {
         query: q.clone(),
         top: genre.map(TopResult::Card).or_else(|| artists.first().cloned().map(TopResult::Card)).or_else(|| tracks.first().cloned().map(TopResult::Track)),
-        albums: ALBUMS.iter().filter(|a| has(a.1) || has(&artist_ref(a.2).name)).map(album_card).collect(),
+        albums: ALBUMS.iter().filter(|a| has(a.1) || has(&artist_ref(a.2).name)).map(album_card).chain((q == "tides").then(|| announced(1_000_000).card())).collect(),
         playlists: if tracks.is_empty() { Vec::new() } else { PLAYLISTS.iter().map(list_card).collect() },
         artists,
         tracks,
+        makers: makers(),
         ..Default::default()
     };
     Page::Search(data)
@@ -464,6 +545,7 @@ fn build(r: &Route) -> Option<Page> {
         let id = u.rsplit(':').next()?;
         match u {
             LIKED => return Some(list(LIKED, "Liked Songs", "You", "", None, mix(11, 64))),
+            "spotify:playlist:saved" => return Some(list(u, "Late night synthwave", "You", "", None, dj_set(false))),
             BAD_EMPTY => return Some(list(u, "Новый плейлист", "You", "", None, Vec::new())),
             BAD_HUGE => return Some(list(u, "Everything, shuffled", "You", "", Some("m_late"), mix(17, 3000))),
             BAD_FIELDS => {
@@ -476,6 +558,7 @@ fn build(r: &Route) -> Option<Page> {
             "album" => album(id),
             "artist" => artist(id),
             "show" => Some(show(id)),
+            "prerelease" => Some(Page::Coming(announced(19 * 86_400 + 4 * 3_600 + 27 * 60))),
             "episode" => match show("pod_city") { Page::Show(s, _) => s.episodes.into_iter().next().map(Page::Episode), _ => None },
             "track" => all_tracks().into_iter().find(|t| t.uri == u).map(Page::Track),
             _ => match PLAYLISTS.iter().find(|p| p.0 == id) {
@@ -587,6 +670,14 @@ pub fn tempos(uris: &[String]) -> HashMap<String, rustify_core::mix::Tempo> {
         rustify_core::mix::Tempo { bpm: 118. + (n % 16) as f32, key: format!("{}{}", n / 16 % 12 + 1, if n % 2 == 0 { "A" } else { "B" }), color: None }
     };
     uris.iter().map(|u| (u.clone(), of(u))).collect()
+}
+/// What DJ picks, at first and when it is asked again.
+pub fn dj_set(again: bool) -> Vec<Track> {
+    if again { mix(9, 24).into_iter().step_by(2).chain(mix(7, 6)).collect() } else { mix(7, 18) }
+}
+/// Songs that fit a playlist, without those that are not wanted.
+pub fn suggested(skip: &[String]) -> Vec<Track> {
+    all_tracks().into_iter().filter(|t| !skip.contains(&t.uri)).step_by(2).take(14).collect()
 }
 /// When these songs came out. Of some only the year is known, and of a few nothing at all.
 pub fn released(uris: &[String]) -> HashMap<String, u32> {

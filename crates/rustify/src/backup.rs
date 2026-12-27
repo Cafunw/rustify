@@ -28,11 +28,12 @@ pub enum Part {
     Mixes,
     Library,
     Stats,
+    Stars,
 }
 use Part::*;
 
 impl Part {
-    pub const ALL: [Self; 7] = [Settings, Look, Equalizer, Keys, Mixes, Library, Stats];
+    pub const ALL: [Self; 8] = [Settings, Look, Equalizer, Keys, Mixes, Library, Stats, Stars];
     /// Its name in the file.
     fn key(self) -> &'static str {
         match self {
@@ -43,6 +44,7 @@ impl Part {
             Mixes => "mixes",
             Library => "library",
             Stats => "stats",
+            Stars => "stars",
         }
     }
     fn label(self) -> &'static str {
@@ -52,8 +54,9 @@ impl Part {
             Equalizer => "Equalizer",
             Keys => "Keyboard shortcuts",
             Mixes => "Mixes and song keys",
-            Library => "Sort orders, blocked artists, where you left off",
+            Library => "Sort orders, blocked artists, notes, where you left off",
             Stats => "Listening stats",
+            Stars => "Stars and tags",
         })
     }
     /// The fields of [`Extras`] that belong to it.
@@ -62,7 +65,7 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "no_places", "even_out", "loud_for",
+                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out", "loud_for",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
@@ -72,8 +75,8 @@ impl Part {
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_headphones", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
             Mixes => &["mixes", "transpose", "mix_effects"],
-            Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "places"],
-            Stats => &[],
+            Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "ai_allowed", "places", "filters", "smart", "row_notes", "prompts"],
+            Stats | Stars => &[],
         }
     }
     /// Whether a field goes with it, also one that came after this list.
@@ -84,9 +87,10 @@ impl Part {
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
 /// others in.
-const STAYS: [&str; 21] = [
+const STAYS: [&str; 25] = [
     "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
-    "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "playlist_covers", "download_dir", "custom",
+    "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "playlist_covers", "download_dir", "custom", "pre_saved",
+    "listenbrainz", "lastfm", "cast_used",
 ];
 /// The same for the settings of the player, all of which are among the settings.
 const PLAYER: [&str; 3] = ["auto_advance", "autoplay", "audio_cache_limit_mb"];
@@ -121,7 +125,7 @@ fn fields_of(extra: &Extras) -> Map<String, Value> {
 fn pack(extra: &Extras, prefs: &user_data::Preferences) -> Map<String, Value> {
     let all = fields_of(extra);
     let mut out = Map::new();
-    for part in Part::ALL.into_iter().filter(|p| *p != Stats) {
+    for part in Part::ALL.into_iter().filter(|p| !matches!(p, Stats | Stars)) {
         let mut fields = Value::Object(all.iter().filter(|(k, v)| part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect());
         scrub(&mut fields);
         out.insert(part.key().into(), fields);
@@ -254,6 +258,8 @@ pub struct Written {
     themes: Vec<String>,
     renamed: HashMap<String, String>,
     stats: Vec<stats::Mark>,
+    /// The file with the stars as it was.
+    stars: Option<Vec<u8>>,
     /// Something could not be written.
     failed: bool,
 }
@@ -272,7 +278,7 @@ pub struct Backup {
 }
 
 /// Everything in one file. This reads other files, so it is no work for the thread that draws.
-fn whole(mut fields: Map<String, Value>, css: &Path, stats: Option<&Path>) -> Value {
+fn whole(mut fields: Map<String, Value>, css: &Path, [stats, stars]: [Option<&Path>; 2]) -> Value {
     let look = &mut fields[Look.key()];
     if let Some(css) = std::fs::read_to_string(css).ok().filter(|c| c.len() <= MOST_CSS && !c.trim().is_empty()) {
         look["css"] = css.into()
@@ -280,6 +286,9 @@ fn whole(mut fields: Map<String, Value>, css: &Path, stats: Option<&Path>) -> Va
     look["themes"] = themes::own().into_iter().map(|(id, css)| (id, Value::String(css))).collect();
     if let Some(all) = stats.map(stats::for_others).filter(|a| !a.is_empty()) {
         fields.insert(Stats.key().into(), json!(all));
+    }
+    if let Some(all) = stars.map(stars::for_others).filter(|a| !a.is_empty()) {
+        fields.insert(Stars.key().into(), json!(all));
     }
     fields.insert("rustify".into(), FORMAT.into());
     fields.insert("version".into(), updater::CURRENT_VERSION.into());
@@ -293,7 +302,7 @@ fn free_name(dir: &Path, day: i64) -> PathBuf {
     names.find(|at| !at.exists()).unwrap_or_default()
 }
 /// Writes the parts that are files of their own.
-fn write_files(found: &Found, css_at: &Path, stats_at: Option<&Path>) -> Written {
+fn write_files(found: &Found, css_at: &Path, [stats_at, stars_at]: [Option<&Path>; 2]) -> Written {
     let mut done = Written::default();
     let on = |part: Part| found.parts.contains(&(part, true));
     let look = found.file.get(Look.key()).filter(|_| on(Look)).unwrap_or(&Value::Null);
@@ -325,9 +334,16 @@ fn write_files(found: &Found, css_at: &Path, stats_at: Option<&Path>) -> Written
             Err(_) => done.failed = true,
         }
     }
+    if let (Some(at), Some(Value::Array(all))) = (stars_at, found.file.get(Stars.key()).filter(|_| on(Stars))) {
+        let all = all.iter().filter_map(|p| serde_json::from_value(p.clone()).ok()).collect();
+        match stars::merge(at, all) {
+            Ok(old) => done.stars = Some(old),
+            Err(_) => done.failed = true,
+        }
+    }
     done
 }
-fn take_back_files(done: Written, css_at: &Path, stats_at: Option<&Path>) {
+fn take_back_files(done: Written, css_at: &Path, [stats_at, stars_at]: [Option<&Path>; 2]) {
     match done.css {
         Some(Some(old)) => _ = user_data::write_settings(css_at, &old),
         Some(None) => _ = std::fs::remove_file(css_at),
@@ -336,6 +352,9 @@ fn take_back_files(done: Written, css_at: &Path, stats_at: Option<&Path>) {
     done.themes.iter().for_each(|id| themes::take_back(id));
     if let Some(at) = stats_at {
         stats::unmerge(at, done.stats)
+    }
+    if let (Some(at), Some(old)) = (stars_at, done.stars) {
+        stars::unmerge(at, &old)
     }
 }
 
@@ -349,7 +368,7 @@ impl Desk {
         if !q.is_empty() {
             library::settings_mark()
         }
-        para(ui, tr("One file with your settings, themes, equalizer, shortcuts, mixes and listening stats. Your login, keys and folders stay here."));
+        para(ui, tr("One file with your settings, themes, equalizer, shortcuts, mixes, listening stats, stars and tags. Your login, keys and folders stay here."));
         ui.space(4.);
         let mut all = vec![(tr("Save to a file"), Icon::Download), (tr("Load from a file"), Icon::Folder)];
         if self.v.backup.before.is_some() {
@@ -381,10 +400,10 @@ impl Desk {
         if std::mem::replace(&mut self.v.backup.busy, true) {
             return;
         }
-        let (fields, stats, j) = (pack(&self.extra, &self.prefs), self.v.meter.file.clone(), self.jobs.clone());
+        let (fields, stats, stars, j) = (pack(&self.extra, &self.prefs), self.v.meter.file.clone(), self.v.stars.file.clone(), self.jobs.clone());
         tokio::task::spawn_blocking(move || {
             let at = free_name(Path::new(&folder), stats::day_of(session::now_ms() / 1000));
-            let text = serde_json::to_vec_pretty(&whole(fields, &css::default_css_path(), stats.as_deref()));
+            let text = serde_json::to_vec_pretty(&whole(fields, &css::default_css_path(), [stats.as_deref(), stars.as_deref()]));
             let done = text.ok().and_then(|t| std::fs::write(&at, t).ok());
             j.send(Event::Backup(News::Saved(done.and_then(|()| Some(at.file_name()?.to_string_lossy().into_owned())))))
         });
@@ -394,9 +413,9 @@ impl Desk {
         if std::mem::replace(&mut self.v.backup.busy, true) {
             return;
         }
-        let (stats, j) = (self.v.meter.file.clone(), self.jobs.clone());
+        let (stats, stars, j) = (self.v.meter.file.clone(), self.v.stars.file.clone(), self.jobs.clone());
         tokio::task::spawn_blocking(move || {
-            let done = write_files(&found, &css::default_css_path(), stats.as_deref());
+            let done = write_files(&found, &css::default_css_path(), [stats.as_deref(), stars.as_deref()]);
             j.send(Event::Backup(News::Written(Box::new((found, done)))))
         });
     }
@@ -404,11 +423,11 @@ impl Desk {
     pub fn take_back(&mut self) {
         let Some(before) = self.v.backup.before.take() else { return };
         self.v.backup.busy = true;
-        let (stats, j) = (self.v.meter.file.clone(), self.jobs.clone());
+        let (stats, stars, j) = (self.v.meter.file.clone(), self.v.stars.file.clone(), self.jobs.clone());
         let Before { parts, fields, written } = *before;
         self.v.backup.back = Some((parts, fields));
         tokio::task::spawn_blocking(move || {
-            take_back_files(written, &css::default_css_path(), stats.as_deref());
+            take_back_files(written, &css::default_css_path(), [stats.as_deref(), stars.as_deref()]);
             j.send(Event::Backup(News::TakenBack))
         });
     }
@@ -482,6 +501,7 @@ impl Desk {
                     self.player.set_blocked_artists(e.blocked_artists.clone())
                 }
                 Stats => self.v.meter.grew(),
+                Stars => self.v.stars.reread(),
                 // They are looked at before every frame.
                 Keys => {}
             }
@@ -589,7 +609,7 @@ mod tests {
     #[test]
     fn only_the_chosen_parts_come_back() {
         let (e, p) = full();
-        let bytes = serde_json::to_vec(&whole(pack(&e, &p), Path::new("no such file"), None)).unwrap();
+        let bytes = serde_json::to_vec(&whole(pack(&e, &p), Path::new("no such file"), [None; 2])).unwrap();
         let found = Found::parse(&bytes).ok().unwrap();
         assert_eq!(found.parts.len(), 6, "all but the numbers, which are not there");
         let (mut mine, mut prefs) = (Extras { lyric_size: 1, connect_id: "mine".into(), output: Some("mine".into()), ..Default::default() }, user_data::Preferences::default());

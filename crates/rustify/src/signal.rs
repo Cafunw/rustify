@@ -261,7 +261,7 @@ impl Desk {
     }
     fn signal(&self) -> Vec<Step> {
         // What plays elsewhere takes another way, and nobody tells which.
-        if self.remote_target().is_some() || self.audio.stream_format.is_none() {
+        if self.plays_elsewhere() || self.audio.stream_format.is_none() {
             return Vec::new();
         }
         let eq = self.player.equalizer();
@@ -344,6 +344,9 @@ impl Desk {
     }
     /// Only draws it, for a song that comes or goes.
     pub fn signal_look(&self, ui: &mut Ui, a: Rect, line: &str, size: f32, hot: f32) {
+        if self.is_cast() {
+            return text(ui, a, line, size, Weight::Regular, MUTED);
+        }
         let light = self.signal_light().or(self.v.signal.last).unwrap_or(Light::Lossy);
         let color = blend(ui, Id::new("signal-light"), light.color());
         draw_light(ui, vec2(a.left() + 4., a.center().y), 6. + hot, color);

@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod ai_music;
 mod api;
 mod apple;
 mod aside;
@@ -21,6 +22,8 @@ mod debug_info;
 mod device_names;
 mod devices;
 mod compare;
+mod dials;
+mod focus;
 mod distance;
 mod dj;
 mod ears;
@@ -31,6 +34,8 @@ mod feed;
 mod find;
 mod folders;
 mod fresh;
+mod coming;
+mod friends;
 mod glass;
 mod glide;
 mod hotkeys;
@@ -49,31 +54,39 @@ mod mixer;
 mod mix_ui;
 mod model;
 mod sheet;
+mod smart;
 mod signal;
 mod sing;
 mod stage;
+mod stretch;
+mod suggest;
 mod sung;
 mod verse;
 use rust_glass::winit::window::{Fullscreen, Window};
 #[cfg(any(not(windows), test))]
 mod canvas_codec;
+mod arrange;
 mod care;
+mod cast;
 mod changes;
 mod clean;
 mod clips;
 mod landing;
 mod library;
 mod line_start;
+mod magnet;
 mod make_room;
 mod memory;
 mod menus;
 mod motion;
 mod native;
+mod notes;
 mod notices;
 mod offline;
 mod on_beat;
 mod once;
 mod orders;
+mod own_files;
 mod overlay;
 mod past;
 mod pace;
@@ -82,9 +95,12 @@ mod picking;
 mod pipe;
 mod places;
 mod playback;
+mod prompted;
 mod proxy;
 mod queue;
 mod repeats;
+mod rules;
+mod scrobble;
 mod session;
 mod shows;
 #[cfg(windows)]
@@ -93,10 +109,12 @@ mod shell;
 mod shortcuts;
 mod sidebar;
 mod skin;
+mod skips;
 mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+mod stars;
 mod stats;
 mod tables;
 mod taste;
@@ -285,6 +303,7 @@ impl Rustify {
         if let Some(d) = self.desk.as_mut() {
             d.save();
             d.v.meter.write();
+            d.cast_close();
             d.player.stop();
             if let Some(r) = &d.presence {
                 r.clear()
@@ -603,6 +622,7 @@ impl App for Rustify {
             // The last of them has closed, and nobody sees what arrives.
             d.art.away |= !d.v.beside.any;
             d.sleep_poll(None);
+            d.tell_coming(None);
             d.count_listening();
             d.tell_song();
             d.sync_discord();
@@ -690,6 +710,9 @@ impl App for Rustify {
         let away = !self.on_screen();
         if let Some(d) = self.desk.as_mut().filter(|d| d.v.behind) {
             d.finish_behind(ctx, away)
+        }
+        if let Some(d) = self.desk.as_mut().filter(|_| away) {
+            d.smart_tick(ctx)
         }
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
