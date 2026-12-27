@@ -352,6 +352,9 @@ enum Do {
     Held(String, keep::Of),
     /// How this playlist was before: its address and its name.
     Versions(String, String),
+    /// It becomes a file, or a file becomes a new one.
+    SaveList(String, String),
+    LoadList,
     /// What can be put right in it.
     Clean(String, String),
     OpenUrl(String),
@@ -517,10 +520,10 @@ enum PickAction {
 
 impl Desk {
     /// Asks for the name of a new playlist, which begins with these songs.
-    pub fn new_list_of(&mut self, ctx: &mut Context, tracks: Arc<[Track]>) {
+    pub fn new_list_of(&mut self, ctx: &mut Context, tracks: Arc<[Track]>, name: String) {
         self.v.create_add_track = Some(tracks);
         ctx.set_focus(None);
-        self.popup(ctx, Menu::Edit { uri: String::new(), name: String::new(), desc: String::new(), folder: false })
+        self.popup(ctx, Menu::Edit { uri: String::new(), name, desc: String::new(), folder: false })
     }
     pub fn popup(&mut self, ctx: &mut Context, menu: Menu) {
         if matches!(&menu, Menu::Song(t, _) | Menu::Short(t, _) if t.narration.is_some()) {
@@ -744,6 +747,7 @@ impl Desk {
         if own {
             list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
         }
+        list.push(Entry::new(Icon::Download, tr("Save as a file"), Do::SaveList(uri.to_owned(), name.to_owned())));
         list
     }
     fn options(&self, m: &Menu, ctx: &Context) -> Vec<Entry> {
@@ -766,6 +770,7 @@ impl Desk {
                         }),
                     ))
                 }
+                list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider())
             }
             Short(t, by) => {
                 let mut all = self.options(&Song(t.clone(), None), ctx);
@@ -2244,7 +2249,7 @@ impl Desk {
                 }
                 PickAction::Create(tracks) => {
                     self.v.submenu = None;
-                    self.new_list_of(ctx, tracks)
+                    self.new_list_of(ctx, tracks, String::new())
                 }
             }
         } else if let Some(Do::Column(..) | Do::UsualColumns(_)) = selected {
@@ -2274,6 +2279,8 @@ impl Desk {
                 Do::Paste(u) => self.ask_paste(ctx, u),
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
+                Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
+                Do::LoadList => self.ask_list_file(ctx),
                 Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
                 Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx

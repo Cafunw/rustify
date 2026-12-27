@@ -158,6 +158,10 @@ impl Kept {
         let rows = self.versions.last().map_or(&[][..], |v| &v.rows);
         rows.iter().enumerate().filter_map(|(n, i)| Some((self.songs.get(*i as usize)?, self.added.get(n).copied().unwrap_or(0)))).collect()
     }
+    /// Whether Spotify still calls its state like this.
+    pub fn is(&self, rev: &str) -> bool {
+        !rev.is_empty() && self.rev == rev && !self.versions.is_empty()
+    }
     fn held(&self) -> Held {
         let mut songs: Vec<u64> = self.now().iter().map(|s| mark(&s.0.uri)).collect();
         songs.sort_unstable();

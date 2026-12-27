@@ -650,7 +650,7 @@ impl Desk {
         if ui.ctx.take_drop::<Carried>(seen).is_some() {
             self.lands_in(a, "plus");
             self.drop_selection(&songs);
-            self.new_list_of(ui.ctx, songs.tracks)
+            self.new_list_of(ui.ctx, songs.tracks, String::new())
         }
     }
     /// Songs that were dragged together are not selected any more, unless they have to wait for another edit.
@@ -2571,6 +2571,8 @@ impl Desk {
         self.shortcut_settings(ui, &q);
         if !searching { group(ui, tr("Other programs")); }
         self.control_settings(ui, &q);
+        if !searching { group(ui, tr(tables::GROUP)); }
+        self.table_settings(ui, &q);
         if !searching { group(ui, tr("Move to another computer")); }
         self.backup_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }

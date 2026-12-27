@@ -80,6 +80,7 @@ mod sparks;
 mod smoke;
 mod spotify;
 mod stats;
+mod tables;
 mod themes;
 mod toolbar;
 mod transpose;

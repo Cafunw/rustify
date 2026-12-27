@@ -494,3 +494,116 @@ async fn a_playlist_is_cleaned_up_as_chosen() {
     }
     css::set_skin(Skin::Glass);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn playlists_become_files_and_files_playlists() {
+    use crate::{care::News as Care, tables::News};
+    let dir = std::env::temp_dir().join(format!("rustify-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let folders = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect::<Vec<_>>();
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let tag = format!("{tag}{}", if size == SMALL { "-small" } else { "" });
+            let shot = |s: &str| format!("109-files-{tag}-{s}");
+            let dir = dir.join(&tag);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.desk().v.edits_are_saved = true;
+            w.go(list("m_kitchen")).await;
+            let songs = titles(&mut w, "m_kitchen");
+            macro_rules! news {
+                ($news:expr) => {{
+                    let Demo(desk, ..) = &mut w.app;
+                    desk.care_news(&mut w.host.ctx, Care::Tables($news))
+                }};
+            }
+            if size == NORMAL {
+                w.right_press(w.top("Kitchen radio"));
+                w.frames(40);
+                w.click("Playlist tools");
+                w.frames(40);
+                w.save(&shot("tools"));
+                assert!(w.node("Save as a file").is_some(), "{tag}");
+                w.tap(Key::Escape);
+                w.tap(Key::Escape);
+                w.frames(40);
+                let Demo(desk, ..) = &mut w.app;
+                desk.popup(&mut w.host.ctx, Menu::Create);
+                w.frames(40);
+                w.save(&shot("create"));
+                assert!(w.node("Playlist from a file").is_some(), "{tag}");
+                w.tap(Key::Escape);
+                w.frames(40)
+            }
+            // The folder and the file are chosen in windows of the system, which a walk does not open.
+            w.go(Route::Settings).await;
+            w.scroll_to("Save all playlists", 260.).await;
+            w.save(&shot("settings"));
+            assert!(w.node("Playlist from a file").is_some(), "{tag}");
+            news!(News::To(None, dir.to_string_lossy().into_owned()));
+            for n in 1..=24 {
+                w.frames(1);
+                if [6, 24].contains(&n) {
+                    w.save(&shot(&format!("begins-{n:02}")))
+                }
+            }
+            let start = Instant::now();
+            let mut half = false;
+            while !says(&w, "lists saved") {
+                w.frames(1);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                if !half && start.elapsed().as_millis() > 900 {
+                    half = true;
+                    w.save(&shot("half"))
+                }
+                assert!(start.elapsed().as_secs() < 60, "{tag}: it does not end")
+            }
+            assert!(half, "{tag}: that was too quick to see");
+            w.frames(40);
+            w.save(&shot("saved"));
+            let at = folders(&dir).pop().expect("a folder of its own");
+            assert!(at.file_name().unwrap().to_string_lossy().starts_with("Rustify playlists 20"));
+            let file = at.join("Kitchen radio.csv");
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(text.lines().count(), songs.len() + 1, "{tag}");
+            assert!(at.join("Liked Songs.csv").is_file() && std::fs::read_to_string(at.join("Saved albums.csv")).unwrap().lines().count() > 1);
+
+            // It can be stopped, and what is there stays.
+            news!(News::To(None, dir.to_string_lossy().into_owned()));
+            w.frames(30);
+            w.click("Cancel");
+            w.frames(40);
+            w.save(&shot("stopped"));
+            assert!(says(&w, "Saving stopped. The files that were done stay."), "{tag}");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            w.frames(4);
+            assert!(w.node("Cancel").is_none(), "{tag}");
+
+            // One of them, from its menu.
+            news!(News::To(Some(("spotify:playlist:m_kitchen".into(), "Kitchen radio".into())), dir.to_string_lossy().into_owned()));
+            w.wait().await;
+            assert_eq!(std::fs::read_to_string(dir.join("Kitchen radio.csv")).unwrap(), text, "{tag}");
+
+            // And back: a name is there already.
+            let uris: Vec<String> = text.lines().skip(1).flat_map(crate::clips::links).collect();
+            assert_eq!(uris.len(), songs.len(), "{tag}");
+            news!(News::Read(Some(("Kitchen radio".into(), uris))));
+            w.wait().await;
+            w.frames(40);
+            w.save(&shot("name"));
+            w.press(w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Create").expect("the button").rect.center());
+            w.frames(60);
+            w.wait().await;
+            w.frames(40);
+            w.save(&shot("made"));
+            assert_eq!(w.desk().route, Route::item("spotify:playlist:saved"), "{tag}: the new one opens");
+            news!(News::Read(None));
+            w.frames(30);
+            assert!(says(&w, "There are no links to songs in this file"), "{tag}")
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    css::set_skin(Skin::Glass);
+}

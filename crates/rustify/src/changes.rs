@@ -617,6 +617,7 @@ impl Desk {
             }
             Ok(new) => {
                 self.keep_edit(ctx, &undo.what);
+                self.open_brought(&undo.what);
                 self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
                     let n = self.v.undo_number;

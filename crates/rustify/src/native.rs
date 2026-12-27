@@ -166,6 +166,22 @@ pub fn pick_settings() -> Option<String> {
     dialog(&["--file-selection", "--file-filter=Rustify | *.json"], &["--getopenfilename", ".", "*.json"])
 }
 
+/// Asks for a file with links to songs.
+#[cfg(windows)]
+pub fn pick_table() -> Option<String> {
+    pick_image()
+}
+#[cfg(target_os = "macos")]
+pub fn pick_table() -> Option<String> {
+    let script = r#"POSIX path of (choose file of type {"csv", "txt"})"#;
+    let out = std::process::Command::new("osascript").args(["-e", script]).output().ok()?;
+    out.status.success().then(|| printed(&out.stdout))?
+}
+#[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn pick_table() -> Option<String> {
+    dialog(&["--file-selection", "--file-filter=CSV | *.csv *.txt"], &["--getopenfilename", ".", "*.csv *.txt"])
+}
+
 #[cfg(windows)]
 pub fn pick_image() -> Option<String> {
     std::thread::spawn(|| unsafe {

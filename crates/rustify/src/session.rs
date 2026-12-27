@@ -1992,6 +1992,7 @@ impl Desk {
         match ctx.take_toast_action() {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
+            Some(tables::SHOW) => self.show_tables(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
