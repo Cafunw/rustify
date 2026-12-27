@@ -83,3 +83,48 @@ async fn shuffle_begins_with_what_was_not_heard_lately() {
     }
     css::set_skin(Skin::Glass);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_of_the_last_days_are_avoided() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("91-avoid-{tag}-{s}");
+        const DAY: u64 = 86_400;
+        let songs = heard(&mut w, tag, |n| [Some(DAY / 2), None, Some(3 * DAY), Some(20 * DAY)][n % 4]);
+        let days = |title: &str| [0, 99, 3, 20][songs.iter().position(|t| t.title == title).expect("a song") % 4];
+        w.go(Route::Settings).await;
+        w.scroll_to("1 week", 300.).await;
+        w.click("1 week");
+        w.frames(40);
+        w.save(&shot("setting"));
+        assert_eq!(w.desk().extra.spare_days, 7, "{tag}");
+
+        // Shuffled, they are behind all others. A list in its own order stays as it is.
+        let uri = list("m_kitchen").uri().to_owned();
+        w.desk().start_shuffled("Kitchen", &uri, &songs);
+        w.wait().await;
+        let begin = w.desk().audio.now_playing.as_ref().expect("a song").title.clone();
+        let all: Vec<_> = std::iter::once(begin).chain(coming(&mut w)).map(|t| days(&t) > 7).collect();
+        assert!(all.windows(2).all(|p| p[0] || !p[1]), "{tag}: {all:?}");
+        w.desk().player.set_shuffle(false);
+        w.wait().await;
+        w.desk().start_list("Kitchen", &uri, &songs);
+        w.wait().await;
+        assert_eq!(coming(&mut w), songs[1..].iter().map(|t| t.title.clone()).collect::<Vec<_>>(), "{tag}");
+
+        // A radio begins with the first new one, and all others are still there.
+        w.desk().v.radios.insert("spotify:track:seed".into(), uri.clone());
+        w.desk().start_list("Kitchen", &uri, &songs);
+        w.wait().await;
+        assert_eq!(w.desk().audio.now_playing.as_ref().expect("a song").uri, songs[1].uri, "{tag}");
+        let all: Vec<_> = coming(&mut w).iter().map(|t| days(t) > 7).collect();
+        assert!(all.windows(2).all(|p| p[0] || !p[1]) && all.len() == songs.len() - 2, "{tag}: {all:?}");
+        // The one that was picked in its list plays, however lately it was heard.
+        w.desk().start("Kitchen", &uri, &songs, 4);
+        w.wait().await;
+        assert_eq!(w.desk().audio.now_playing.as_ref().expect("a song").uri, songs[4].uri, "{tag}");
+        assert!(days(&coming(&mut w)[0]) > 7, "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}

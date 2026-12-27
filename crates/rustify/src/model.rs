@@ -834,6 +834,8 @@ pub struct Extras {
     pub skip_dj_speech: bool,
     /// Shuffle is plain chance, and does not go by what was heard lately.
     pub plain_shuffle: bool,
+    /// Songs heard within this many days come last, or not at all. 0 for all of them.
+    pub spare_days: u32,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.

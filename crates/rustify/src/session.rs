@@ -1655,6 +1655,7 @@ impl Desk {
         }
         // By place, not by song: a list may have the same one twice.
         let start = ts.iter().take(idx).filter(|t| !self.track_blocked(t)).count().min(tracks.len() - 1);
+        let tracks = self.radio_order(label, uri, tracks, start);
         self.expect_start(label, uri, &tracks[start]);
         let first = tracks[start].uri.clone();
         self.player

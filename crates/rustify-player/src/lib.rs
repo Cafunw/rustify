@@ -596,8 +596,9 @@ impl QueueModel {
     /// context/continuation. Returns the number of newly added tracks.
     pub fn append_autoplay(&mut self, tracks: Vec<Track>) -> usize {
         let mut added = 0;
-        for t in tracks {
-            if t.uri.is_empty() || self.is_blocked(&t) || !self.seen_uris.insert(t.uri.clone()) {
+        let new = tracks.into_iter().filter(|t| !t.uri.is_empty() && !self.is_blocked(t) && !self.seen_uris.contains(&t.uri)).collect();
+        for t in self.freshness.leave_out(new, now_secs()) {
+            if !self.seen_uris.insert(t.uri.clone()) {
                 continue;
             }
             self.autoplay_tracks.push(t);
@@ -635,6 +636,10 @@ impl QueueModel {
     /// What was heard, and what the listener wants of it. `anew` puts what is still to come in another order.
     pub fn set_freshness(&mut self, to: Freshness, anew: bool) {
         self.freshness = to;
+        if anew {
+            let similar = self.autoplay_tracks.split_off(self.autoplay_next.min(self.autoplay_tracks.len()));
+            self.autoplay_tracks.extend(self.freshness.leave_out(similar, now_secs()))
+        }
         if anew && self.shuffle && self.shuffle_order.len() == self.context_tracks.len() {
             let rest = self.shuffle_order.split_off((self.shuffle_pos + 1).min(self.shuffle_order.len()));
             let before = &self.shuffle_order[self.shuffle_order.len().saturating_sub(2)..];
@@ -3242,6 +3247,36 @@ mod tests {
         assert_eq!(q.next_track(true).unwrap().title, "y");
         assert_eq!(q.next_track(true).unwrap().title, "z");
         assert!(q.next_track(true).is_none());
+    }
+
+    #[test]
+    fn autoplay_leaves_out_what_was_heard_lately() {
+        let mut heard = Heard::default();
+        for (id, days) in [("x", 1), ("z", 3)] {
+            heard.note(&track(id).uri, "", "", now_secs() - days * 86_400 - 60);
+        }
+        let week = Freshness { days: 7, heard: Arc::new(heard), ..Default::default() };
+        let similar = |ids: &[&str]| ids.iter().map(|id| track(id)).collect::<Vec<_>>();
+        let names = |q: &QueueModel| q.upcoming(10).iter().map(|u| u.track.title.clone()).collect::<Vec<_>>().join(" ");
+        let queue = || {
+            let mut q = QueueModel::new();
+            q.set_context("ctx".into(), "spotify:playlist:p".into(), vec![track("a")], 0);
+            q
+        };
+        let mut q = queue();
+        q.set_freshness(week.clone(), true);
+        assert_eq!(q.append_autoplay(similar(&["x", "y", "a", "y", "z", "w"])), 2);
+        assert_eq!(names(&q), "y w");
+        // Nothing else is there, so they play after all, the one that was heard longest ago first.
+        assert_eq!(q.append_autoplay(similar(&["x", "y", "z"])), 2);
+        assert_eq!(names(&q), "y w z x");
+        // It also counts for songs that wait already, but not for the one that plays.
+        let mut q = queue();
+        q.append_autoplay(similar(&["x", "y", "z", "w"]));
+        assert_eq!(q.next_track(true).unwrap().title, "x");
+        q.set_freshness(week, true);
+        assert_eq!((q.current_track().unwrap().title.as_str(), names(&q).as_str()), ("x", "y w"));
+        assert_eq!(q.next_track(true).unwrap().title, "y");
     }
 
     #[test]
