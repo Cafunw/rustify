@@ -44,13 +44,24 @@ impl Engine {
     fn open_taste(&self, uri: &str, data: Option<Arc<Vec<u8>>>) -> Result<AudioOutput, String> {
         let local = rustify_core::local_files::is_local_uri(uri).then(|| rustify_core::local_files::path_for_uri(uri)).flatten();
         let kept = || self.cache.open(uri).or_else(|| self.cache.open(&known_relink(uri)?));
-        let level = |d: StreamDecoder| d.leveled(self.level(&Track { uri: uri.to_owned(), ..Default::default() }).0);
         let decoder = match (local, data) {
-            (Some(path), _) => level(StreamDecoder::file(&path)?),
+            (Some(path), _) => StreamDecoder::file(&path)?,
             (None, Some(data)) => StreamDecoder::bytes(data, "mp3")?,
-            (None, None) => level(StreamDecoder::cached(kept().ok_or("not on the disk")?.1)?),
+            (None, None) => StreamDecoder::cached(kept().ok_or("not on the disk")?.1)?,
         };
-        AudioOutput::cue_decoder(decoder, 0, self.own_output(), self.eq.clone(), self.state.volume)
+        AudioOutput::cue_decoder(self.as_it_plays(uri, decoder), 0, self.own_output(), self.eq.clone(), self.own_volume())
+    }
+    /// The song sounds the way it does when it plays: in its key, with as much of its voice, and as loud.
+    pub(super) fn as_it_plays(&self, uri: &str, decoder: StreamDecoder) -> StreamDecoder {
+        let song = Track { uri: uri.to_owned(), ..Default::default() };
+        decoder.transposed(self.transpose.shift(&song)).without_voice(transpose::voice_off(self.voice, &song)).leveled(self.level(&song).0)
+    }
+    /// Says whether what plays has to wait for something else.
+    pub(super) fn note_held(&mut self) {
+        let held = self.taste.asked.is_some() || self.preview_holds_main;
+        if std::mem::replace(&mut self.state.held, held) != held {
+            self.publish()
+        }
     }
 
     /// The pointer has left the song. What plays goes on waiting, as another one may come.
@@ -70,6 +81,7 @@ impl Engine {
                 player.resume()
             }
         }
+        self.note_held()
     }
 
     /// Whether there is one, or one is about to come.
@@ -79,6 +91,7 @@ impl Engine {
             self.end_taste();
             return false;
         }
+        self.note_held();
         // Again each time: a song that was still loading may have begun just now.
         if let Some(player) = self.player.as_ref().filter(|_| self.state.is_playing()) {
             player.pause()
@@ -98,7 +111,7 @@ impl Engine {
 
     pub(super) fn before_taste(&mut self, command: &PlayerCommand) {
         match command {
-            PlayerCommand::SetVolume(v) => {
+            PlayerCommand::SetVolume(v) if !self.is_away() => {
                 if let Some(b) = &self.taste.bite {
                     b.output.set_volume(v.clamp(0., 1.5))
                 }

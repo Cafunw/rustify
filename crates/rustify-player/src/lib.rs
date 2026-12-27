@@ -150,6 +150,8 @@ pub struct PlayerState {
     pub clip: Option<f32>,
     /// Where a song is that is only tasted while the one that plays waits, and how long it is, in ms.
     pub taste: Option<(u64, u64)>,
+    /// What plays stands still, though it still counts as playing, while something else is listened to.
+    pub held: bool,
     pub position_ms: u64,
     /// Changes on every track start, even for two occurrences of the same URI.
     pub playback_generation: u64,
@@ -162,6 +164,8 @@ pub struct PlayerState {
     pub volume: f32,
     /// The volume of every output that was in use, by its id.
     pub volumes: Arc<HashMap<String, f32>>,
+    /// The id of the device here that the music plays on, or did last. The system may have chosen it.
+    pub sink: Option<Arc<str>>,
     /// The output that went away, for which the music has stopped.
     pub gone: Option<Arc<Gone>>,
     /// How fast podcasts are played. Songs always go at 1.
@@ -228,6 +232,7 @@ impl Default for PlayerState {
             mix_preview: None,
             clip: None,
             taste: None,
+            held: false,
             position_ms: 0,
             playback_generation: 0,
             ab_repeat: AbRepeat::Off,
@@ -237,6 +242,7 @@ impl Default for PlayerState {
             pace: 1.,
             volume: 0.8,
             volumes: Default::default(),
+            sink: None,
             gone: None,
             finished_serial: 0,
             empty_next_serial: 0,
@@ -370,8 +376,8 @@ pub enum PlayerCommand {
     StopMixPreview,
     /// Silence a preview while a control is being dragged; release is played later.
     HoldMixPreview,
-    /// Plays a short MP3 file over and over, next to the queue, which it leaves alone.
-    PlayClip { data: Arc<Vec<u8>>, muted: bool },
+    /// Plays a short MP3 file of the song `uri` over and over, next to the queue, which it leaves alone.
+    PlayClip { uri: String, data: Arc<Vec<u8>>, muted: bool },
     MuteClip(bool),
     StopClip,
     /// Lets a song be heard from a place between 0 and 1, instead of the one that plays, which waits until
@@ -2443,7 +2449,7 @@ impl Engine {
             }
             PlayerCommand::StopMixPreview => self.stop_preview(),
             PlayerCommand::HoldMixPreview => self.hold_preview(),
-            PlayerCommand::PlayClip { data, muted } => self.play_clip(data, muted),
+            PlayerCommand::PlayClip { uri, data, muted } => self.play_clip(uri, data, muted),
             PlayerCommand::MuteClip(muted) => self.mute_clip(muted),
             PlayerCommand::StopClip => self.stop_clip(),
             PlayerCommand::Taste { uri, data, at } => self.taste(uri, data, at),
@@ -2552,6 +2558,10 @@ impl Engine {
             }
             PlayerCommand::SetOutput(id) => {
                 if self.output == id { return false; }
+                if is_away(id.as_deref()) && !self.is_away() {
+                    self.leave_home();
+                    self.end_length()
+                }
                 self.output = id;
                 if self.state.exclusive.take().is_some() {
                     self.publish()
@@ -4044,11 +4054,13 @@ mod blends {
         assert_eq!(after.upcoming.iter().map(|u| &u.track.uri).collect::<Vec<_>>(),
             before.upcoming.iter().map(|u| &u.track.uri).collect::<Vec<_>>());
         player.send(PlayerCommand::SetPaused(false));
-        until(&player, "playing", |s| s.is_playing());
+        until(&player, "playing", |s| s.is_playing() && !s.held);
         player.send(preview());
         let overlap = until(&player, "another preview", |s| s.mix_preview.is_some_and(|p| p > 0.1));
+        assert!(overlap.held);
         let done = until(&player, "automatic stop", |s| s.mix_preview.is_none() && s.position_ms > overlap.position_ms);
         assert_eq!(title(&done), "a");
+        assert!(!done.held);
         assert_eq!(done.playback_generation, before.playback_generation);
     }
 
@@ -4059,7 +4071,8 @@ mod blends {
         let before = until(&player, "paused", |s| s.paused);
         let path = rustify_core::local_files::path_for_uri(&tracks[1].uri).unwrap();
         let data = Arc::new(std::fs::read(path).unwrap());
-        player.send(PlayerCommand::PlayClip { data: data.clone(), muted: true });
+        let clip = |muted| PlayerCommand::PlayClip { uri: tracks[1].uri.clone(), data: data.clone(), muted };
+        player.send(clip(true));
         until(&player, "the clip", |s| s.clip.is_some_and(|c| c > 0.5));
         let again = until(&player, "its start again", |s| s.clip.is_some_and(|c| c < 0.3));
         assert!(again.paused && again.position_ms < before.position_ms + 300 && title(&again) == "a");
@@ -4067,7 +4080,7 @@ mod blends {
         player.send(PlayerCommand::StopClip);
         assert!(until(&player, "silence", |s| s.clip.is_none()).paused);
         // To play the song again ends the clip, and so does its own command.
-        player.send(PlayerCommand::PlayClip { data, muted: false });
+        player.send(clip(false));
         until(&player, "the clip once more", |s| s.clip.is_some());
         player.send(PlayerCommand::TogglePause);
         until(&player, "the song", |s| s.clip.is_none() && s.is_playing());
@@ -4086,18 +4099,19 @@ mod blends {
         std::thread::sleep(Duration::from_millis(100));
         let later = player.snapshot();
         assert!(later.is_playing() && title(&later) == "a" && later.position_ms <= during.position_ms + 30, "it waits, and still counts as playing");
+        assert!(later.held && !before.held);
         assert_eq!((later.playback_generation, later.finished_serial, later.context_revision), (before.playback_generation, before.finished_serial, before.context_revision));
         // Between two songs, and at another place of its own.
         player.send(PlayerCommand::Swallow);
         let between = until(&player, "silence", |s| s.taste.is_none());
         std::thread::sleep(Duration::from_millis(60));
-        assert!(player.snapshot().position_ms <= between.position_ms + 30);
+        assert!(player.snapshot().held && player.snapshot().position_ms <= between.position_ms + 30);
         player.send(taste(0, 0.));
         until(&player, "its own beginning", |s| s.taste.is_some_and(|t| t.0 < 300));
         player.seek_ms(1500);
         player.send(PlayerCommand::EndTaste);
         let after = until(&player, "the song again", |s| s.taste.is_none() && s.position_ms > 1600);
-        assert!(after.is_playing() && title(&after) == "a");
+        assert!(after.is_playing() && title(&after) == "a" && !after.held);
 
         // A song that stood still does so afterwards, and to play it ends the taste.
         player.send(PlayerCommand::SetPaused(true));
@@ -4112,6 +4126,34 @@ mod blends {
         until(&player, "the third song again", |s| s.taste.is_some());
         player.send(PlayerCommand::TogglePause);
         until(&player, "the song", |s| s.taste.is_none() && s.is_playing());
+    }
+
+    #[test]
+    fn a_preview_sounds_the_way_the_song_does() {
+        let (player, tracks) = play(0);
+        player.send(PlayerCommand::SetPaused(true));
+        until(&player, "paused", |s| s.paused);
+        let mut keys = Transpose::default();
+        keys.set(&tracks[1].uri, 3);
+        player.set_transpose(keys);
+        player.send(PlayerCommand::EvenOut(true));
+        // Only that song has this key, so it is not the paused one that tells.
+        let as_set = |what: &str, on: &dyn Fn(&PlayerState) -> bool| {
+            until(&player, what, |s| {
+                let live = player.equalizer().live();
+                on(s) && live.shift == 3. && live.level != 1.
+            });
+        };
+        let data = Arc::new(std::fs::read(rustify_core::local_files::path_for_uri(&tracks[1].uri).unwrap()).unwrap());
+        player.send(PlayerCommand::PlayClip { uri: tracks[1].uri.clone(), data, muted: false });
+        as_set("a clip", &|s| s.clip.is_some());
+        player.send(PlayerCommand::Taste { uri: tracks[0].uri.clone(), data: None, at: 0. });
+        until(&player, "a song in its own key", |s| s.taste.is_some() && player.equalizer().live().shift == 0.);
+        player.send(PlayerCommand::Taste { uri: tracks[1].uri.clone(), data: None, at: 0. });
+        as_set("a taste", &|s| s.taste.is_some());
+        player.send(PlayerCommand::EndTaste);
+        player.send(PlayerCommand::PreviewMix { songs: [2, 1].map(|i| (tracks[i].uri.clone(), tracks[i].duration_ms)), blend: blend(100) });
+        as_set("a transition", &|s| s.mix_preview.is_some_and(|p| p > 0.));
     }
 
     #[test]

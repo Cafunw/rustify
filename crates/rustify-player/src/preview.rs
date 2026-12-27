@@ -4,10 +4,6 @@ use super::*;
 
 pub(super) struct Preview {
     songs: [(String, u64); 2],
-    /// Semitones both songs are moved by.
-    shifts: [f32; 2],
-    /// What brings both to the same loudness.
-    levels: [f32; 2],
     blend: Blend,
     output: Option<AudioOutput>,
     requested: Instant,
@@ -18,6 +14,7 @@ pub(super) struct Preview {
 
 /// A short sound of its own, such as the preview of a song. It begins again at its end.
 pub(super) struct Clip {
+    uri: String,
     data: Arc<Vec<u8>>,
     output: AudioOutput,
     muted: bool,
@@ -28,12 +25,12 @@ pub(super) struct Clip {
 const REPEATS: u8 = 10;
 
 impl Engine {
-    /// Plays `data`, an MP3 file, in place of the clip before it. What plays in the queue goes on.
-    pub(super) fn play_clip(&mut self, data: Arc<Vec<u8>>, muted: bool) {
+    /// Plays `data`, an MP3 file of this song, in place of the clip before it. What plays in the queue goes on.
+    pub(super) fn play_clip(&mut self, uri: String, data: Arc<Vec<u8>>, muted: bool) {
         self.stop_clip();
-        match self.open_clip(&data, muted) {
+        match self.open_clip(&uri, &data, muted) {
             Ok(output) => {
-                self.clip = Some(Clip { data, output, muted, left: REPEATS });
+                self.clip = Some(Clip { uri, data, output, muted, left: REPEATS });
                 self.state.clip = Some(0.)
             }
             Err(message) => {
@@ -44,9 +41,10 @@ impl Engine {
         self.publish()
     }
 
-    fn open_clip(&self, data: &Arc<Vec<u8>>, muted: bool) -> Result<AudioOutput, String> {
-        let volume = if muted { 0. } else { self.state.volume };
-        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?, 0, self.own_output(), self.eq.clone(), volume, "Rustify Preview")
+    fn open_clip(&self, uri: &str, data: &Arc<Vec<u8>>, muted: bool) -> Result<AudioOutput, String> {
+        let volume = if muted { 0. } else { self.own_volume() };
+        let decoder = self.as_it_plays(uri, StreamDecoder::bytes(data.clone(), "mp3")?);
+        AudioOutput::play_decoder(decoder, 0, self.own_output(), self.eq.clone(), volume, "Rustify Preview")
     }
 
     pub(super) fn stop_clip(&mut self) {
@@ -59,7 +57,7 @@ impl Engine {
     }
 
     pub(super) fn mute_clip(&mut self, muted: bool) {
-        let volume = if muted { 0. } else { self.state.volume };
+        let volume = if muted { 0. } else { self.own_volume() };
         if let Some(clip) = &mut self.clip {
             clip.muted = muted;
             clip.output.set_volume(volume)
@@ -70,9 +68,9 @@ impl Engine {
     pub(super) fn clip_tick(&mut self) -> bool {
         let Some(clip) = &self.clip else { return false };
         if clip.output.is_finished() || clip.output.is_lost() {
-            let (data, muted, left) = (clip.data.clone(), clip.muted, clip.left);
-            match self.open_clip(&data, muted).ok().filter(|_| left > 0 && !clip.output.is_lost()) {
-                Some(output) => self.clip = Some(Clip { data, output, muted, left: left - 1 }),
+            let (uri, data, muted, left) = (clip.uri.clone(), clip.data.clone(), clip.muted, clip.left);
+            match self.open_clip(&uri, &data, muted).ok().filter(|_| left > 0 && !clip.output.is_lost()) {
+                Some(output) => self.clip = Some(Clip { uri, data, output, muted, left: left - 1 }),
                 None => {
                     self.stop_clip();
                     return false;
@@ -93,7 +91,7 @@ impl Engine {
     fn before_clip(&mut self, command: &PlayerCommand) {
         let Some(clip) = &self.clip else { return };
         match command {
-            PlayerCommand::SetVolume(v) if !clip.muted => clip.output.set_volume(v.clamp(0., 1.5)),
+            PlayerCommand::SetVolume(v) if !clip.muted && !self.is_away() => clip.output.set_volume(v.clamp(0., 1.5)),
             // What the listener wants to hear now is something else.
             PlayerCommand::PlayContext { .. }
             | PlayerCommand::PlayTrack(_)
@@ -121,7 +119,7 @@ impl Engine {
         }
         match command {
             PlayerCommand::SetVolume(v) => {
-                if let Some(out) = self.preview.as_ref().and_then(|p| p.output.as_ref()) {
+                if let Some(out) = self.preview.as_ref().filter(|_| !self.is_away()).and_then(|p| p.output.as_ref()) {
                     out.set_volume(v.clamp(0., 1.5));
                 }
             }
@@ -215,12 +213,8 @@ impl Engine {
         for (uri, _) in &songs {
             self.prefetch_uri(uri);
         }
-        let shifts = [0, 1].map(|n| self.transpose.of(&songs[n].0) as f32);
-        let levels = [0, 1].map(|n| self.level(&Track { uri: songs[n].0.clone(), ..Default::default() }).0);
         self.preview = Some(Preview {
             songs,
-            shifts,
-            levels,
             blend,
             output: None,
             requested: Instant::now(),
@@ -244,6 +238,7 @@ impl Engine {
                 player.resume();
             }
         }
+        self.note_held();
         if self.state.mix_preview.take().is_some() {
             self.publish();
         }
@@ -266,20 +261,13 @@ impl Engine {
     /// a timer running against a different song. Progress comes from the audio clock.
     pub(super) fn preview_tick(&mut self) -> bool {
         let clip = self.clip_tick() | self.taste_tick();
-        let Some(preview) = &mut self.preview else {
+        let Some(mut preview) = self.preview.take() else {
             return clip;
         };
-        let result = preview.tick(
-            &self.cache,
-            &self.loader,
-            self.output.as_deref().filter(|id| !away::is_away(Some(id))),
-            self.eq.clone(),
-            self.state.volume,
-            self.player.as_ref(),
-        );
-        if self.preview.as_ref().is_some_and(|p| p.running) {
-            self.preview_holds_main = true;
-        }
+        let result = preview.tick(self);
+        self.preview_holds_main |= preview.running;
+        self.preview = Some(preview);
+        self.note_held();
         match result {
             Ok(Some(progress)) => {
                 if self.state.mix_preview != Some(progress) {
@@ -301,43 +289,37 @@ impl Engine {
 }
 
 impl Preview {
-    fn tick(
-        &mut self,
-        cache: &AudioCache,
-        loader: &Loader,
-        device: Option<&str>,
-        eq: Arc<EqShared>,
-        volume: f32,
-        main: Option<&AudioOutput>,
-    ) -> Result<Option<f32>, String> {
+    fn tick(&mut self, engine: &Engine) -> Result<Option<f32>, String> {
         let b = self.blend;
         if self.requested.elapsed() > Duration::from_millis(25_000 + b.length_ms) {
             return Err("Transition preview timed out".into());
         }
         if self.output.is_none() {
-            if self.songs.iter().any(|(uri, _)| loader.loading(uri)) {
+            if self.songs.iter().any(|(uri, _)| engine.loader.loading(uri)) {
                 return Ok(Some(0.));
             }
-            let decoder = |uri: &str| {
+            let open = |uri: &str| {
                 if let Some(path) = rustify_core::local_files::is_local_uri(uri)
                     .then(|| rustify_core::local_files::path_for_uri(uri))
                     .flatten()
                 {
                     return StreamDecoder::file(&path);
                 }
-                let (_, file) = cache
+                let (_, file) = engine
+                    .cache
                     .open(uri)
-                    .or_else(|| cache.open(&known_relink(uri)?))
+                    .or_else(|| engine.cache.open(&known_relink(uri)?))
                     .ok_or("Transition preview unavailable")?;
                 StreamDecoder::cached(file)
             };
+            let decoder = |uri: &str| open(uri).map(|d| engine.as_it_plays(uri, d));
             let [(a, first), (c, second)] = &self.songs;
-            let output = AudioOutput::cue_decoder(decoder(a)?.transposed(self.shifts[0]).leveled(self.levels[0]), *first, device, eq, volume)?;
+            let output = AudioOutput::cue_decoder(decoder(a)?, *first, engine.own_output(), engine.eq.clone(), engine.own_volume())?;
             output.seek_ms(
                 b.leave_ms
                     .saturating_sub(if self.lead_in { 3000 } else { 0 }),
             )?;
-            if !output.blend_into(decoder(c)?.transposed(self.shifts[1]).leveled(self.levels[1]), *second, b) {
+            if !output.blend_into(decoder(c)?, *second, b) {
                 return Err("Transition preview unavailable".into());
             }
             self.output = Some(output);
@@ -352,7 +334,7 @@ impl Preview {
             return Ok(None);
         }
         if !self.running && out.blend_ready() {
-            if let Some(main) = main {
+            if let Some(main) = &engine.player {
                 main.pause();
             }
             out.resume();

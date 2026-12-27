@@ -54,10 +54,6 @@ impl Engine {
     pub(super) fn is_away(&self) -> bool {
         is_away(self.output.as_deref())
     }
-    /// The output of this computer, for what is only a preview.
-    pub(super) fn own_output(&self) -> Option<&str> {
-        self.output.as_deref().filter(|id| !is_away(Some(id)))
-    }
     /// What plays there in place of `track`, or `None` if nothing does, which is said.
     pub(super) fn goes_away(&mut self, track: Track, auto: &mut bool) -> Option<Track> {
         if !self.is_away() || can_go(&track) {
