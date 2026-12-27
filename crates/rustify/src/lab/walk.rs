@@ -4,6 +4,25 @@
 //! a control that loses its name fails them.
 use super::*;
 pub(crate) mod audit;
+mod care;
+mod columns;
+mod finds;
+mod flow;
+mod marks;
+mod order;
+mod output;
+mod queue;
+mod reasons;
+mod recap;
+mod rooms;
+mod shapes;
+mod smart;
+mod sound;
+mod system;
+mod together;
+mod wander;
+mod windows;
+mod words;
 use crate::menus::Menu;
 use rustify_player::{EqBlend, FilterBlend, VolumeBlend};
 use fixture::{BAD_EMPTY, BAD_ENDLESS, BAD_FIELDS, BAD_HUGE, BAD_OFFLINE};
