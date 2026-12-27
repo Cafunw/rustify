@@ -114,6 +114,7 @@ impl Desk {
             self.leave_search(ctx)
         } else if self.v.editing {
             ctx.set_focus(None)
+        } else if self.end_lines() {
         } else if self.ab_available() && self.audio.ab_repeat != rustify_player::AbRepeat::Off {
             self.ab_action(rustify_player::AbRepeatAction::Clear);
         } else if self.v.fullscreen {

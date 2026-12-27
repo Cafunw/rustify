@@ -636,6 +636,7 @@ impl Desk {
     pub fn shutdown(&mut self, ctx: &mut Context) {
         // Signing out stops playback but keeps the listening position for the
         // same account, just like closing and reopening the app.
+        self.end_lines();
         self.save();
         self.v.meter.write();
         self.connect.close();
@@ -1177,6 +1178,7 @@ impl Desk {
         }
     }
     pub fn seek_active(&mut self, ms: u64) {
+        self.v.lines.sought();
         if let Some(id) = self.remote_target().map(str::to_owned) {
             if self.v.remote_ab.markers() != rustify_player::AbRepeat::Off {
                 let key = connect::AbKey::current(&self.v.connect, &id);
@@ -2055,6 +2057,7 @@ impl Desk {
         self.wave_tick(ctx);
         self.groove_tick(ctx);
         self.worn_tick(ctx);
+        self.lines_tick();
         self.tell_song();
         self.tell_refusal(ctx);
         self.follow_heard();

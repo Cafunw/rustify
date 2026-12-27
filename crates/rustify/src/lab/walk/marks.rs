@@ -328,3 +328,184 @@ async fn traces_of_jumps() {
         }
     }
 }
+
+const SUNG: [&str; 12] = [
+    "The kettle clicks, the windows shine", "I leave the hallway light behind", "The road is thin, the hour is late",
+    "The river doesn't mind the wait", "It's a long way down to water", "A long way down to you",
+    "I count the steps, I lose the number", "And start again from two", "Your coat still hangs behind the door",
+    "The salt has drawn a map on the floor", "I fold it small and take it along", "In case the tide has got it wrong",
+];
+/// Lines a little shorter than they are usually, so that they come around soon, and the beats of the song: a bar of two
+/// seconds, the first one at 0.2.
+fn sung_lines(w: &mut Walk) -> String {
+    let uri = w.desk().audio.now_playing.clone().unwrap().uri;
+    // They begin a little before the bar.
+    let lines = SUNG.iter().enumerate().map(|(n, words)| lyrics::LyricLine { start_ms: 4_080 + n as u64 * 2_000, words: words.to_string(), ..Default::default() }).collect();
+    let page = Page::Lyrics(lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), lines, provider_display_name: Some("Rustify fixtures".into()), ..Default::default() });
+    w.desk().pages.insert(Route::Lyrics(uri.clone()), Arc::new(page));
+    let beats = (0..590).map(|n| (200 + n * 500, n % 4 == 0)).collect();
+    w.desk().mixer.grids.insert(uri.clone(), Some(Arc::new(rustify_core::mix::Grid { beats, wave: Vec::new() })));
+    uri
+}
+/// Plays on until the song is back at the first line, or for a while.
+async fn comes_around(w: &mut Walk) -> bool {
+    let start = Instant::now();
+    let mut last = w.desk().audio.position_ms;
+    while start.elapsed() < Duration::from_secs(16) {
+        w.frames(1);
+        tokio::time::sleep(Duration::from_millis(12)).await;
+        let now = w.desk().audio.position_ms;
+        if now + 400 < last {
+            w.frames(2);
+            return true;
+        }
+        last = now
+    }
+    false
+}
+
+/// The pointer goes over lines and they repeat in whole bars, slower and in another key, then a little faster each time.
+/// Their ends are pulled by hand and by the keys, and Esc or a press beside them lets the song go on as it was.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn lines_go_around() {
+    for (skin, tag) in skins() {
+        for (size, big) in [(NORMAL, false), (NORMAL, true), (SMALL, true)] {
+            let tag = format!("{tag}-{}", if size == SMALL { "small" } else if big { "big" } else { "panel" });
+            let shot = |name: &str| format!("lines-{tag}-{name}");
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            play_sound(&mut w, "water").await;
+            let uri = sung_lines(&mut w);
+            if big {
+                w.desk().v.stage.mode = 1;
+                w.desk().v.expanded = true;
+            } else {
+                w.desk().v.pane = Pane::Lyrics;
+            }
+            w.desk().player.seek_ms(5_000);
+            w.wait().await;
+            w.frames(60);
+            w.save(&shot("0-before"));
+            // Just after a line began the lyrics stand still for a while.
+            while !(600..1_000).contains(&((w.desk().audio.position_ms + 10_000 - 4_080) % 2_000)) {
+                w.frames(1);
+                tokio::time::sleep(Duration::from_millis(12)).await
+            }
+            // Two lines below each other, as far down as there is one more below them. In the smallest window there
+            // is none, and the lines come along with the pointer.
+            let words = SUNG.map(|s| w.node(s).map(|n| n.rect.center()));
+            let low = w.node("Repeat this line").expect("the button below them").rect.top() - 50.;
+            let seen = |n: usize, more: usize| words[n..=n + more].iter().all(|p| p.is_some_and(|p| p.y < low));
+            let n = (0..5).rev().find(|n| seen(*n, 2)).or((0..5).find(|n| words[*n].is_some_and(|p| p.y > 100.) && words[n + 1].is_some_and(|p| p.y < low + 50.))).unwrap_or_else(|| panic!("{tag}: two lines"));
+            let tight = !seen(n, 2);
+            let (from, second) = (words[n].unwrap(), words[n + 1].unwrap());
+            let from_ms = 4_200 + n as u64 * 2_000;
+            let all = Rect { min: vec2(from.x - 230., 50.), max: vec2(from.x + 230., 740.) }.intersect(w.host.ctx.screen);
+            drag(&mut w, from, second);
+            w.frames(12);
+            w.save(&shot("1-chooses"));
+            assert!(w.desk().audio.ab_repeat.bounds().is_none(), "{tag}: not before the pointer is up");
+            w.events(&[E::PointerUp]);
+            assert!(w.strip(&shot("2-holds"), all, 30, 3) >= 3, "{tag}: it comes with a motion");
+            w.wait().await;
+            let bounds = |w: &mut Walk| w.desk().audio.ab_repeat.bounds();
+            let to_ms = bounds(&mut w).expect("lines that repeat").1;
+            assert!(to_ms == from_ms + 4_000 || tight && (to_ms - from_ms) % 2_000 == 0, "{tag}: {from_ms} {to_ms}");
+            assert_eq!(bounds(&mut w).unwrap().0, from_ms, "{tag}");
+            w.at(vec2(2., 2.));
+            w.frames(40);
+            w.save(&shot("3-repeats"));
+            assert!(w.desk().audio.position_ms >= from_ms, "{tag}: the song went to the first line");
+            assert!(comes_around(&mut w).await, "{tag}");
+            w.strip(&shot("4-pass"), all, 24, 4);
+            let now = w.desk().audio.position_ms;
+            assert!((from_ms..to_ms).contains(&now), "{tag}: {now}");
+
+            // Slower and lower beside the lines.
+            w.click("Slower");
+            w.click("A semitone lower");
+            w.wait().await;
+            assert_eq!((w.desk().song_speed(), w.desk().extra.transpose.of(&uri)), (0.95, -1), "{tag}");
+            assert!(comes_around(&mut w).await, "{tag}");
+            w.click("Faster each time");
+            w.frames(3);
+            assert_eq!(w.desk().song_speed(), 0.7, "{tag}");
+            w.at(vec2(2., 2.));
+            w.frames(30);
+            w.save(&shot("5-slower"));
+            assert!(comes_around(&mut w).await, "{tag}: slower as well");
+            assert_eq!(w.desk().song_speed(), 0.75, "{tag}: a little faster");
+            assert_eq!(bounds(&mut w), Some((from_ms, to_ms)), "{tag}");
+
+            let mut b = to_ms;
+            if !tight {
+                // The end goes down by hand and further by the keys: a beat, and another line.
+                let end = w.node("End").unwrap().rect.center();
+                drag(&mut w, end, end + vec2(0., (second.y - from.y) * 0.6));
+                w.frames(10);
+                w.save(&shot("6-pulls"));
+                w.events(&[E::PointerUp]);
+                w.wait().await;
+                let (a, far) = bounds(&mut w).unwrap();
+                b = far;
+                assert!(a == from_ms && b > to_ms && (b - a) % 2_000 == 0, "{tag}: {a} {b}");
+                let id = w.node("End").unwrap().id;
+                w.host.ctx.set_focus(Some(id));
+                w.frames(1);
+                w.tap(Key::Right);
+                w.wait().await;
+                assert_eq!(bounds(&mut w), Some((a, b + 500)), "{tag}: by a beat");
+                w.tap(Key::Up);
+                w.wait().await;
+                b -= 2_000;
+                assert_eq!(bounds(&mut w), Some((a, b)), "{tag}: by a line");
+                w.save(&shot("7-keys"));
+            }
+
+            // Its times open the window with both ends of the song.
+            let times = format!("Repeats from {} to {}", format_ms(from_ms), format_ms(b));
+            w.click(&times);
+            w.wait().await;
+            assert!(w.host.ctx.popup_open(Desk::part_id()), "{tag}");
+            w.save(&shot("8-ends"));
+            w.tap(Key::Escape);
+            w.wait().await;
+
+            w.host.ctx.set_focus(None);
+            w.tap(Key::Escape);
+            w.strip(&shot("9-goes"), all, 24, 3);
+            w.wait().await;
+            assert!(bounds(&mut w).is_none(), "{tag}: Esc lets the song go on");
+            assert_eq!((w.desk().song_speed(), w.desk().extra.transpose.of(&uri)), (1., 0), "{tag}: as it was");
+            assert!(big == w.desk().v.expanded, "{tag}: and nothing else");
+            w.wait().await;
+            w.save(&shot("10-after"));
+
+            // The button below takes the line that is sung, and a press on another one goes there.
+            w.desk().player.seek_ms(8_500);
+            w.frames(20);
+            w.wait().await;
+            w.click("Repeat this line");
+            w.wait().await;
+            let (a, b) = bounds(&mut w).expect("a line that repeats");
+            assert_eq!(b - a, 2_000, "{tag}");
+            w.at(vec2(2., 2.));
+            w.frames(40);
+            w.save(&shot("11-one"));
+            let on = w.desk().v.lines.on();
+            assert!(on && w.node("Let the song go on").is_some(), "{tag}");
+            w.click("Let the song go on");
+            w.wait().await;
+            assert!(bounds(&mut w).is_none() && !w.desk().v.lines.on(), "{tag}");
+            // And so does a press beside the lines.
+            w.click("Repeat this line");
+            w.wait().await;
+            assert!(w.desk().v.lines.on(), "{tag}");
+            let start = w.node("Start").unwrap().rect;
+            w.press(vec2(start.center().x, start.top() - 3.));
+            w.wait().await;
+            assert!(!w.desk().v.lines.on(), "{tag}: beside it");
+        }
+    }
+}

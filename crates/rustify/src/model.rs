@@ -1237,6 +1237,7 @@ pub struct View {
     pub speed_from: speed::Opener,
     pub part: part::Part,
     pub worn: worn::Worn,
+    pub lines: loops::Lines,
     pub away: distance::Away,
     /// What the menu of the key grows out of, and whether that is the button for more controls.
     pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,

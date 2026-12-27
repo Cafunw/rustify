@@ -88,11 +88,14 @@ impl Desk {
         let Some(p) = ui.ctx.input.pointer.filter(|p| ui.enabled && ui.ctx.input.secondary_clicked && a.intersect(ui.clip).contains(*p)) else { return };
         if self.has_part() {
             ui.ctx.input.secondary_clicked = false;
-            self.v.part.song.clear();
-            let at = Rect::from_center_size(vec2(p.x, a.center().y), Vec2::splat(10.));
-            self.v.part.opener = Opener { from: Some(PopupFrom::Fill { rect: at, corner: Corner::Capsule }), elsewhere: true };
-            ui.ctx.set_popup(Self::part_id(), true)
+            self.part_here(ui.ctx, Rect::from_center_size(vec2(p.x, a.center().y), Vec2::splat(10.)))
         }
+    }
+    /// Opens it from `a`.
+    pub fn part_here(&mut self, ctx: &mut Context, a: Rect) {
+        self.v.part.song.clear();
+        self.v.part.opener = Opener { from: Some(PopupFrom::Fill { rect: a, corner: Corner::Capsule }), elsewhere: true };
+        ctx.set_popup(Self::part_id(), true)
     }
     /// A song begins and ends there from now on.
     pub fn set_mark(&mut self, uri: &str, mark: Mark) {

@@ -69,7 +69,7 @@ fn near(speed: f32) -> f32 {
     let speed = (speed.clamp(SLOWEST, FASTEST) * 100.).round() / 100.;
     if (speed - 1.).abs() < 0.021 { 1. } else { speed }
 }
-fn stepped(speed: f32, by: i32) -> f32 {
+pub fn stepped(speed: f32, by: i32) -> f32 {
     let to = ((speed / STEP).round() + by as f32) * STEP;
     ((to * 100.).round() / 100.).clamp(SLOWEST, FASTEST)
 }
@@ -103,6 +103,9 @@ impl Desk {
     /// How fast songs go, if that is not as they were recorded.
     pub fn other_speed(&self) -> Option<f32> {
         Some(self.v.pace.to).filter(|to| *to != 1. && self.has_speed())
+    }
+    pub fn song_speed(&self) -> f32 {
+        self.v.pace.to
     }
     pub fn set_song_speed(&mut self, to: f32) {
         self.v.pace.to = near(to);

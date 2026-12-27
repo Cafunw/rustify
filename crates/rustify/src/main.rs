@@ -53,6 +53,7 @@ mod sheet;
 mod signal;
 mod sing;
 mod part;
+mod loops;
 mod speed;
 mod stage;
 mod sung;
