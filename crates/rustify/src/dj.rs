@@ -26,6 +26,25 @@ const SUGGESTIONS: &[&str] = &[
     "Something calm before sleep",
 ];
 
+/// What is shown of a request: the suggestions of the panel are in the language of the listener.
+pub fn shown(text: &str) -> &str {
+    SUGGESTIONS.iter().find(|s| **s == text).map_or(text, |s| tr(s))
+}
+/// Whether DJ takes it as a request.
+pub fn fits(text: &str) -> bool {
+    text.chars().count() <= 500 && !text.chars().any(char::is_control)
+}
+/// The songs that DJ has picked, for a playlist of them.
+#[derive(Default)]
+struct Set {
+    /// What was asked for. It is empty where DJ picked by itself.
+    text: String,
+    songs: Vec<Track>,
+    since: f64,
+    /// The playlist it was saved as.
+    kept: Option<String>,
+}
+
 struct Job {
     rx: mpsc::Receiver<Result<dj::Page, &'static str>>,
     append: bool,
@@ -58,6 +77,9 @@ pub struct PanelState {
     more: bool,
     /// Where the request that is sent next sets off, from the lower left corner of the panel.
     origin: Option<Rect>,
+    /// What was asked for last, until DJ answers.
+    asked: String,
+    set: Set,
     last_tick: f64,
     last_clip: String,
 }
@@ -81,6 +103,8 @@ impl Default for PanelState {
             thread: Thread::default(),
             more: false,
             origin: None,
+            asked: String::new(),
+            set: Set::default(),
             last_tick: 0.,
             last_clip: String::new(),
         }
@@ -107,6 +131,10 @@ impl PanelState {
         self.skip_pending = false;
         self.segment = None;
     }
+    /// What was picked is the playlist `uri` now.
+    pub fn saved_as(&mut self, uri: &str) {
+        self.set.kept = Some(uri.to_owned())
+    }
     fn spoken(&mut self, now: f64, track: &Track) {
         if let Some(clip) = &track.narration {
             if track.uri != self.last_clip || self.thread.thinking.is_some() {
@@ -121,21 +149,18 @@ impl Desk {
     fn dj_load(&mut self, ctx: &mut Context, more: bool, prompt: Option<String>) {
         let cursor = if more { self.dj.next.clone() } else { None };
         if !more {
-            if prompt
-                .as_ref()
-                .is_some_and(|p| p.chars().count() > 500 || p.chars().any(char::is_control))
-            {
+            if prompt.as_ref().is_some_and(|p| !fits(p)) {
                 self.dj.origin = None;
                 self.dj.thread.note(ctx.time, tr("Enter a request of up to 500 characters."));
                 return;
             }
-            let shown = match prompt.as_deref() {
-                Some(q) if SUGGESTIONS.contains(&q) => tr(q),
-                Some(q) => q,
+            let says = match prompt.as_deref() {
+                Some(q) => shown(q),
                 None => tr(PICK),
             };
             let from = self.dj.origin.take();
-            self.dj.thread.ask(ctx.time, shown, from, Some(false));
+            self.dj.thread.ask(ctx.time, says, from, Some(false));
+            self.dj.asked = prompt.clone().unwrap_or_default();
             if prompt.is_some() {
                 self.dj.draft.clear();
             }
@@ -148,6 +173,12 @@ impl Desk {
         let market = self.v.market.clone();
         let (tx, rx) = mpsc::channel();
         let task = tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                tokio::time::sleep(lab::fixture::LATENCY * 4).await;
+                let page = dj::Page { tracks: lab::fixture::dj_set(more), next: None, missed_voice: false };
+                return drop(tx.send(Ok(page)));
+            }
             let result = tokio::time::timeout(Duration::from_secs(40), async {
                 if let Some(page) = cursor {
                     page.load(&api).await
@@ -252,6 +283,15 @@ impl Desk {
                     }
                     self.dj.applying = Some((revision, append.then_some(page.tracks.len())));
                     self.dj.next = page.next;
+                    if !append {
+                        self.dj.set = Set { text: std::mem::take(&mut self.dj.asked), since: ctx.time, ..Default::default() }
+                    }
+                    let set = &mut self.dj.set;
+                    for t in page.tracks.iter().filter(|t| t.narration.is_none()) {
+                        if !set.songs.iter().any(|s| s.uri == t.uri) {
+                            set.songs.push(t.clone())
+                        }
+                    }
                     self.dj.refill_for = None;
                     if page.missed_voice && !self.extra.skip_dj_speech {
                         ctx.toast(
@@ -396,6 +436,16 @@ impl Desk {
         self.dj.open = false;
         self.dj.editing = false;
         self.dj.more = false;
+    }
+    /// Makes a playlist of what DJ picked, or shows the one that was made of it.
+    fn dj_save(&mut self, ctx: &mut Context) {
+        match self.dj.set.kept.clone() {
+            Some(uri) => {
+                self.dj_close();
+                self.go(Route::item(&uri))
+            }
+            None => self.make_prompted(ctx, self.dj.set.songs.clone().into(), self.dj.set.text.clone()),
+        }
     }
     /// Gives up on a request that is not answered yet. The set that plays goes on.
     fn dj_stop(&mut self, now: f64) {

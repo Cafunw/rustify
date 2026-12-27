@@ -22,17 +22,19 @@ pub struct Sieve {
     pub word: String,
     /// Only songs that are liked.
     pub loved: bool,
+    /// The filters of the page.
+    pub rules: Arc<rules::Rules>,
 }
 impl Sieve {
     pub fn lets_all(&self) -> bool {
-        self.word.is_empty() && !self.loved
+        self.word.is_empty() && !self.loved && self.rules.is_empty()
     }
 }
 
 impl Desk {
     /// What the songs of the page are filtered by.
     pub fn sieve(&self) -> Sieve {
-        Sieve { word: self.v.apple.find.trim().to_lowercase(), loved: css::apple() && self.v.apple.loved }
+        Sieve { word: self.v.apple.find.trim().to_lowercase(), loved: css::apple() && self.v.apple.loved, rules: self.focus_here() }
     }
     /// What the field says that finds something in this page. Nothing if there is nothing to find.
     pub fn find_hint(&self) -> &'static str {
@@ -159,8 +161,11 @@ impl Desk {
         }
     }
     /// Says that nothing was found, below the list that is empty now.
-    pub fn nothing_found(&mut self, ui: &mut Ui, found: Option<&[usize]>) {
+    pub fn nothing_found(&mut self, ui: &mut Ui, found: Option<&[usize]>, tracks: &[Track]) {
         let word = self.v.apple.find.trim().to_owned();
+        if found.is_some_and(<[usize]>::is_empty) && word.is_empty() && !self.focus_here().is_empty() {
+            return self.none_fits(ui, tracks);
+        }
         if found.is_some_and(<[usize]>::is_empty) && !word.is_empty() {
             state(ui, Icon::Search, &tf("Nothing found for “{query}”", &[("query", &ellipsize(&word, 40))]), "", None);
         }

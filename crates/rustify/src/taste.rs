@@ -175,7 +175,7 @@ impl Desk {
     /// Follows the pointer and Alt, from what the rows of the last frame have found, and tells the player.
     pub fn taste_tick(&mut self, ctx: &mut Context) {
         let (now, off) = (ctx.time, self.extra.no_taste);
-        let line = self.v.seek.filter(|_| !off && self.audio.is_playing() && self.remote_target().is_none());
+        let line = self.v.seek.filter(|_| !off && self.audio.is_playing() && !self.plays_elsewhere());
         let line = line.zip(self.audio.now_playing.as_ref().filter(|t| t.narration.is_none()));
         let line = line.map(|(share, t)| (t.uri.clone(), on_line(share, self.audio.duration_ms, t.duration_ms.max(self.audio.duration_ms))));
         if !self.v.taste.on && !self.v.taste.known.is_empty() && now - self.v.taste.last > FORGETS {

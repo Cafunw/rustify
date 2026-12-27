@@ -193,7 +193,7 @@ impl Desk {
     }
     /// What is open next to the page: the song that plays, the queue, or devices.
     pub fn side_panel(&mut self, ui: &mut Ui) {
-        const PANES: [Pane; 4] = [Pane::Queue, Pane::Connect, Pane::AudioOutput, Pane::Details];
+        const PANES: [Pane; 5] = [Pane::Queue, Pane::Connect, Pane::AudioOutput, Pane::Details, Pane::Friends];
         let code = |p: Pane| PANES.iter().position(|x| *x == p).unwrap_or(3) as u8;
         let now = ui.ctx.time;
         if self.v.pane_seen != Some(self.v.pane) {
@@ -232,11 +232,19 @@ impl Desk {
         if pane == Pane::Queue {
             return self.queue_view(ui, head, body);
         }
-        let title = if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") };
+        let title = match pane {
+            Pane::Connect => tr("Devices"),
+            Pane::Friends => tr("Friend activity"),
+            _ => tr("Audio output"),
+        };
         text(ui, sub(head, 0., 0., head.width() - 36., HEAD), title, TEXT, Weight::Bold, WHITE);
         ui.in_rect("body", body.shrink2(vec2(PAD, 0.)), |ui| {
             ui.spacing = 12.;
-            if pane == Pane::Connect { self.connect_pane(ui) } else { self.devices(ui) }
+            match pane {
+                Pane::Connect => self.connect_pane(ui),
+                Pane::Friends => self.friends(ui),
+                _ => self.devices(ui),
+            }
         });
     }
 
@@ -399,7 +407,7 @@ impl Desk {
         let w = b.width() - x - lerp(8., 42., h);
         text(ui, sub(b, x, 8.8, w, 20.), item_title(&i.uri, &i.title), TEXT, Weight::Medium, if on { accent_color() } else { WHITE });
         let e = if explicit { explicit_badge(ui, sub(b, x, 30.2, 17., 18.)) } else { 0. };
-        text(ui, sub(b, x + e, 30.2, w - e, 18.), &i18n::subtitle(&strip_html(&i.subtitle)), SMALL, Weight::Regular, muted_color().lerp(text_color(), h))
+        text(ui, sub(b, x + e, 30.2, w - e, 18.), &coming::card_words(&i.uri, &i.subtitle), SMALL, Weight::Regular, muted_color().lerp(text_color(), h))
     }
     /// Keeps the song that has just begun for the list of played ones.
     pub fn remember_played(&mut self) {

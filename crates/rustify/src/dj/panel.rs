@@ -202,7 +202,7 @@ impl Desk {
         let w = if flat { 392f32 } else { 412. }.min((screen.width() - 2. * margin).max(1.));
         let empty = self.dj.thread.is_empty();
         let refill = self.dj.job.as_ref().is_some_and(|job| job.append);
-        let laid = self.dj.thread.lay_out(&mut Ui::new(ctx, layer, id, screen), w - 2. * PAD, refill);
+        let laid = self.dj.thread.lay_out(&mut Ui::new(ctx, layer, id, screen), w - 2. * PAD, refill, !self.dj.set.songs.is_empty());
         let want = if empty { HELLO } else { laid.height.max(HELLO) };
         let speaking = self.dj_speaks();
         for (key, now) in [("tall", want), ("talk", laid.height), ("hello", empty as u8 as f32), ("more", self.dj.more as u8 as f32)] {
@@ -297,7 +297,10 @@ impl Desk {
                 n.label(tr("DJ X here. What can I play for you?"));
             }
         }
-        self.dj.thread.draw(&mut ui, view, &laid, talk, corner);
+        let offer = if self.dj.set.kept.is_some() { (tr("Open playlist"), Icon::NoteList) } else { (tr("Save as playlist"), Icon::Plus) };
+        if self.dj.thread.draw(&mut ui, view, &laid, talk, corner, offer, self.dj.set.since) {
+            self.dj_save(ui.ctx)
+        }
         // The mark of the greeting goes to the top when the talk begins, and comes back after it.
         let (big, small) = (vec2(view.center().x, view.top() + 44.), vec2(target.left() + PAD + 15., target.top() + HEAD * 0.5));
         let (mut at, mut size) = (small.lerp(big, hello), lerp(MARK.1, MARK.0.min(view.height() * 0.55), hello));

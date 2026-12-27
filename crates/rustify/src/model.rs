@@ -83,7 +83,7 @@ impl Route {
         Self::link(&s.uri).filter(|r| matches!(r, Self::Genre(_) | Self::Section(_)))
     }
     pub fn link(raw: &str) -> Option<Self> {
-        const KINDS: [&str; 14] = ["author", "track", "playlist", "artist", "album", "episode", "show", "collection", "audiobook", "chapter", "user", "genre", "page", "section"];
+        const KINDS: [&str; 15] = ["author", "prerelease", "track", "playlist", "artist", "album", "episode", "show", "collection", "audiobook", "chapter", "user", "genre", "page", "section"];
         let raw = raw.trim();
         let uri = if let Some(link) = raw.strip_prefix("https://open.spotify.com/") {
             // A language or the word "embed" may come first.
@@ -125,7 +125,7 @@ impl Route {
             ("artist", Some("discography")) => Self::Records(artist()),
             ("audiobook", _) => Self::item(&format!("spotify:show:{id}")),
             ("chapter", _) => Self::item(&format!("spotify:episode:{id}")),
-            ("track" | "playlist" | "artist" | "album" | "episode" | "show" | "collection", _) => Self::item(&format!("spotify:{k}:{id}")),
+            ("track" | "playlist" | "artist" | "album" | "episode" | "show" | "collection" | "prerelease", _) => Self::item(&format!("spotify:{k}:{id}")),
             _ => return None,
         })
     }
@@ -159,6 +159,8 @@ pub enum Page {
     Artist(ArtistPage),
     Show(ShowPage, Vec<Track>),
     Episode(podcast::Episode),
+    /// A record that is not out yet.
+    Coming(rustify_core::prerelease::Announced),
     Track(Track),
     Recent(RecentsPage),
     Files(Vec<Track>),
@@ -224,6 +226,7 @@ impl Page {
             Self::Artist(p) => p.color,
             Self::Show(p, _) => p.show.color,
             Self::Episode(e) => e.color,
+            Self::Coming(a) => a.color,
             Self::Track(t) => t.color,
             Self::Genre(g) => g.color,
             _ => None,
@@ -360,6 +363,7 @@ pub enum Pane {
     Connect,
     AudioOutput,
     Details,
+    Friends,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Transition {
@@ -599,10 +603,12 @@ pub enum PlaylistSort {
     Key,
     /// In how many of the listener's other playlists it is.
     Lists,
+    Stars,
+    Tags,
 }
 impl PlaylistSort {
     pub fn default_desc(self) -> bool {
-        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released | Self::Lists)
+        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released | Self::Lists | Self::Stars | Self::Tags)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -688,6 +694,8 @@ pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
         PlaylistSort::Tempo => tr("BPM"),
         PlaylistSort::Key => tr("Key"),
         PlaylistSort::Lists => tr("Playlists"),
+        PlaylistSort::Stars => tr("Your stars"),
+        PlaylistSort::Tags => tr("Your tags"),
     }
 }
 #[test]
@@ -744,7 +752,7 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
                 };
             }
             // Nobody knows them from the song alone, see [`Desk::song_order`].
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => std::cmp::Ordering::Equal,
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => std::cmp::Ordering::Equal,
         };
         if desc {
             cmp.reverse()
@@ -873,6 +881,20 @@ pub struct Extras {
     pub plain_shuffle: bool,
     /// Songs heard within this many days come last, or not at all. 0 for all of them.
     pub spare_days: u32,
+    /// The kinds of songs that are passed over, as [`rustify_player::Kinds`], and whether also in the listener's
+    /// own playlists.
+    pub skip_kinds: u16,
+    pub skip_own: bool,
+    /// Artists that make their music with AI are left out, except for these.
+    pub hide_ai: bool,
+    #[serde(default)]
+    pub ai_allowed: Vec<String>,
+    /// What is heard is passed on to these.
+    pub listenbrainz: bool,
+    pub lastfm: bool,
+    /// The records that were saved before they came out, for a word on that day.
+    #[serde(default)]
+    pub pre_saved: Vec<coming::Waiting>,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
@@ -888,6 +910,18 @@ pub struct Extras {
     pub wave_bar: bool,
     /// Home has no shelves with what was played in earlier years, and with birthdays of albums.
     pub no_past: bool,
+    /// Filters that were kept.
+    #[serde(default, deserialize_with = "rules::known")]
+    pub filters: Vec<focus::Saved>,
+    /// Playlists that fill themselves.
+    #[serde(default, deserialize_with = "rules::known")]
+    pub smart: Vec<smart::Smart>,
+    /// The listener's notes on single songs, by the address of the playlist.
+    pub row_notes: HashMap<String, Vec<notes::Note>>,
+    /// What DJ was asked for, by the address of the playlist that was made of it.
+    pub prompts: HashMap<String, prompted::Prompted>,
+    /// Nothing is recommended below the listener's playlists.
+    pub no_suggestions: bool,
     /// A song that was paused for long goes on where it was, not from the start of its line.
     pub goes_on_exactly: bool,
     /// A song that is asked for does not wait for the next bar.
@@ -941,6 +975,8 @@ pub struct Extras {
     pub blocked_artists: Vec<String>,
     /// All songs are played at the same loudness.
     pub even_out: bool,
+    /// A speaker in the network was played on once.
+    pub cast_used: bool,
     pub eq_enabled: bool,
     #[serde(default = "flat_eq")]
     pub eq_gains: [f32; EQ_BANDS],
@@ -1146,6 +1182,11 @@ pub struct View {
     pub queue_top: f32,
     /// When rows were last apart for something that is dragged between them.
     pub rows_part: f64,
+    pub suggest: suggest::Suggest,
+    pub note_gone: Option<notes::Gone>,
+    pub prompts: prompted::Prompts,
+    /// The gap between two rows that songs are held over, where it can tell how they would sound there.
+    pub magnet: Option<magnet::Magnet>,
     /// The plate with what is dragged as it was drawn last, and what that would lie on where it was taken from.
     pub plate: Option<landing::Plate>,
     pub drag_home: Option<(u64, Rect)>,
@@ -1234,6 +1275,9 @@ pub struct View {
     pub local_filter: String,
     pub meter: stats::Meter,
     pub facts: columns::Facts,
+    pub stars: stars::Stars,
+    pub focus: focus::State,
+    pub smart: smart::State,
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,
@@ -1241,6 +1285,11 @@ pub struct View {
     pub journey: journey::Journey,
     pub stretch: stretch::Stretch,
     pub fresh: fresh::Record,
+    /// Which songs the player passes over.
+    pub skips: skips::Told,
+    pub ai: ai_music::AiMusic,
+    pub friends: friends::Friends,
+    pub coming: coming::Coming,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,
     /// What was cleared in it, while it goes out of sight.
@@ -1342,6 +1391,7 @@ pub struct View {
     pub outputs: Option<Vec<(String, String)>>,
     /// Why an output is shared that was wanted alone, once it was said.
     pub refused: Option<rustify_player::Refusal>,
+    pub cast: cast::Cast,
     pub fullscreen: bool,
     /// Whether the window has the whole screen already. It gets there after `fullscreen` was asked for.
     pub whole_screen: bool,
@@ -1465,6 +1515,8 @@ pub struct View {
     pub tables: tables::Tables,
     /// The server for other programs.
     pub api: api::Api,
+    /// What tells ListenBrainz and Last.fm about songs.
+    pub scrobble: scrobble::Scrobbler,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
     pub like_waits: Option<(Track, bool, bool)>,
     pub like_told: Option<Track>,

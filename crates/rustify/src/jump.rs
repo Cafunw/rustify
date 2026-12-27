@@ -79,6 +79,7 @@ impl Desk {
             // A word that is looked for or a mood hides it.
             to.opened = true;
             self.forget_find();
+            self.forget_focus();
             (self.v.apple.loved, self.v.moods.on) = (false, None)
         } else {
             self.v.jump.to = None;

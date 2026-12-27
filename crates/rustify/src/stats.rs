@@ -21,6 +21,11 @@ const RESTS: Duration = Duration::from_secs(30);
 const GAP: Duration = Duration::from_secs(10);
 /// Less than this is only somebody who looks for a song.
 const LEAST: Duration = Duration::from_secs(2);
+/// ListenBrainz and Last.fm have a rule of their own: half of a song, or this much of a long one, and nothing that is
+/// not longer than 30 seconds. They hear that a song has begun once nobody is likely to skip it.
+const FAR: Duration = Duration::from_secs(240);
+const SHORT: u64 = 30_000;
+const SETTLED: Duration = Duration::from_secs(3);
 
 /// A line of the file: a piece of a song that was heard at one time.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -43,7 +48,7 @@ pub struct Piece {
     pub speech: bool,
 }
 impl Piece {
-    fn of(t: &Track) -> Self {
+    pub fn of(t: &Track) -> Self {
         Self {
             uri: t.uri.clone(),
             title: t.title.clone(),
@@ -55,7 +60,7 @@ impl Piece {
             ..Default::default()
         }
     }
-    fn track(&self, plays: u64) -> Track {
+    pub fn track(&self, plays: u64) -> Track {
         let source = |url: &String| ImageSource { url: url.clone(), width: None, height: None };
         Track {
             uri: self.uri.clone(),
@@ -75,13 +80,17 @@ impl Piece {
 /// The song that plays, as far as it was heard.
 struct Run {
     piece: Piece,
+    /// When the song began. The time in the piece is that of its next line in the file.
+    began: u64,
     generation: u64,
     heard: Duration,
     /// How much of that is in the file already.
     written: Duration,
     played: bool,
-    /// Others know that it counts as played.
+    /// Others know that it counts as played, that it has begun, and that it was heard far enough for them.
     told: bool,
+    named: bool,
+    far: bool,
     /// Whether it sounded at the last look at it, when that was, where it was then, and when it sounded last.
     on: bool,
     seen: Instant,
@@ -168,12 +177,15 @@ pub struct Meter {
     pub own: columns::Own,
     /// The song that counts as played since the last look.
     pub counted: Option<Piece>,
+    /// The same for ListenBrainz and Last.fm: the song that has begun, and the one that was heard far enough.
+    pub begun: Option<Piece>,
+    pub through: Option<Piece>,
 }
 impl Default for Meter {
     fn default() -> Self {
         // Tests play songs too.
         let file = (!cfg!(test)).then(|| rustify_core::user_data::data_dir().join("listening.jsonl"));
-        Self { file, run: None, lines: 0, own: Default::default(), counted: None }
+        Self { file, run: None, lines: 0, own: Default::default(), counted: None, begun: None, through: None }
     }
 }
 impl Meter {
@@ -196,6 +208,8 @@ impl Meter {
                 begun = if song.is_some() && on { gone.min(Duration::from_millis(a.position_ms)) } else { Duration::ZERO };
                 r.add((gone - begun).min(Duration::from_millis(r.piece.len.saturating_sub(r.position))))
             }
+            // It no longer plays.
+            r.named = true;
             self.tell();
             self.write();
             self.run = None
@@ -203,7 +217,7 @@ impl Meter {
         let Some(t) = song else { return };
         if self.run.is_none() && on {
             let piece = Piece { at, ..Piece::of(t) };
-            let mut r = Run { piece, generation: a.playback_generation, heard: Duration::ZERO, written: Duration::ZERO, played: false, told: false, on: false, seen: now, position: a.position_ms, rested: now };
+            let mut r = Run { piece, began: at, generation: a.playback_generation, heard: Duration::ZERO, written: Duration::ZERO, played: false, told: false, named: false, far: false, on: false, seen: now, position: a.position_ms, rested: now };
             r.add(begun);
             self.run = Some(r)
         }
@@ -228,9 +242,24 @@ impl Meter {
         }
     }
     fn tell(&mut self) {
-        if let Some(r) = self.run.as_mut().filter(|r| r.played && !r.told) {
+        let Some(r) = self.run.as_mut() else { return };
+        if r.played && !r.told {
             r.told = true;
             self.counted = Some(r.piece.clone())
+        }
+        if r.piece.speech {
+            return;
+        }
+        let since = |r: &Run| Some(Piece { at: r.began, ..r.piece.clone() });
+        if !r.named && r.heard >= SETTLED {
+            r.named = true;
+            self.begun = since(r)
+        }
+        // A file may not say how long it is.
+        let far = if r.piece.len == 0 { FAR } else { FAR.min(Duration::from_millis(r.piece.len / 2)) };
+        if !r.far && r.heard >= far && (r.piece.len == 0 || r.piece.len > SHORT) {
+            r.far = true;
+            self.through = since(r)
         }
     }
     /// Writes down what was heard since the last time.
@@ -252,7 +281,7 @@ impl Meter {
         // It is tried again with the next piece.
         if add().is_some() {
             r.written = r.heard;
-            self.own.add(&r.piece.uri, r.piece.play, self.lines);
+            self.own.add(&r.piece.uri, r.piece.play, r.piece.day, self.lines);
             r.piece.play = false;
             self.lines += 1
         }
@@ -270,7 +299,8 @@ impl Meter {
             for p in pieces(file) {
                 own.1 = Some(own.1.map_or(p.day, |d| d.min(p.day)));
                 if p.play {
-                    *own.0.entry(columns::mark(&p.uri)).or_default() += 1
+                    let song: &mut (u32, i64) = own.0.entry(columns::mark(&p.uri)).or_default();
+                    *song = (song.0 + 1, song.1.max(p.day))
                 }
             }
             own
@@ -445,6 +475,17 @@ pub fn songs_back_then(file: Option<PathBuf>, today: i64) -> Option<(i64, Vec<Tr
 fn read(file: Option<PathBuf>, today: i64) -> Sums {
     sums(pieces(file), today)
 }
+/// All songs that were played, the last one first. The day that it was added is the one when it was heard first.
+pub fn heard(file: Option<PathBuf>) -> Vec<Track> {
+    let mut songs: HashMap<String, (u64, Piece)> = HashMap::new();
+    for p in pieces(file).filter(|p| p.play && !p.speech) {
+        let first = songs.get(&p.uri).map_or(p.at, |s| s.0);
+        songs.insert(p.uri.clone(), (first, p));
+    }
+    let mut all: Vec<_> = songs.into_values().collect();
+    all.sort_by_key(|s| std::cmp::Reverse(s.1.at));
+    all.into_iter().map(|(first, p)| Track { playcount: None, added_at: session::iso(first * 1000), ..p.track(0) }).collect()
+}
 /// The lines of the file.
 fn pieces(file: Option<PathBuf>) -> impl Iterator<Item = Piece> {
     let lines = file.and_then(|f| std::fs::File::open(f).ok()).map(|f| std::io::BufReader::new(f).split(b'\n'));
@@ -530,6 +571,7 @@ impl Desk {
     pub fn count_listening(&mut self) {
         self.keep_place();
         self.v.meter.follow(&self.local, Instant::now(), session::now_ms() / 1000);
+        self.send_plays();
         self.know_songs();
         let open = |r: Option<&Route>| r == Some(&Route::Stats);
         if self.v.stats.data.is_some() && !open(Some(&self.route)) && !open(self.v.prev_route.as_ref()) {
@@ -839,10 +881,28 @@ mod tests {
     }
 
     #[test]
+    fn what_was_heard_is_a_list_of_songs() {
+        let file = std::env::temp_dir().join(format!("rustify-heard-{}.jsonl", std::process::id()));
+        let at = |at: u64, p: Piece| serde_json::to_string(&Piece { at, ..p }).unwrap();
+        let lines = [
+            at(100, song("a", "x", 0, 9, true)),
+            at(200, song("b", "x", 0, 9, true)),
+            at(300, song("c", "x", 0, 9, false)),
+            at(400, Piece { speech: true, ..song("d", "x", 0, 9, true) }),
+            at(500, song("a", "x", 0, 9, true)),
+        ];
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let all = heard(Some(file.clone()));
+        _ = std::fs::remove_file(file);
+        assert_eq!(all.iter().map(|t| t.uri.as_str()).collect::<Vec<_>>(), ["a", "b"], "the last one first, each once");
+        assert_eq!(parse_iso_seconds(&all[0].added_at), Some(100), "when it was heard first");
+        assert!(heard(None).is_empty())
+    }
+    #[test]
     fn a_song_counts_once_it_was_heard_for_a_while() {
         let dir = std::env::temp_dir().join(format!("rustify-stats-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
-        let mut m = Meter { file: Some(dir.join("listening.jsonl")), run: None, lines: 0, own: Default::default(), counted: None };
+        let mut m = Meter { file: Some(dir.join("listening.jsonl")), ..Default::default() };
         let start = Instant::now();
         let mut a = PlayerState { now_playing: Some(Piece { uri: "a".into(), title: "A".into(), len: 180_000, ..Default::default() }.track(0)), playing: true, playback_generation: 1, ..Default::default() };
         let mut now = 0;
@@ -903,8 +963,37 @@ mod tests {
         _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
+    fn half_of_a_song_or_four_minutes_of_it_are_passed_on() {
+        let dir = std::env::temp_dir().join(format!("rustify-far-{}", std::process::id()));
+        let mut m = Meter { file: Some(dir.join("listening.jsonl")), ..Default::default() };
+        let (start, first) = (Instant::now(), 1_800_000_000);
+        let mut second = 0;
+        let mut plays = |uri: &str, minutes: f64, speech: bool, on: u64, seconds: u64| {
+            let song = Piece { uri: uri.into(), title: uri.into(), len: (minutes * 60_000.) as u64, ..Default::default() }.track(0);
+            let song = Track { uri: if speech { format!("spotify:episode:{uri}") } else { song.uri.clone() }, ..song };
+            let a = PlayerState { now_playing: Some(song), playing: true, paused: on == 0, playback_generation: uri.len() as u64, ..Default::default() };
+            for _ in 0..seconds {
+                m.follow(&a, start + Duration::from_secs(second), first + second);
+                second += 1
+            }
+            (m.begun.take().map(|p| (p.uri, p.at - first)), m.through.take().map(|p| (p.uri, p.at - first)))
+        };
+        let some = |uri: &str, at| Some((uri.to_owned(), at));
+        assert_eq!(plays("a", 4., false, 1, 100), (some("a", 0), None));
+        // The time is that of its start, also when it was paused for long.
+        assert_eq!(plays("a", 4., false, 0, 1000), (None, None));
+        assert_eq!(plays("a", 4., false, 1, 30), (None, some("a", 0)));
+        assert_eq!(plays("a", 4., false, 1, 100), (None, None), "once");
+        assert_eq!(plays("bb", 30., false, 1, 230), (some("bb", 1230), None));
+        assert_eq!(plays("bb", 30., false, 1, 20), (None, some("bb", 1230)), "four minutes of a long one");
+        assert_eq!(plays("ccc", 0.5, false, 1, 28), (some("ccc", 1480), None), "too short");
+        assert_eq!(plays("dddd", 3., false, 1, 2), (None, None), "skipped at once");
+        assert_eq!(plays("eeeee", 3., true, 1, 170), (None, None), "a podcast");
+        _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
     fn what_is_heard_once_more_after_a_pause_does_not_count_twice() {
-        let mut m = Meter { file: Some(std::env::temp_dir().join("rustify-never-written.jsonl")), run: None, lines: 0, own: Default::default(), counted: None };
+        let mut m = Meter { file: Some(std::env::temp_dir().join("rustify-never-written.jsonl")), ..Default::default() };
         let start = Instant::now();
         let mut a = PlayerState { now_playing: Some(Piece { uri: "a".into(), len: 180_000, ..Default::default() }.track(0)), playing: true, playback_generation: 1, position_ms: 60_000, ..Default::default() };
         let mut look = |a: &PlayerState, ms: u64| {

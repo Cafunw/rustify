@@ -609,7 +609,7 @@ impl Desk {
         let format_line = (self.audio.stream_format.is_some()
             && t.narration.is_none()
             && self.audio.now_playing.as_ref().is_some_and(|n| n.uri == t.uri))
-        .then(|| quality_line(&self.audio.format_label))
+        .then(|| self.cast_line().or_else(|| quality_line(&self.audio.format_label)))
         .flatten();
         let three = (format_line.is_some() || old_format.is_some()) && a.height() >= size * 3.05;
         fn name(t: &Track) -> &str {
@@ -919,6 +919,7 @@ impl Desk {
         self.v.pane = if self.v.pane == pane { Pane::None } else { pane };
         match self.v.pane {
             Pane::Connect => self.connect.refresh(),
+            Pane::Friends => self.v.friends.open(),
             // The Apple Music version has no button to look for new ones, and does so each time.
             Pane::AudioOutput if css::apple() || self.v.outputs.is_none() => self.jobs.outputs(),
             // This version has no button to ask for lyrics once more, so opening them does.
@@ -1033,7 +1034,7 @@ impl Desk {
                     }
                 }
             }
-            for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Volume, "Audio output", Pane::AudioOutput)] {
+            for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Volume, "Audio output", Pane::AudioOutput), (Icon::Friends, "Friend activity", Pane::Friends)] {
                 // In the Spotify version the edge of the window opens the song.
                 if pane == Pane::Details && css::spotify() {
                     continue;
@@ -1114,7 +1115,7 @@ impl Desk {
             (self.v.player_at_once, self.v.player_rests) = (true, 0)
         }
     }
-    /// The column on the right: queue, lyrics, song details, devices, audio output.
+    /// The column on the right: queue, lyrics, song details, devices, audio output, friends.
     pub fn inspector(&mut self, ui: &mut Ui) {
         ui.spacing = 12.;
         let pane = self.v.last_pane;
@@ -1133,7 +1134,12 @@ impl Desk {
                 self.v.pane = tabs[n]
             }
         } else {
-            text(ui, sub(a, 4., 0., w, 36.), if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") }, 17., Weight::Bold, WHITE)
+            let title = match pane {
+                Pane::Connect => tr("Devices"),
+                Pane::Friends => tr("Friend activity"),
+                _ => tr("Audio output"),
+            };
+            text(ui, sub(a, 4., 0., w, 36.), title, 17., Weight::Bold, WHITE)
         }
         if icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
             self.v.pane = Pane::None
@@ -1143,6 +1149,7 @@ impl Desk {
             Pane::Details => self.details(ui),
             Pane::Connect => self.connect_pane(ui),
             Pane::AudioOutput => self.devices(ui),
+            Pane::Friends => self.friends(ui),
             _ => match self.audio.now_playing.clone() {
                 Some(t) => self.verse(ui, ui.available(), &t, self.audio.position_ms, false),
                 None => {
@@ -1466,6 +1473,7 @@ impl Desk {
         if !context.is_empty() {
             self.queue_group(ui, "queue-context", &label, &mut context, None);
         }
+        self.queue_skipped(ui);
         if !after.is_empty() {
             self.queue_more(ui);
             let after_what = tf("After {label}", &[("label", &audio.context_label)]);

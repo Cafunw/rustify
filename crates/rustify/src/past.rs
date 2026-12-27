@@ -64,13 +64,15 @@ impl Desk {
         Id::new("earlier-queues")
     }
     /// The number of what was done last and can be taken back: an edit, a cleared queue, one that was replaced, a
-    /// jump or another length.
+    /// jump, another length, stars, a note or a request that was taken off its playlist.
     pub fn last_deed(&self) -> Option<u64> {
         let (e, a) = (&self.v.earlier, &self.local);
         let here = self.remote_target().is_none();
         let queue = e.queues.last().filter(|(_, id)| here && a.past.iter().any(|p| p.id == *id && p.at.elapsed() < RECENT));
         let jump = e.jump.as_ref().filter(|j| here && j.1.generation == a.playback_generation && j.2.elapsed() < RECENT);
-        [self.v.undos.last().map(|u| u.0), self.v.queue_cleared.map(|c| c.0), queue.map(|q| q.0), jump.map(|j| j.0), self.length_deed()].into_iter().flatten().max()
+        let kept = [self.v.note_gone.as_ref().map(|g| g.number), self.v.prompts.gone(), self.v.stars.given()];
+        let played = [self.v.queue_cleared.map(|c| c.0), queue.map(|q| q.0), jump.map(|j| j.0), self.length_deed()];
+        self.v.undos.last().map(|u| u.0).into_iter().chain(kept.into_iter().chain(played).flatten()).max()
     }
     /// Brings back the queue or the place in the song that `number` stands for, or, without one, if that was the last
     /// thing done.

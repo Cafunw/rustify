@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const PATIENCE: Duration = Duration::from_secs(40);
 
 /// The answer, or `None` when it failed or did not come in time.
-async fn in_time<T, E>(work: impl Future<Output = Result<T, E>>) -> Option<T> {
+pub async fn in_time<T, E>(work: impl Future<Output = Result<T, E>>) -> Option<T> {
     tokio::time::timeout(PATIENCE, work).await.ok()?.ok()
 }
 
@@ -53,6 +53,7 @@ pub enum Event {
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),
     Scanned(bool),
+    OwnFiles(own_files::News),
     /// The songs of these folders and files are off the list.
     Forgotten(Vec<String>),
     Cache(Option<u64>),
@@ -94,6 +95,13 @@ pub enum Event {
     BackupTo(String),
     Backup(backup::News),
     Care(care::News),
+    /// The artists that make their music with AI, or `None` when they could not be loaded.
+    AiList(Option<ai_music::List>),
+    /// What is known by now of the records that are waited for.
+    Announced(Vec<rustify_core::prerelease::Announced>),
+    /// The friends with their last songs, or why nobody knows them.
+    Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
+    Cast(cast::News),
     Journey(journey::News),
     /// Which places of a song sound alike, if somebody could look through it.
     Places(String, Option<Arc<rustify_player::Places>>),
@@ -322,6 +330,7 @@ impl Jobs {
                     Page::Show(p, tracks)
                 }
                 Some("episode") => Page::Episode(podcast::load_episode(&pf, u).await?),
+                Some("prerelease") => Page::Coming(rustify_core::prerelease::load_announced(api, u).await?),
                 Some("track") => Page::Track(load_track(&pf, u).await?),
                 Some("collection") if u == LIKED => {
                     Page::List(load_liked_songs_for(&sp, api, user).await?)
@@ -470,6 +479,7 @@ impl Jobs {
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
                 let _ = tx.send(mixer::Loaded::Tempos(Some(lab::fixture::tempos(&uris))));
+                let _ = tx.send(mixer::Loaded::Asked);
                 return;
             }
             // What has arrived stays, also when a later request of a long list fails.
@@ -481,6 +491,7 @@ impl Jobs {
                     break;
                 }
             }
+            let _ = tx.send(mixer::Loaded::Asked);
         });
     }
     pub fn grid(&self, uri: String, tx: mpsc::Sender<mixer::Loaded>) {

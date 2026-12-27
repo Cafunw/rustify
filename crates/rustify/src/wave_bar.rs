@@ -29,7 +29,7 @@ pub struct News(String, Result<Shape, bool>);
 
 enum Known {
     /// The work on it ends when this is dropped.
-    Asked(Arc<()>),
+    Asked(#[allow(dead_code)] Arc<()>),
     Is(Shape),
     /// Since when, and whether Spotify has said that there is none.
     Missing(f64, bool),

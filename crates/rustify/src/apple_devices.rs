@@ -42,6 +42,7 @@ impl Desk {
             para(ui, tr("Output unavailable. Choose a connected device."))
         }
         let mut change = None;
+        let away = self.is_cast();
         let room = self.exclusive_switch(ui);
         ScrollArea::new().id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
             ui.spacing = 8.;
@@ -59,7 +60,7 @@ impl Desk {
             let first = places[places.len() - 1];
             let seen = ui.opacity;
             for ((id, name), b) in rows.into_iter().zip(places) {
-                let on = self.extra.output.as_ref() == id;
+                let on = self.extra.output.as_ref() == id && !away;
                 ui.opacity = seen * if b != first { passed(b, first) } else { 1. };
                 let (r, h) = hit(ui, id, b, name);
                 let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SMOOTH).clamp(0., 1.);
@@ -72,7 +73,8 @@ impl Desk {
                     change = Some(id.cloned())
                 }
             }
-            ui.opacity = seen
+            ui.opacity = seen;
+            self.cast_rows(ui)
         });
         if let Some(output) = change {
             self.pick_output(output)

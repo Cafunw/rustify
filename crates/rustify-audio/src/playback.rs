@@ -1,4 +1,5 @@
 use crate::alike::Leap;
+use crate::away;
 use crate::exclusive::{self, Exclusive};
 use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
 use crate::leap::Leaper;
@@ -943,6 +944,7 @@ pub(crate) enum Output {
     /// The name of a device that is made up, and whether it was chosen or is the one of the system.
     #[cfg(any(test, feature = "lab"))]
     Silent(String, bool),
+    Away,
     #[cfg(target_os = "linux")]
     Server(pulseaudio::Client, Option<String>),
     #[cfg(windows)]
@@ -954,6 +956,7 @@ pub(crate) enum Output {
 enum Stream {
     #[cfg(any(test, feature = "lab"))]
     Silent { _stream: Arc<()>, on: String, chosen: bool },
+    Away { _stream: Arc<()> },
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     #[cfg(windows)]
@@ -970,6 +973,11 @@ impl Output {
     /// The output for music of `rate`, and whether it is ours alone where that was asked for. If it cannot be, it is
     /// shared with other programs like any other.
     fn find(id: Option<&str>, rate: u32) -> Result<(Self, Option<Exclusive>), String> {
+        if away::is_away(id) {
+            #[cfg(windows)]
+            exclusive::let_go();
+            return Ok((Self::Away, None));
+        }
         let (alone, id) = exclusive::split(id);
         #[cfg(any(test, feature = "lab"))]
         if silent() {
@@ -1034,6 +1042,7 @@ impl Output {
         match self {
             #[cfg(any(test, feature = "lab"))]
             Self::Silent(name, _) => Some(Sink { id: name.clone(), name: name.clone() }),
+            Self::Away => None,
             #[cfg(target_os = "linux")]
             Self::Server(server, sink) => pulse::sink(server, sink.as_deref()),
             #[cfg(windows)]
@@ -1047,6 +1056,7 @@ impl Output {
         match self {
             #[cfg(any(test, feature = "lab"))]
             Self::Silent(..) => (rate.max(44_100), 2),
+            Self::Away => (rate.max(44_100), 2),
             // The equalizer is made for 44.1 kHz and more.
             #[cfg(target_os = "linux")]
             Self::Server(..) => (rate.max(44_100), pulse::CHANNELS),
@@ -1084,6 +1094,23 @@ impl Output {
                     }
                 });
                 Ok(Stream::Silent { _stream: stream, on, chosen })
+            }
+            Self::Away => {
+                let stream = Arc::new(());
+                let playing = Arc::downgrade(&stream);
+                thread::spawn(move || {
+                    let mut buffer = vec![0.; rate as usize / 100 * 2];
+                    let mut next = Instant::now();
+                    while playing.strong_count() > 0 {
+                        for _ in 0..away::CLOCK.turns() {
+                            fill(&mut buffer, None);
+                        }
+                        // After the computer slept, there is nothing to make up for: the speaker tells how far it is.
+                        next = (next + away::TURN).max(Instant::now());
+                        thread::sleep(next.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
+                    }
+                });
+                Ok(Stream::Away { _stream: stream })
             }
             #[cfg(target_os = "linux")]
             Self::Server(server, sink) => {
@@ -1784,12 +1811,17 @@ impl Player {
         s.seen_handovers.swap(now, Ordering::Relaxed) != now
     }
 
+    fn stream(&self) -> &Stream {
+        let (PlayerInner::Full(FullInner { stream, .. }) | PlayerInner::Stream(StreamInner { stream, .. })) = &self.inner;
+        stream
+    }
+
     /// What takes the sound, for bug reports.
     pub fn backend(&self) -> &'static str {
-        let (PlayerInner::Full(FullInner { stream, .. }) | PlayerInner::Stream(StreamInner { stream, .. })) = &self.inner;
-        match stream {
+        match self.stream() {
             #[cfg(any(test, feature = "lab"))]
             Stream::Silent { .. } => "silent lab output",
+            Stream::Away { .. } => "a speaker in the network",
             #[cfg(target_os = "linux")]
             Stream::Server(_) => "PulseAudio protocol",
             #[cfg(windows)]
@@ -1857,16 +1889,13 @@ impl Player {
 
     /// The sound server went away, as when PipeWire restarts. Only a new player will be heard.
     pub fn is_lost(&self) -> bool {
-        let stream = match &self.inner {
-            PlayerInner::Full(f) => &f.stream,
-            PlayerInner::Stream(s) => &s.stream,
-        };
-        match stream {
+        match self.stream() {
             #[cfg(any(test, feature = "lab"))]
             Stream::Silent { on, chosen, .. } => {
                 let all = crate::outputs::pretend::all();
                 !all.contains(on) || !chosen && all.first() != Some(on)
             }
+            Stream::Away { .. } => false,
             #[cfg(target_os = "linux")]
             Stream::Server(stream) => stream.is_lost(),
             #[cfg(windows)]
@@ -1984,6 +2013,9 @@ impl Player {
     pub fn seek_ms(&self, ms: u64) -> Result<(), String> {
         // Not the frame before it, or the line of lyrics before this one would show up.
         let frames = |ms: u64, rate: u32| (ms * rate as u64).div_ceil(1000);
+        if matches!(self.stream(), Stream::Away { .. }) {
+            away::CLOCK.jumped()
+        }
         match &self.inner {
             PlayerInner::Full(f) => {
                 let total_out = f.src_frames * f.out_rate as u64 / f.src_rate as u64;

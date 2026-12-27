@@ -83,7 +83,8 @@ impl Engine {
         match (&self.player, &self.outputs.sink) {
             (Some(player), sink) => {
                 player.set_volume(self.state.volume);
-                if let Some(id) = sink.as_ref().map(|s| s.id.clone()) {
+                // That of a speaker in the network is its own, and none of a device here.
+                if let Some(id) = sink.as_ref().filter(|_| !self.is_away()).map(|s| s.id.clone()) {
                     self.keep_volume(id)
                 }
             }
