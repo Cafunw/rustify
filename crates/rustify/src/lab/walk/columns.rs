@@ -484,7 +484,15 @@ async fn the_bars_move_with_the_sound() {
         // Those of Music sink so softly that they are never far from each other.
         let far = if skin == Skin::Apple { 0.15 } else { 0.35 };
         assert!(low > 0.75 && high > 0.6 && apart > far, "{tag}: {low} {high} {apart}");
-        // A pause leaves them where they are.
+        // A pause leaves them where they are. A slow computer has come to the break by now, where there is nothing to leave.
+        w.desk().player.seek_ms(2000);
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1);
+            if w.desk().v.feel.shown[0] > 0.5 {
+                break;
+            }
+        }
         w.desk().player.send(PlayerCommand::SetPaused(true));
         tokio::time::sleep(Duration::from_millis(400)).await;
         w.wait().await;
