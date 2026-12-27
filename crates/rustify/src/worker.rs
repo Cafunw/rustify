@@ -84,6 +84,9 @@ pub enum Event {
     IgnoreChanged(String, bool, bool),
     PickedDownloadFolder(Option<String>),
     PickedCover(String, Option<String>),
+    /// The folder that the settings are saved to, and how that and loading them went.
+    BackupTo(String),
+    Backup(backup::News),
 }
 #[derive(Clone)]
 pub struct Jobs {

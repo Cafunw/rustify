@@ -150,6 +150,22 @@ pub fn pick_folder_over(owner: isize) -> Option<String> {
     .flatten()
 }
 
+/// Asks for the file with settings of another computer.
+#[cfg(windows)]
+pub fn pick_settings() -> Option<String> {
+    pick_image()
+}
+#[cfg(target_os = "macos")]
+pub fn pick_settings() -> Option<String> {
+    let script = r#"POSIX path of (choose file of type {"json"})"#;
+    let out = std::process::Command::new("osascript").args(["-e", script]).output().ok()?;
+    out.status.success().then(|| printed(&out.stdout))?
+}
+#[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn pick_settings() -> Option<String> {
+    dialog(&["--file-selection", "--file-filter=Rustify | *.json"], &["--getopenfilename", ".", "*.json"])
+}
+
 #[cfg(windows)]
 pub fn pick_image() -> Option<String> {
     std::thread::spawn(|| unsafe {

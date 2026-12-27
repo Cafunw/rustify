@@ -1970,8 +1970,10 @@ impl Desk {
     }
     pub fn tick(&mut self, ctx: &mut Context) {
         self.art.away = false;
-        if let Some(edit) = ctx.take_toast_action() {
-            self.undo(ctx, Some(edit))
+        match ctx.take_toast_action() {
+            Some(backup::UNDO) => self.take_back(),
+            Some(edit) => self.undo(ctx, Some(edit)),
+            None => {}
         }
         self.themes_tick(ctx);
         #[cfg(windows)]
@@ -2373,6 +2375,8 @@ impl Desk {
                         self.set_playlist_cover(ctx, &playlist, path.as_deref())
                     }
                 }
+                Event::BackupTo(folder) => self.save_backup(folder),
+                Event::Backup(news) => self.backup_news(ctx, news),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }

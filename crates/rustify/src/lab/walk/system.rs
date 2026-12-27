@@ -374,3 +374,86 @@ async fn the_next_song_is_told_behind_other_windows() {
         assert!(!w.desk().extra.song_notes);
     }
 }
+
+/// Everything goes into a file and comes back from it on another computer, as far as the listener wants that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn settings_move_to_another_computer() {
+    let dir = std::env::temp_dir().join(format!("rustify-move-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let css = css::default_css_path();
+    let theirs = std::fs::read(&css).ok();
+    let line = |uri: &str| format!("{{\"at\":1700000000,\"day\":19675,\"ms\":60000,\"play\":true,\"uri\":\"{uri}\",\"title\":\"A\"}}\n");
+    // Here is what the other computer has.
+    let mut w = Walk::playing(NORMAL).await;
+    w.desk().extra.offset = 700;
+    w.desk().extra.eq_gains[0] = 6.;
+    w.desk().extra.zoom = 1;
+    w.desk().extra.connect_id = "of-the-other-computer".into();
+    user_data::write_settings(&css, b":root { --accent: #ff8800; }").unwrap();
+    let there = dir.join("there.jsonl");
+    std::fs::write(&there, line("spotify:track:a") + &line("spotify:track:b") + &line("file:///secret.mp3")).unwrap();
+    w.desk().v.meter.file = Some(there);
+    w.desk().save_backup(dir.to_string_lossy().into_owned());
+    w.wait().await;
+    w.save("system-move-saved");
+    let file = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "json")).expect("a file");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("#ff8800") && text.contains("spotify:track:b") && !text.contains("secret") && !text.contains("of-the-other-computer"));
+
+    for (skin, tag) in skins() {
+        for (size, name) in [(NORMAL, "normal"), (SMALL, "small")] {
+            let mut w = Walk::playing(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            let here = dir.join(format!("{tag}-{name}.jsonl"));
+            std::fs::write(&here, line("spotify:track:a") + &line("spotify:track:mine")).unwrap();
+            w.desk().v.meter.file = Some(here.clone());
+            user_data::write_settings(&css, b"/* mine */").unwrap();
+            w.go(Route::Settings).await;
+            w.scroll_to("Load from a file", 260.).await;
+            w.save(&format!("system-move-{tag}-{name}"));
+            assert!(w.node("Undo").is_none());
+            let found = backup::Found::read(&file).unwrap_or_else(|e| panic!("{e}"));
+            let Walk { app, host, .. } = &mut w;
+            app.0.backup_news(&mut host.ctx, backup::News::Found(Ok(found)));
+            w.wait().await;
+            w.save(&format!("system-move-{tag}-{name}-choose"));
+            let [last, load] = ["Listening stats", "Load"].map(|l| w.host.ctx.access_nodes().iter().rev().find(|n| n.label == l).unwrap().rect);
+            assert!(last.bottom() < load.top(), "{tag} {name}: the buttons cover the last part");
+            w.click("Appearance and themes");
+            w.click("Load");
+            w.wait().await;
+            let d = w.desk();
+            assert_eq!((d.extra.offset, d.extra.eq_gains[0], d.extra.zoom, d.extra.skin), (700, 6., 0, Some(skin)), "{tag} {name}");
+            assert!(d.extra.connect_id != "of-the-other-computer");
+            assert_eq!(std::fs::read(&css).unwrap(), b"/* mine */", "{tag}: nobody asked for the look");
+            assert_eq!(std::fs::read_to_string(&here).unwrap().lines().count(), 3, "{tag}: a song was counted twice");
+            w.save(&format!("system-move-{tag}-{name}-loaded"));
+            w.click("Undo");
+            w.wait().await;
+            let d = w.desk();
+            assert_eq!((d.extra.offset, d.extra.eq_gains[0]), (0, 0.), "{tag} {name}");
+            let left = std::fs::read_to_string(&here).unwrap();
+            assert!(left.lines().count() == 2 && left.contains("mine"), "{tag}: {left}");
+            // The look of the other computer, and the way back.
+            let found = backup::Found::read(&file).unwrap_or_else(|e| panic!("{e}"));
+            w.desk().load_backup(found);
+            w.wait().await;
+            assert!(w.desk().extra.zoom == 1 && std::fs::read(&css).unwrap().starts_with(b":root"), "{tag}");
+            w.save(&format!("system-move-{tag}-{name}-look"));
+            w.desk().take_back();
+            w.wait().await;
+            assert!(w.desk().extra.zoom == 0 && w.desk().extra.skin == Some(skin) && std::fs::read(&css).unwrap() == b"/* mine */", "{tag}");
+        }
+    }
+    let Walk { app, host, .. } = &mut w;
+    app.0.backup_news(&mut host.ctx, backup::News::Found(backup::Found::read(&dir.join("there.jsonl"))));
+    w.wait().await;
+    w.save("system-move-wrong");
+    match theirs {
+        Some(old) => user_data::write_settings(&css, &old).unwrap(),
+        None => std::fs::remove_file(&css).unwrap(),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

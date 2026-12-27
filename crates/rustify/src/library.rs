@@ -2615,6 +2615,8 @@ impl Desk {
         self.shortcut_settings(ui, &q);
         if !searching { group(ui, tr("Other programs")); }
         self.control_settings(ui, &q);
+        if !searching { group(ui, tr("Move to another computer")); }
+        self.backup_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }
         if !searching || settings_hit_any(&q, &["About Rustify", "debug", "update", "license", "version", "bug"]) {
             if searching {

@@ -193,6 +193,8 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Canvas and Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
 - shortcuts of your choice, in Rustify and in other windows: turn on **Settings → Keyboard → Shortcuts in other windows**;
+- one file with your settings, themes, equalizer, shortcuts, mixes and listening stats for another computer: **Settings → Move to another computer**. Your login, keys and folders are not in it;
+- a note from the system with the cover when the song changes behind other windows, if you turn it on;
 - [control from other programs](#control-from-other-programs): commands, a local address for Stream Deck, OBS and scripts, and an MCP server for AI assistants;
 - Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. The button that sends a request also stops it while DJ is still thinking. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
 - [Spotify Connect (beta)](#spotify-connect-beta) for two-way playback control and device switching;

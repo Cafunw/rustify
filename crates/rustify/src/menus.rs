@@ -28,6 +28,8 @@ pub enum Menu {
     Clear,
     /// Everything that was counted for the page with the numbers.
     ClearStats,
+    /// What of a file with settings is loaded.
+    Import(Box<backup::Found>),
     Song(Box<Track>, Option<(String, String)>),
     /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
     /// Spotify has. On the page of an artist it has a bit more, and does not lead there.
@@ -124,6 +126,7 @@ impl Menu {
             Logout => "logout".into(),
             Clear => "clear".into(),
             ClearStats => "clear-stats".into(),
+            Import(_) => "import".into(),
             Whole { item, .. } => format!("whole:{}", item.uri),
             Sorting(_) => "sorting".into(),
             Columns { album, .. } => format!("columns:{album}"),
@@ -139,7 +142,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Logout | ProfileEdit { .. })
     }
 }
 
@@ -1397,7 +1400,7 @@ impl Desk {
     }
 
     fn menu_dims(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | ProfileEdit { .. });
+        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | ProfileEdit { .. });
         let w = if matches!(m, ProfileEdit { .. }) {
             448.
         } else if let Again(a) = m {
@@ -1431,6 +1434,7 @@ impl Desk {
             Edit { .. } => 200.,
             ProfileEdit { .. } => 330.,
             Delete(..) | Block(..) | Clear | ClearStats => 206.,
+            Import(found) => 146. + found.tall(),
             Again(a) => {
                 let words = ctx.layout_text(&a.told(), &TextStyle::new(14.).wrap(w - 2. * pad)).size.y;
                 let lines = again_places(ctx, a, w - 2. * pad).last().map_or(1, |b| b.3 + 1);
@@ -1804,6 +1808,14 @@ impl Desk {
                                 ClearStats => _ = self.v.meter.clear(),
                                 _ => self.jobs.cache(true),
                             }
+                            close = true
+                        }
+                    }
+                    Import(found) => {
+                        heading(ui, tr("What should be loaded?"));
+                        found.choose(ui);
+                        if buttons_if(ui, a, tr("Load"), Tone::Main, found.any(), &mut close) {
+                            self.load_backup((**found).clone());
                             close = true
                         }
                     }
@@ -2736,6 +2748,10 @@ fn again_places(ctx: &mut Context, a: &repeats::Adding, room: f32) -> Vec<(&'sta
     all.iter().enumerate().map(|(n, (l, pick))| (*l, at[n].0 + room - end(at[n].1), widths[n], at[n].1, *pick)).collect()
 }
 fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool {
+    buttons_if(ui, a, ok, tone, true, close)
+}
+/// The same, where there may be nothing to confirm yet.
+fn buttons_if(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, ready: bool, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
     if pill(
@@ -2748,7 +2764,7 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool
     ) {
         *close = true
     }
-    button(ui, "confirm", b, ok, None, 14., tone, true)
+    ui.add_enabled(ready, |ui| button(ui, "confirm", b, ok, None, 14., tone, true))
 }
 
 #[test]

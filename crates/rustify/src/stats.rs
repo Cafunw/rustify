@@ -105,6 +105,55 @@ impl Run {
         }
     }
 }
+/// Tells a line from the others: when it began, the song, and how long it was heard.
+pub type Mark = (u64, String, u64);
+fn mark(p: &Piece) -> Mark {
+    (p.at, p.uri.clone(), p.ms)
+}
+/// The file changes at one place at a time.
+static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Everything that was counted, for another computer. Files of this one stay out of it.
+pub fn pieces(file: &std::path::Path) -> Vec<Piece> {
+    let lines = std::fs::read(file).unwrap_or_default();
+    let all = lines.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice::<Piece>(l).ok());
+    all.filter(|p| p.uri.starts_with("spotify:") && !local_files::is_local_uri(&p.uri))
+        .map(|p| Piece { art: Some(p.art).filter(|a| a.starts_with("https://")).unwrap_or_default(), ..p })
+        .collect()
+}
+/// Adds what was counted on another computer, and returns what was not there before.
+pub fn merge(file: &std::path::Path, new: Vec<Piece>) -> std::io::Result<Vec<Mark>> {
+    let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let old = std::fs::read(file).unwrap_or_default();
+    let mut there: HashSet<Mark> = old.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).map(|p| mark(&p)).collect();
+    // A line that was cut off by a crash must not take the next one with it.
+    let mut text = if old.last().is_some_and(|b| *b != b'\n') { String::from("\n") } else { String::new() };
+    let mut added = Vec::new();
+    for p in new.into_iter().filter(|p| p.uri.starts_with("spotify:")) {
+        if there.insert(mark(&p)) {
+            text += &serde_json::to_string(&p)?;
+            text.push('\n');
+            added.push(mark(&p))
+        }
+    }
+    if !added.is_empty() {
+        std::fs::create_dir_all(file.parent().unwrap_or(file))?;
+        std::fs::OpenOptions::new().create(true).append(true).open(file)?.write_all(text.as_bytes())?
+    }
+    Ok(added)
+}
+/// Takes these lines out again.
+pub fn unmerge(file: &std::path::Path, added: Vec<Mark>) {
+    if added.is_empty() {
+        return;
+    }
+    let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let added: HashSet<Mark> = added.into_iter().collect();
+    let Ok(old) = std::fs::read(file) else { return };
+    let stays = |l: &&[u8]| !serde_json::from_slice(l).is_ok_and(|p| added.contains(&mark(&p)));
+    let left = old.split_inclusive(|b| *b == b'\n').filter(stays).collect::<Vec<_>>().concat();
+    let _ = rustify_core::user_data::write_settings(file, &left);
+}
 /// Counts what is heard.
 pub struct Meter {
     /// Where that is written to. Without a file nothing is counted.
@@ -175,6 +224,7 @@ impl Meter {
         let Ok(mut line) = serde_json::to_string(&r.piece) else { return };
         line.push('\n');
         let add = || {
+            let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
             std::fs::create_dir_all(file.parent()?).ok()?;
             std::fs::OpenOptions::new().create(true).append(true).open(file).ok()?.write_all(line.as_bytes()).ok()
         };
@@ -184,6 +234,10 @@ impl Meter {
             r.piece.play = false;
             self.lines += 1
         }
+    }
+    /// The file has other lines than before.
+    pub fn grew(&mut self) {
+        self.lines += 1
     }
     /// Forgets everything. What plays now is counted from here on.
     pub fn clear(&mut self) -> bool {
@@ -199,7 +253,7 @@ impl Meter {
     }
 }
 /// The day of a time in seconds since 1970, by the clock of this computer.
-fn day_of(at: u64) -> i64 {
+pub fn day_of(at: u64) -> i64 {
     (at as i64 + zone(at)).div_euclid(86_400)
 }
 /// How far that clock is from UTC, in seconds.

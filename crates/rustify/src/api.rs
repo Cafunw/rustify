@@ -547,7 +547,7 @@ fn overlay() -> Reply {
 }
 
 /// Buttons next to each other, in as many lines as they need. Returns the one that was pressed.
-fn buttons(ui: &mut Ui, all: &[(&str, Icon)]) -> Option<usize> {
+pub fn buttons(ui: &mut Ui, all: &[(&str, Icon)]) -> Option<usize> {
     let room = ui.available_width();
     let widths: Vec<f32> = all.iter().map(|b| button_width(ui, b.0, 14., 51., 0.).min(room)).collect();
     let at = flow(&widths, 8., room);

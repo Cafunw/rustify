@@ -1,0 +1,610 @@
+//! One file with everything that makes this copy of Rustify the listener's own, for another computer. Whoever
+//! loads it chooses the parts, and can take them back.
+//!
+//! What goes into the file is listed here. Everything else stays: the login, the keys of other programs, the
+//! names and addresses of devices, folders and files of this computer, and what was searched for. A number or
+//! a switch that nobody listed goes along with the settings, as it cannot hold a secret.
+use super::*;
+use crate::library::{settings_hit_any, switch};
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+/// Grows when an older version could no longer read the file.
+const FORMAT: u64 = 1;
+/// Larger files are none of these, in bytes.
+const MOST: u64 = 64 << 20;
+const MOST_CSS: usize = 1 << 20;
+/// The number of the message that takes back what was loaded. Edits count up from one.
+pub const UNDO: u64 = u64::MAX;
+/// Height of a part in the sheet.
+const PART: f32 = 42.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Settings,
+    Look,
+    Equalizer,
+    Keys,
+    Mixes,
+    Library,
+    Stats,
+}
+use Part::*;
+
+impl Part {
+    pub const ALL: [Self; 7] = [Settings, Look, Equalizer, Keys, Mixes, Library, Stats];
+    /// Its name in the file.
+    fn key(self) -> &'static str {
+        match self {
+            Settings => "settings",
+            Look => "look",
+            Equalizer => "equalizer",
+            Keys => "shortcuts",
+            Mixes => "mixes",
+            Library => "library",
+            Stats => "stats",
+        }
+    }
+    fn label(self) -> &'static str {
+        tr(match self {
+            Settings => "Settings",
+            Look => "Appearance and themes",
+            Equalizer => "Equalizer",
+            Keys => "Keyboard shortcuts",
+            Mixes => "Mixes and song keys",
+            Library => "Sort orders, blocked artists, podcast progress",
+            Stats => "Listening stats",
+        })
+    }
+    /// The fields of [`Extras`] that belong to it.
+    fn fields(self) -> &'static [&'static str] {
+        match self {
+            Settings => &[
+                "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
+                "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
+                "no_furigana", "lyric_latin",
+            ],
+            Look => &[
+                "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
+                "song_hidden", "artists_width", "spotify_panel", "side_width", "zoom", "plain", "custom_css", "shapes", "theme",
+                "theme_background", "colors", "glass", "record_grid",
+            ],
+            Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_saved", "eq_name"],
+            Keys => &["no_keys", "shortcuts", "hotkeys"],
+            Mixes => &["mixes", "transpose", "mix_effects"],
+            Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists"],
+            Stats => &[],
+        }
+    }
+    /// Whether a field goes with it, also one that came after this list.
+    fn has(self, field: &str, value: &Value) -> bool {
+        self.fields().contains(&field)
+            || self == Settings && (value.is_boolean() || value.is_number()) && !STAYS.contains(&field) && !Self::ALL.iter().any(|p| p.fields().contains(&field))
+    }
+}
+/// What stays on this computer: who the listener is and what was played, where things are here, and what lets
+/// others in.
+const STAYS: [&str; 19] = [
+    "last_volume", "history", "played", "discord_migrated", "side_open", "device_names", "output", "quality_split", "control", "control_port",
+    "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "playlist_covers", "download_dir", "custom",
+];
+/// The same for the settings of the player, all of which are among the settings.
+const PLAYER: [&str; 3] = ["auto_advance", "autoplay", "audio_cache_limit_mb"];
+
+/// Whether a name or an address means something elsewhere too, and is no file of this computer.
+fn travels(text: &str) -> bool {
+    !text.split_whitespace().any(|w| local_files::is_playable_local(w))
+}
+/// Takes out what belongs to files of this computer.
+fn scrub(v: &mut Value) {
+    match v {
+        Value::Object(all) => {
+            all.retain(|k, v| travels(k) && v.as_str().is_none_or(travels));
+            all.values_mut().for_each(scrub)
+        }
+        Value::Array(all) => {
+            all.retain(|v| v.as_str().is_none_or(travels));
+            all.iter_mut().for_each(scrub)
+        }
+        _ => (),
+    }
+}
+fn fields_of(extra: &Extras) -> Map<String, Value> {
+    match serde_json::to_value(extra) {
+        Ok(Value::Object(all)) => all,
+        _ => Map::new(),
+    }
+}
+/// The settings as they go into the file.
+fn pack(extra: &Extras, prefs: &user_data::Preferences) -> Map<String, Value> {
+    let all = fields_of(extra);
+    let mut out = Map::new();
+    for part in Part::ALL.into_iter().filter(|p| *p != Stats) {
+        let mut fields = Value::Object(all.iter().filter(|(k, v)| part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect());
+        scrub(&mut fields);
+        out.insert(part.key().into(), fields);
+    }
+    let player = serde_json::to_value(prefs).unwrap_or_default();
+    out[Settings.key()]["player"] = PLAYER.iter().map(|k| ((*k).to_owned(), player[k].clone())).collect();
+    out
+}
+/// Puts the fields of these parts into the settings. What this version does not understand is left out.
+fn unpack(extra: &mut Extras, prefs: &mut user_data::Preferences, parts: &[Part], file: &Map<String, Value>) {
+    let mut all = fields_of(extra);
+    let mut new = Vec::new();
+    for part in parts {
+        let fields = file.get(part.key()).and_then(Value::as_object).into_iter().flatten();
+        // The file may come from anybody, so only what belongs into this part is taken.
+        new.extend(fields.filter(|(k, v)| all.contains_key(*k) && part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())));
+    }
+    let read = |all: &Map<String, Value>| serde_json::from_value::<Extras>(Value::Object(all.clone())).ok();
+    let old = all.clone();
+    all.extend(new.iter().cloned());
+    if let Some(e) = read(&all) {
+        *extra = e
+    } else {
+        all = old;
+        for (k, v) in new {
+            let before = all.insert(k.clone(), v);
+            match (read(&all), before) {
+                (Some(e), _) => *extra = e,
+                (None, Some(before)) => _ = all.insert(k, before),
+                (None, None) => _ = all.remove(&k),
+            }
+        }
+    }
+    if parts.contains(&Settings) {
+        let player = &file.get(Settings.key()).unwrap_or(&Value::Null)["player"];
+        let on = |key: &str, now: bool| player[key].as_bool().unwrap_or(now);
+        prefs.auto_advance = on("auto_advance", prefs.auto_advance);
+        prefs.autoplay = on("autoplay", prefs.autoplay);
+        prefs.audio_cache_limit_mb = player["audio_cache_limit_mb"].as_u64().unwrap_or(prefs.audio_cache_limit_mb).clamp(64, 16384);
+    }
+    tidy(extra)
+}
+/// Numbers in a file that somebody wrote by hand are not always in their places.
+fn tidy(e: &mut Extras) {
+    let width = |w: f32| if w.is_finite() { w.clamp(0., 2000.) } else { 0. };
+    e.lyric_size = e.lyric_size.min(2);
+    e.offset = e.offset.clamp(-5000, 5000);
+    e.zoom = e.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
+    (e.library_width, e.side_width, e.artists_width) = (width(e.library_width), width(e.side_width), width(e.artists_width));
+    e.song_columns.iter_mut().flatten().for_each(|c| *c = if c.is_finite() { c.clamp(0., 1.) } else { 0. });
+    e.pace = e.pace.filter(|p| p.is_finite()).map(|p| p.clamp(0.5, 3.));
+    for sizes in e.shapes.values_mut() {
+        sizes.retain(|name, v| match css::SIZES.iter().find(|s| s.0 == name) {
+            Some(s) if v.is_finite() => {
+                *v = v.clamp(s.2, s.3);
+                true
+            }
+            _ => false,
+        })
+    }
+    // It becomes the name of a file.
+    e.theme = e.theme.take().filter(|id| themes::is_id(id));
+    e.validate_eq()
+}
+
+/// What a file has, and which of it is wanted.
+#[derive(Clone)]
+pub struct Found {
+    file: Arc<Map<String, Value>>,
+    pub parts: Vec<(Part, bool)>,
+}
+impl Found {
+    pub fn read(at: &Path) -> Result<Self, &'static str> {
+        const NONE: &str = "There are no Rustify settings in this file";
+        let meta = std::fs::metadata(at).map_err(|_| NONE)?;
+        if !meta.is_file() || meta.len() > MOST {
+            return Err(NONE);
+        }
+        Self::parse(&std::fs::read(at).map_err(|_| NONE)?).map_err(|new| if new { "This file is from a newer version of Rustify" } else { NONE })
+    }
+    /// An error says whether the file is too new.
+    fn parse(bytes: &[u8]) -> Result<Self, bool> {
+        let Ok(Value::Object(file)) = serde_json::from_slice(bytes) else { return Err(false) };
+        match file.get("rustify").and_then(Value::as_u64) {
+            Some(1..=FORMAT) => {}
+            Some(n) if n > FORMAT => return Err(true),
+            _ => return Err(false),
+        }
+        let there = |p: &Part| file.get(p.key()).is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty()) || v.as_array().is_some_and(|a| !a.is_empty()));
+        let parts: Vec<_> = Part::ALL.into_iter().filter(there).map(|p| (p, true)).collect();
+        if parts.is_empty() { Err(false) } else { Ok(Self { file: Arc::new(file), parts }) }
+    }
+    pub fn any(&self) -> bool {
+        self.parts.iter().any(|p| p.1)
+    }
+    /// The height of the sheet around it, without its heading and its buttons.
+    pub fn tall(&self) -> f32 {
+        self.parts.len() as f32 * PART
+    }
+    /// A switch for each part.
+    pub fn choose(&mut self, ui: &mut Ui) {
+        ui.space(4.);
+        let spacing = std::mem::take(&mut ui.spacing);
+        for (part, on) in &mut self.parts {
+            let a = row(ui, PART);
+            let label = part.label();
+            let l = clamp(ui, label, 14.5, Weight::Medium, a.width() - 64., 2);
+            ui.painter().text(vec2(a.left(), (a.center().y - l.size.y * 0.5).round()), &l, WHITE);
+            *on ^= switch(ui, sub(a, a.width() - 52., 4., 52., PART), label, *on)
+        }
+        ui.spacing = spacing
+    }
+}
+
+/// What the work with the files leads to.
+pub enum News {
+    Saved(Option<String>),
+    Found(Result<Found, &'static str>),
+    Written(Box<(Found, Written)>),
+    TakenBack,
+}
+/// What was changed in the files, to be taken back.
+#[derive(Default)]
+pub struct Written {
+    /// The style sheet as it was, if there was one.
+    css: Option<Option<Vec<u8>>>,
+    /// Color themes that were not there before, and new names of those that had to give way.
+    themes: Vec<String>,
+    renamed: HashMap<String, String>,
+    stats: Vec<stats::Mark>,
+    /// Something could not be written.
+    failed: bool,
+}
+/// The settings before something was loaded.
+pub struct Before {
+    parts: Vec<Part>,
+    fields: Map<String, Value>,
+    written: Written,
+}
+#[derive(Default)]
+pub struct Backup {
+    busy: bool,
+    before: Option<Box<Before>>,
+    /// What comes back once the files are as they were.
+    back: Option<(Vec<Part>, Map<String, Value>)>,
+}
+
+/// Everything in one file. This reads other files, so it is no work for the thread that draws.
+fn whole(mut fields: Map<String, Value>, css: &Path, stats: Option<&Path>) -> Value {
+    let look = &mut fields[Look.key()];
+    if let Some(css) = std::fs::read_to_string(css).ok().filter(|c| c.len() <= MOST_CSS && !c.trim().is_empty()) {
+        look["css"] = css.into()
+    }
+    look["themes"] = themes::own().into_iter().map(|(id, css)| (id, Value::String(css))).collect();
+    if let Some(all) = stats.map(stats::pieces).filter(|a| !a.is_empty()) {
+        fields.insert(Stats.key().into(), json!(all));
+    }
+    fields.insert("rustify".into(), FORMAT.into());
+    fields.insert("version".into(), updater::CURRENT_VERSION.into());
+    Value::Object(fields)
+}
+/// A name that is free in the folder.
+fn free_name(dir: &Path, day: i64) -> PathBuf {
+    let (y, m, d) = civil_from_days(day);
+    let name = format!("Rustify settings {y}-{m:02}-{d:02}");
+    let mut names = std::iter::once(format!("{name}.json")).chain((2..).map(|n| format!("{name} ({n}).json"))).map(|n| dir.join(n));
+    names.find(|at| !at.exists()).unwrap_or_default()
+}
+/// Writes the parts that are files of their own.
+fn write_files(found: &Found, css_at: &Path, stats_at: Option<&Path>) -> Written {
+    let mut done = Written::default();
+    let on = |part: Part| found.parts.contains(&(part, true));
+    let look = found.file.get(Look.key()).filter(|_| on(Look)).unwrap_or(&Value::Null);
+    if let Some(css) = look["css"].as_str().filter(|c| c.len() <= MOST_CSS) {
+        let old = std::fs::read(css_at).ok();
+        if old.as_deref() != Some(css.as_bytes()) {
+            match user_data::write_settings(css_at, css.as_bytes()) {
+                Ok(()) => done.css = Some(old),
+                Err(_) => done.failed = true,
+            }
+        }
+    }
+    for (id, css) in look["themes"].as_object().into_iter().flatten().filter_map(|(id, css)| Some((id, css.as_str()?))) {
+        match themes::bring(id, css) {
+            Ok(None) => {}
+            Ok(Some(name)) => {
+                if name != *id {
+                    done.renamed.insert(id.clone(), name.clone());
+                }
+                done.themes.push(name)
+            }
+            Err(()) => done.failed = true,
+        }
+    }
+    if let (Some(at), Some(Value::Array(all))) = (stats_at, found.file.get(Stats.key()).filter(|_| on(Stats))) {
+        let all = all.iter().filter_map(|p| serde_json::from_value(p.clone()).ok()).collect();
+        match stats::merge(at, all) {
+            Ok(new) => done.stats = new,
+            Err(_) => done.failed = true,
+        }
+    }
+    done
+}
+fn take_back_files(done: Written, css_at: &Path, stats_at: Option<&Path>) {
+    match done.css {
+        Some(Some(old)) => _ = user_data::write_settings(css_at, &old),
+        Some(None) => _ = std::fs::remove_file(css_at),
+        None => {}
+    }
+    done.themes.iter().for_each(|id| themes::take_back(id));
+    if let Some(at) = stats_at {
+        stats::unmerge(at, done.stats)
+    }
+}
+
+const GROUP: &str = "Move to another computer";
+
+impl Desk {
+    pub fn backup_settings(&mut self, ui: &mut Ui, q: &str) {
+        if !settings_hit_any(q, &[GROUP, "Save to a file", "Load from a file", "backup", "import", "export"]) {
+            return;
+        }
+        if !q.is_empty() {
+            library::settings_mark()
+        }
+        para(ui, tr("One file with your settings, themes, equalizer, shortcuts, mixes and listening stats. Your login, keys and folders stay here."));
+        ui.space(4.);
+        let mut all = vec![(tr("Save to a file"), Icon::Download), (tr("Load from a file"), Icon::Folder)];
+        if self.v.backup.before.is_some() {
+            all.push((tr("Undo"), Icon::Undo))
+        }
+        // The look cannot change below a transition that is being edited.
+        let free = !self.v.backup.busy && !self.editing_mix();
+        let mut pressed = None;
+        ui.add_enabled(free, |ui| {
+            pressed = api::buttons(ui, &all);
+            false
+        });
+        let j = self.jobs.clone();
+        match pressed {
+            Some(2) => self.take_back(),
+            Some(n) if self.can_pick(ui.ctx) => {
+                tokio::task::spawn_blocking(move || {
+                    let picked = if n == 0 { native::pick_folder() } else { native::pick_settings() };
+                    if let Some(at) = picked {
+                        j.send(if n == 0 { Event::BackupTo(at) } else { Event::Backup(News::Found(Found::read(Path::new(&at)))) })
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+    /// Writes everything into a file in this folder.
+    pub fn save_backup(&mut self, folder: String) {
+        if std::mem::replace(&mut self.v.backup.busy, true) {
+            return;
+        }
+        let (fields, stats, j) = (pack(&self.extra, &self.prefs), self.v.meter.file.clone(), self.jobs.clone());
+        tokio::task::spawn_blocking(move || {
+            let at = free_name(Path::new(&folder), stats::day_of(session::now_ms() / 1000));
+            let text = serde_json::to_vec_pretty(&whole(fields, &css::default_css_path(), stats.as_deref()));
+            let done = text.ok().and_then(|t| std::fs::write(&at, t).ok());
+            j.send(Event::Backup(News::Saved(done.and_then(|()| Some(at.file_name()?.to_string_lossy().into_owned())))))
+        });
+    }
+    /// Loads the parts that were chosen. Their files come first, and the settings when those are there.
+    pub fn load_backup(&mut self, found: Found) {
+        if std::mem::replace(&mut self.v.backup.busy, true) {
+            return;
+        }
+        let (stats, j) = (self.v.meter.file.clone(), self.jobs.clone());
+        tokio::task::spawn_blocking(move || {
+            let done = write_files(&found, &css::default_css_path(), stats.as_deref());
+            j.send(Event::Backup(News::Written(Box::new((found, done)))))
+        });
+    }
+    /// Puts everything back as it was before.
+    pub fn take_back(&mut self) {
+        let Some(before) = self.v.backup.before.take() else { return };
+        self.v.backup.busy = true;
+        let (stats, j) = (self.v.meter.file.clone(), self.jobs.clone());
+        let Before { parts, fields, written } = *before;
+        self.v.backup.back = Some((parts, fields));
+        tokio::task::spawn_blocking(move || {
+            take_back_files(written, &css::default_css_path(), stats.as_deref());
+            j.send(Event::Backup(News::TakenBack))
+        });
+    }
+    pub fn backup_news(&mut self, ctx: &mut Context, news: News) {
+        self.v.backup.busy = false;
+        match news {
+            News::Saved(Some(name)) => ctx.toast(Some(Icon::Check), &tf("Saved as “{name}”", &[("name", &name)])),
+            News::Saved(None) => ctx.toast(Some(Icon::Warning), tr("Couldn’t write to this folder")),
+            News::Found(Err(why)) => ctx.toast(Some(Icon::Warning), tr(why)),
+            News::Found(Ok(found)) => self.popup(ctx, menus::Menu::Import(Box::new(found))),
+            News::Written(done) => {
+                let (found, written) = *done;
+                let parts: Vec<_> = found.parts.iter().filter(|p| p.1).map(|p| p.0).collect();
+                let mut file = (*found.file).clone();
+                // A color theme whose name was taken has another one here.
+                if let Some(name) = file.get(Look.key()).and_then(|l| written.renamed.get(l["theme"].as_str()?)).cloned() {
+                    file[Look.key()]["theme"] = name.into()
+                }
+                let fields = pack(&self.extra, &self.prefs);
+                self.settle(ctx, &parts, &file);
+                let failed = written.failed;
+                self.v.backup.before = Some(Box::new(Before { parts, fields, written }));
+                if failed {
+                    ctx.toast(Some(Icon::Warning), tr("Some of it couldn’t be written"))
+                } else {
+                    ctx.toast_action(Some(Icon::Check), tr("Settings loaded"), tr("Undo"), UNDO)
+                }
+            }
+            News::TakenBack => {
+                if let Some((parts, fields)) = self.v.backup.back.take() {
+                    self.settle(ctx, &parts, &fields);
+                    ctx.close_toast(UNDO);
+                    ctx.toast(Some(Icon::Undo), tr("Your settings are back"))
+                }
+            }
+        }
+    }
+    /// Takes over the settings of these parts, and has everybody hear of it who keeps some of them.
+    fn settle(&mut self, ctx: &mut Context, parts: &[Part], file: &Map<String, Value>) {
+        let (quality, alone) = (self.extra.audio_quality, self.extra.no_connect);
+        let shared = (self.extra.discord, self.extra.discord_source);
+        unpack(&mut self.extra, &mut self.prefs, parts, file);
+        let e = &self.extra;
+        for part in parts {
+            match part {
+                Settings => {
+                    let language = e.language.unwrap_or_default();
+                    if language != i18n::current() {
+                        i18n::set(language);
+                        self.v.lang_at = ctx.time.max(0.001);
+                    }
+                    self.player.send(PlayerCommand::SkipDjSpeech(e.skip_dj_speech));
+                    self.player.send(PlayerCommand::SetPace(e.pace.unwrap_or(1.)));
+                    self.player.set_auto_advance(self.prefs.auto_advance);
+                    self.player.set_autoplay(self.prefs.autoplay);
+                    if e.audio_quality != quality {
+                        rustify_core::spclient::set_audio_quality(e.audio_quality);
+                        self.player.reload_audio()
+                    }
+                }
+                Look => {
+                    icons::set(e.icon);
+                    css::set_colors(e.colors);
+                    css::set_backdrop(e.theme_background, false)
+                }
+                Equalizer => self.player.equalizer().configure(e.eq_config()),
+                Mixes => self.player.set_transpose(e.transpose.clone()),
+                Library => {
+                    *self.jobs.show_sort.lock().unwrap_or_else(|e| e.into_inner()) = e.show_sort.clone();
+                    self.player.set_blocked_artists(e.blocked_artists.clone())
+                }
+                Stats => self.v.meter.grew(),
+                // They are looked at before every frame.
+                Keys => {}
+            }
+        }
+        if parts.contains(&Settings) {
+            if self.extra.no_connect != alone {
+                self.sync_devices(alone)
+            }
+            if (self.extra.discord, self.extra.discord_source) != shared {
+                self.discord_changed()
+            }
+            self.set_artwork(ctx, self.extra.artwork)
+        }
+        if parts.contains(&Look) {
+            self.show_skin(ctx, self.extra.skin.unwrap_or_default());
+            self.dress(ctx);
+        }
+        self.save();
+        ctx.request_repaint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_counted_elsewhere_is_added_once() {
+        let dir = std::env::temp_dir().join(format!("rustify-merge-{}", uuid::Uuid::new_v4().simple()));
+        let at = dir.join("listening.jsonl");
+        let piece = |at: u64, uri: &str| stats::Piece { at, uri: uri.into(), ms: 5000, art: "C:/covers/a.jpg".into(), ..Default::default() };
+        let new = || vec![piece(1, "spotify:track:a"), piece(2, "spotify:track:a"), piece(3, "file:///mine.mp3")];
+        assert_eq!(stats::merge(&at, new()).unwrap().len(), 2);
+        assert!(stats::merge(&at, new()).unwrap().is_empty());
+        // A crash cut the last line off.
+        let mut text = std::fs::read(&at).unwrap();
+        text.extend(b"{\"at\":9");
+        std::fs::write(&at, &text).unwrap();
+        let added = stats::merge(&at, vec![piece(4, "spotify:track:b"), piece(1, "spotify:track:a")]).unwrap();
+        assert_eq!(added, [(4, "spotify:track:b".to_owned(), 5000)]);
+        let all = stats::pieces(&at);
+        assert!(all.len() == 3 && all.iter().all(|p| p.art.is_empty()), "covers of this computer stay here");
+        stats::unmerge(&at, added);
+        assert_eq!(stats::pieces(&at).iter().map(|p| p.at).collect::<Vec<_>>(), [1, 2]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn full() -> (Extras, user_data::Preferences) {
+        let mut e = Extras { lyric_size: 2, zoom: 1, offset: 300, skin: Some(Skin::Spotify), theme: Some("night-sky".into()), ..Default::default() };
+        // Everything that is nobody else's business.
+        e.connect_id = "SECRET-connect".into();
+        e.output = Some("SECRET-output".into());
+        e.device_names.insert("SECRET-device".into(), "SECRET-name".into());
+        e.switch_eq_output(Some("SECRET-other".into()));
+        assert_eq!(e.eq_devices.len(), 1);
+        e.history = vec!["SECRET-search".into()];
+        e.hidden_recent = vec!["SECRET-hidden".into()];
+        e.download_dir = Some("C:/Users/SECRET/Music".into());
+        e.playlist_covers.insert("spotify:playlist:a".into(), "C:/SECRET/cover.jpg".into());
+        (e.control, e.control_port, e.dj_access) = (true, 4711, Some(true));
+        e.transpose.songs.insert("spotify:track:a".into(), 2);
+        e.transpose.songs.insert("spotify:local:SECRET".into(), 3);
+        e.mixes.entry("spotify:playlist:a".into()).or_default().on = true;
+        e.mixes.entry("file:///SECRET".into()).or_default().on = true;
+        e.blocked_artists = vec!["spotify:artist:x".into()];
+        e.eq_gains[0] = 4.;
+        e.hotkeys = true;
+        let p = user_data::Preferences {
+            autoplay: false,
+            last_account: "SECRET-account".into(),
+            last_track_uri: "SECRET-track".into(),
+            local_folders: vec!["C:/SECRET".into()],
+            local_files: vec!["C:/SECRET.mp3".into()],
+            ..Default::default()
+        };
+        (e, p)
+    }
+
+    #[test]
+    fn the_file_has_nothing_private() {
+        let (e, p) = full();
+        let fields = pack(&e, &p);
+        let text = serde_json::to_string(&fields).unwrap();
+        assert!(!text.contains("SECRET") && !text.contains("4711"), "{text}");
+        for key in ["control", "control_port", "dj_access", "connect_id", "output", "volume"] {
+            assert!(!text.contains(&format!("\"{key}\":")), "{key}");
+        }
+        assert!(text.contains("spotify:track:a") && text.contains("night-sky"));
+        // No field is in two parts, and none that stays is in one.
+        let listed: Vec<_> = Part::ALL.iter().flat_map(|p| p.fields()).copied().chain(STAYS).collect();
+        assert_eq!(listed.iter().collect::<HashSet<_>>().len(), listed.len());
+        // Text and lists that nobody has listed stay here.
+        assert!(!Settings.has("new_token", &json!("a")) && !Settings.has("new_list", &json!(["a"])) && Settings.has("new_switch", &json!(true)));
+        assert!(!Settings.has("control", &json!(true)) && !Settings.has("zoom", &json!(1)) && Look.has("zoom", &json!(1)));
+    }
+    #[test]
+    fn only_the_chosen_parts_come_back() {
+        let (e, p) = full();
+        let bytes = serde_json::to_vec(&whole(pack(&e, &p), Path::new("no such file"), None)).unwrap();
+        let found = Found::parse(&bytes).ok().unwrap();
+        assert_eq!(found.parts.len(), 6, "all but the numbers, which are not there");
+        let (mut mine, mut prefs) = (Extras { lyric_size: 1, connect_id: "mine".into(), output: Some("mine".into()), ..Default::default() }, user_data::Preferences::default());
+        let before = pack(&mine, &prefs);
+        unpack(&mut mine, &mut prefs, &[Settings, Equalizer], &found.file);
+        assert_eq!((mine.lyric_size, mine.offset, mine.eq_gains[0], prefs.autoplay), (2, 300, 4., false));
+        assert_eq!((mine.zoom, mine.skin, mine.hotkeys, mine.blocked_artists.len()), (0, None, false, 0));
+        assert_eq!((mine.connect_id.as_str(), mine.output.as_deref(), mine.control), ("mine", Some("mine"), false));
+        unpack(&mut mine, &mut prefs, &Part::ALL, &found.file);
+        assert_eq!((mine.zoom, mine.skin, mine.hotkeys), (1, Some(Skin::Spotify), true));
+        assert_eq!((mine.transpose.songs.len(), mine.mixes.len()), (1, 1));
+        unpack(&mut mine, &mut prefs, &Part::ALL, &before);
+        assert_eq!(pack(&mine, &prefs), before, "as it was");
+    }
+    #[test]
+    fn a_strange_file_does_no_harm() {
+        for (text, new) in [("", false), ("[]", false), ("{}", false), (r#"{"rustify": 0, "settings": {"zoom": 1}}"#, false), (r#"{"rustify": 1}"#, false), (r#"{"rustify": 2, "settings": {"eco": true}}"#, true)] {
+            assert_eq!(Found::parse(text.as_bytes()).err(), Some(new), "{text}");
+        }
+        let text = r#"{"rustify": 1,
+            "settings": {"lyric_size": 99, "offset": 1e9, "eco": true, "canvas": "yes", "connect_id": "theirs", "control": true, "output": "x", "pace": 1e300, "no_such_thing": 1, "player": {"audio_cache_limit_mb": 0, "autoplay": 3}},
+            "look": {"zoom": 100, "library_width": -5, "theme": "../../session", "shapes": {"glass": {"--radius": 1e30, "--evil": 1}}, "eq_enabled": true},
+            "equalizer": {"eq_preset": 5000}}"#;
+        let found = Found::parse(text.as_bytes()).ok().unwrap();
+        let (mut e, mut p) = (Extras::default(), user_data::Preferences::default());
+        unpack(&mut e, &mut p, &Part::ALL, &found.file);
+        assert_eq!((e.lyric_size, e.zoom, e.library_width, e.theme.as_deref(), e.eco), (2, ZOOM_STEPS, 0., None, true));
+        assert_eq!((e.connect_id.as_str(), e.control, e.output.as_deref(), e.eq_enabled), ("", false, None, false));
+        assert!(e.pace.is_none_or(|p| p <= 3.) && p.autoplay && p.audio_cache_limit_mb == 64);
+        assert_eq!(e.shapes["glass"].len(), 1);
+    }
+}
