@@ -151,7 +151,7 @@ pub struct PlayerState {
     pub audio_backend: &'static str,
     /// Whether the output is ours alone, `None` where that was not asked for.
     pub exclusive: Option<Exclusive>,
-    /// The song is the same on both sides. Its voice cannot be turned down.
+    /// The voice is to be turned down, but the song is the same on both sides.
     pub one_sided: bool,
     /// What is in the file that is playing.
     pub source: Option<Source>,
@@ -2079,7 +2079,7 @@ impl Engine {
         self.state.source = Some(source);
         self.state.audio_backend = player.backend();
         self.state.exclusive = player.exclusive();
-        self.state.one_sided = player.is_one_sided();
+        self.state.one_sided = self.voice < 1. && player.is_one_sided();
         self.state.level = self.shown_level();
         self.state.error = None;
         if let Some((at, base, uri)) = self.transfer_sync.take() {
@@ -2792,7 +2792,7 @@ impl Engine {
             }
             let finished = player.is_finished();
             // The volume of the system is a part of it.
-            let (exclusive, one_sided) = (player.exclusive(), player.is_one_sided());
+            let (exclusive, one_sided) = (player.exclusive(), self.voice < 1. && player.is_one_sided());
             if (self.state.exclusive, self.state.one_sided) != (exclusive, one_sided) {
                 (self.state.exclusive, self.state.one_sided) = (exclusive, one_sided);
                 self.publish()
