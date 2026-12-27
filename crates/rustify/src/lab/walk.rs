@@ -8726,7 +8726,7 @@ async fn themes_are_a_page() {
     assert!(css::active().accent == Some(Color::hex(0x88aaff)) && w.desk().extra.theme.as_deref() == Some("spotify-2"));
     // One for a newer Rustify changes nothing. The same file with a byte order mark is still the same.
     let file = dropped.join("ivy.css");
-    let mut drop = |w: &mut Walk, css: &str| {
+    let drop = |w: &mut Walk, css: &str| {
         std::fs::write(&file, css).unwrap();
         let Walk { app, host, .. } = w;
         app.0.add_theme(&mut host.ctx, &file);
