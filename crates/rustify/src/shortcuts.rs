@@ -419,6 +419,7 @@ impl Desk {
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
             Action::Cut => self.ask_rows(ctx, picking::RowsAct::Cut),
             Action::Paste => self.paste_here(ctx),
+            Action::Remove if self.throw_out_here(ctx) => (),
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
             Action::ShowPlaying => self.show_playing(ctx),
             Action::SingAlong => self.toggle_voice(),

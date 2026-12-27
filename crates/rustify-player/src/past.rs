@@ -64,6 +64,7 @@ struct Queue {
     similar: Vec<Track>,
     similar_next: usize,
     similar_now: Option<usize>,
+    guests: guests::Guests,
 }
 #[derive(Default)]
 pub(super) struct Kept {
@@ -92,6 +93,7 @@ impl QueueModel {
             similar: self.autoplay_tracks.clone(),
             similar_next: self.autoplay_next,
             similar_now: self.autoplay_current,
+            guests: self.guests.clone(),
         }
     }
     fn bring_back(&mut self, q: Queue) {
@@ -114,6 +116,9 @@ impl QueueModel {
         self.autoplay_tracks = q.similar;
         self.autoplay_next = q.similar_next;
         self.autoplay_current = q.similar_now;
+        self.guests = q.guests;
+        self.smart &= q.shuffle;
+        self.leave_out();
         self.cleared = None
     }
 }

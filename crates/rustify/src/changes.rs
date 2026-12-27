@@ -489,7 +489,7 @@ impl Desk {
     /// Takes back the edit with this number, or the last one, or what was played instead of it. One that is still being saved is taken back
     /// when it is.
     pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
-        if self.undo_filter(ctx, number) || self.undo_smart(ctx, number) || self.undo_stars(ctx, number) || self.undo_note(ctx, number) || self.undo_forget(ctx, number) || self.undo_clear(ctx, number) || self.undo_play(ctx, number) {
+        if self.undo_filter(ctx, number) || self.undo_smart(ctx, number) || self.undo_stars(ctx, number) || self.undo_note(ctx, number) || self.undo_forget(ctx, number) || self.undo_clear(ctx, number) || self.undo_guest(ctx, number) || self.undo_play(ctx, number) {
             return;
         }
         if self.pending.is_some() {
