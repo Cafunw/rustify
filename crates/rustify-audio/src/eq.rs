@@ -1,4 +1,5 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
+use crate::aside::{Aside, Steps};
 use crate::chain::{Live, Report};
 use crate::compare::{Ask, Compare, Listen};
 use crate::correct::{Correction, Corrector, Wanted};
@@ -164,6 +165,7 @@ pub struct EqShared {
     place: Place,
     correction: Wanted,
     ask: Ask,
+    aside: Aside,
     report: Report,
 }
 impl Default for EqShared {
@@ -182,6 +184,7 @@ impl EqShared {
             place: Place::default(),
             correction: Wanted::default(),
             ask: Ask::default(),
+            aside: Aside::default(),
             report: Report::default(),
         }
     }
@@ -226,6 +229,15 @@ impl EqShared {
     /// From -1, only the left side, to 1, only the right one.
     pub fn set_balance(&self, balance: f32) {
         self.place.set_balance(balance)
+    }
+    /// Leaves only this part of the music, from now on and for the songs after this one too, and gets there within
+    /// `over`. 1 is all of it.
+    pub fn step_aside(&self, gain: f32, over: std::time::Duration) {
+        self.aside.go(gain, over)
+    }
+    /// What is left of the music, or will be in a moment.
+    pub fn aside(&self) -> f32 {
+        self.aside.gain()
     }
 }
 
@@ -411,6 +423,7 @@ pub(crate) struct EqRuntime {
     spread: Spread,
     corrector: Corrector,
     compare: Compare,
+    aside: Steps,
     /// The least the limiter let through since the last report.
     lowest: f32,
     live: Live,
@@ -464,6 +477,7 @@ impl EqRuntime {
         let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
         let spread = Spread::new(&shared.place, fs);
         let corrector = Corrector::new(&shared.correction, fs, channels);
+        let aside = Steps::new(&shared.aside);
         let mut room = Room::new(fs, channels);
         room.begin_at(shared.place.distance());
         let mut rt = Self {
@@ -497,6 +511,7 @@ impl EqRuntime {
             spread,
             corrector,
             compare: Compare::new(fs, channels),
+            aside,
             lowest: 1.,
             live: Live::default(),
         };
@@ -508,7 +523,7 @@ impl EqRuntime {
     /// What was done to the song before it came here: its level, its key in semitones, its speed and what is left out of the
     /// voice, and the volume.
     pub(crate) fn comes_with(&mut self, [level, shift, speed, voice]: [f32; 4], volume: f32) {
-        (self.live.level, self.live.shift, self.live.speed, self.live.voice, self.live.volume) = (level, shift, speed, voice, volume)
+        (self.live.level, self.live.shift, self.live.speed, self.live.voice, self.live.volume) = (level, shift, speed, voice, volume * self.aside.now())
     }
     fn report(&mut self) {
         let db = |amp: f32| if amp == 1. { 0. } else { 20. * amp.max(1e-6).log10() };
@@ -534,6 +549,7 @@ impl EqRuntime {
         self.room.go(self.shared.place.distance());
         self.spread.follow(&self.shared.place);
         self.compare.follow(&self.shared.ask);
+        self.aside.follow(&self.shared.aside, self.fs);
         if self.corrector.follow(&self.shared.correction) {
             self.compare.changed()
         }
@@ -765,6 +781,7 @@ impl EqRuntime {
         if compares {
             self.compare.frame(frame)
         }
+        let volume = volume * self.aside.next();
         for x in frame.iter_mut() {
             *x *= volume;
             peak = peak.max(x.abs());

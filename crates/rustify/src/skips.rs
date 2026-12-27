@@ -43,6 +43,10 @@ pub struct Told {
 }
 
 impl Desk {
+    /// The name of the setting that most likely has left something out.
+    pub fn rules_setting(&self) -> &'static str {
+        tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING })
+    }
     fn skipped_kinds(&self) -> Kinds {
         Kinds(self.extra.skip_kinds)
     }
@@ -192,7 +196,7 @@ impl Desk {
         let w = ui.ctx.measure(&s, 13., Weight::Medium).x.min(a.width());
         if !self.tune_line(ui, sub(a, 0., 0., w, a.height()), pressed) && pressed {
             self.go(Route::Settings);
-            self.v.settings_query = tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING }).to_owned()
+            self.v.settings_query = self.rules_setting().to_owned()
         }
         ui.opacity = before
     }
