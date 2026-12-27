@@ -80,6 +80,8 @@ struct Run {
     /// How much of that is in the file already.
     written: Duration,
     played: bool,
+    /// Others know that it counts as played.
+    told: bool,
     /// Whether it sounded at the last look at it, when that was, where it was then, and when it sounded last.
     on: bool,
     seen: Instant,
@@ -114,12 +116,14 @@ pub struct Meter {
     lines: u64,
     /// How often each song was played, once somebody wants to know that.
     pub own: columns::Own,
+    /// The song that counts as played since the last look.
+    pub counted: Option<Piece>,
 }
 impl Default for Meter {
     fn default() -> Self {
         // Tests play songs too.
         let file = (!cfg!(test)).then(|| rustify_core::user_data::data_dir().join("listening.jsonl"));
-        Self { file, run: None, lines: 0, own: Default::default() }
+        Self { file, run: None, lines: 0, own: Default::default(), counted: None }
     }
 }
 impl Meter {
@@ -142,13 +146,14 @@ impl Meter {
                 begun = if song.is_some() && on { gone.min(Duration::from_millis(a.position_ms)) } else { Duration::ZERO };
                 r.add((gone - begun).min(Duration::from_millis(r.piece.len.saturating_sub(r.position))))
             }
+            self.tell();
             self.write();
             self.run = None
         }
         let Some(t) = song else { return };
         if self.run.is_none() && on {
             let piece = Piece { at, ..Piece::of(t) };
-            let mut r = Run { piece, generation: a.playback_generation, heard: Duration::ZERO, written: Duration::ZERO, played: false, on: false, seen: now, position: a.position_ms, rested: now };
+            let mut r = Run { piece, generation: a.playback_generation, heard: Duration::ZERO, written: Duration::ZERO, played: false, told: false, on: false, seen: now, position: a.position_ms, rested: now };
             r.add(begun);
             self.run = Some(r)
         }
@@ -161,8 +166,16 @@ impl Meter {
         if on {
             r.rested = now
         }
+        self.tell();
+        let Some(r) = &self.run else { return };
         if r.heard - r.written >= PIECE || !on && now.saturating_duration_since(r.rested) >= RESTS {
             self.write()
+        }
+    }
+    fn tell(&mut self) {
+        if let Some(r) = self.run.as_mut().filter(|r| r.played && !r.told) {
+            r.told = true;
+            self.counted = Some(r.piece.clone())
         }
     }
     /// Writes down what was heard since the last time.
@@ -409,6 +422,10 @@ fn hours(ms: u64) -> String {
 fn iso(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
     format!("{y:04}-{m:02}-{d:02}")
+}
+/// The day of today where the listener is.
+pub fn today() -> String {
+    iso(day_of(session::now_ms() / 1000))
 }
 /// The surface of a part of the page.
 fn card(ui: &mut Ui, a: Rect) {
@@ -729,7 +746,7 @@ mod tests {
     fn a_song_counts_once_it_was_heard_for_a_while() {
         let dir = std::env::temp_dir().join(format!("rustify-stats-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
-        let mut m = Meter { file: Some(dir.join("listening.jsonl")), run: None, lines: 0, own: Default::default() };
+        let mut m = Meter { file: Some(dir.join("listening.jsonl")), run: None, lines: 0, own: Default::default(), counted: None };
         let start = Instant::now();
         let mut a = PlayerState { now_playing: Some(Piece { uri: "a".into(), title: "A".into(), len: 180_000, ..Default::default() }.track(0)), playing: true, playback_generation: 1, ..Default::default() };
         let mut now = 0;
@@ -745,6 +762,8 @@ mod tests {
         plays(&mut m, &a, 40);
         a.paused = false;
         plays(&mut m, &a, 20);
+        let told = m.counted.take().expect("told as soon as it counts");
+        assert!(told.uri == "a" && (1_800_000_000..1_800_000_080).contains(&told.at), "at {}", told.at);
         // Skipped soon, and the next one at once.
         a.now_playing = Some(Piece { uri: "b".into(), title: "B".into(), len: 180_000, ..Default::default() }.track(0));
         a.playback_generation = 2;
@@ -752,6 +771,7 @@ mod tests {
         a.now_playing = Some(Piece { uri: "c".into(), title: "C".into(), len: 180_000, ..Default::default() }.track(0));
         a.playback_generation = 3;
         plays(&mut m, &a, 1);
+        assert!(m.counted.is_none());
         // The same song again.
         a.now_playing = Some(Piece { uri: "a".into(), title: "A".into(), len: 180_000, ..Default::default() }.track(0));
         for generation in [4, 5] {

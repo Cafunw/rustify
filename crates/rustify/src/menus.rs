@@ -299,6 +299,7 @@ enum Part {
     List,
     Like,
     Queue,
+    After,
     Radio,
     Artist,
     Album,
@@ -313,6 +314,7 @@ impl Part {
             Self::List => matches!(e.submenu, Some(SubKind::Pick(_))),
             Self::Like => matches!(e.action, Some(Do::Change(Change::Like(..)))),
             Self::Queue => matches!(e.action, Some(Do::Queue(false))),
+            Self::After => matches!(e.action, Some(Do::After(_))),
             Self::Radio => matches!(e.action, Some(Do::Radio(_))),
             Self::Artist => matches!(e.submenu, Some(SubKind::Artists(_))) || matches!(&e.action, Some(Do::Open(r)) if artist(r)),
             // That of an episode is its podcast.
@@ -338,6 +340,8 @@ enum Do {
     PlayTrack,
     Queue(bool),
     QueueAll(Arc<[Track]>),
+    /// Once what plays now is over.
+    After(Arc<[Track]>),
     Edit(String),
     Pin(String, bool),
     Sleep(SleepChoice),
@@ -728,6 +732,7 @@ impl Desk {
                     (Part::List, false),
                     (Part::Like, false),
                     (Part::Queue, false),
+                    (Part::After, false),
                     (Part::Radio, true),
                     (Part::Artist, false),
                     (Part::Album, false),
@@ -748,12 +753,12 @@ impl Desk {
                             list.push(entry);
                             continue;
                         }
-                        list.push(if part == Part::Share { Entry { divider, ..Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(t.uri.clone())) } } else { entry });
-                        if part == Part::Queue {
+                        if part == Part::Radio {
                             let ignored = self.v.ignored.as_ref().is_some_and(|s| s.contains(&t.uri));
                             let (icon, label) = if ignored { (Icon::Check, tr("Include in your taste profile")) } else { (Icon::Minus, tr("Exclude from your taste profile")) };
                             list.push(Entry::new(icon, label, Do::Ignore(t.uri.clone(), !ignored)))
                         }
+                        list.push(if part == Part::Share { Entry { divider, ..Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(t.uri.clone())) } } else { entry });
                     }
                 }
             }
@@ -772,6 +777,9 @@ impl Desk {
                 let artist = page.and_then(|a| a.artists.iter().find(|a| a.uri.starts_with("spotify:artist:"))).map(|a| a.uri.clone());
                 let queue = Entry::new(Icon::Queue, tr("Add to queue"), Do::Queue(false));
                 list.push(Entry { action: songs.clone().map(Do::QueueAll), ..queue });
+                if let Some(label) = self.after_entry() {
+                    list.push(Entry { action: songs.clone().map(Do::After), ..Entry::new(Icon::MusicQueue, label, Do::Shuffle) })
+                }
                 list.push(Entry { action: artist.map(Do::Radio), ..Entry::new(Icon::Music, tr("Go to artist radio"), Do::Shuffle) });
                 list.push(Entry { submenu: songs.map(SubKind::Pick), ..Entry::submenu(Icon::Plus, tr("Add to playlist"), SubKind::Sleep) }.divider());
                 list.push(if self.download.as_ref().is_some_and(|d| canonical_uri(&d.uri) == canonical_uri(u)) {
@@ -825,6 +833,9 @@ impl Desk {
                         tr("Add to queue"),
                         Do::Queue(false),
                     ));
+                }
+                if let Some(label) = self.after_entry() {
+                    list.push(Entry::new(Icon::MusicQueue, label, Do::After(Arc::from([track.clone()]))))
                 }
                 if !local && offline::can_download(&track) {
                     if self
@@ -1751,6 +1762,10 @@ impl Desk {
                         if self.v.menu_focus {
                             ui.ctx.set_focus(Some(r.id));
                             self.v.menu_focus = false;
+                            // A name that was made up goes away with the first letter of a better one.
+                            if create && !name.is_empty() {
+                                rust_glass::widgets::text_edit::select_all(ui.ctx, r.id)
+                            }
                         }
                         if !*folder && !create {
                             ui.add(
@@ -1814,7 +1829,11 @@ impl Desk {
                                     selected = Some(Do::Change(Change::Delete(u.clone())))
                                 }
                                 Block(u, n) => selected = Some(Do::Person(u.clone(), n.clone(), PersonChange::Block(true))),
-                                ClearStats => _ = self.v.meter.clear(),
+                                ClearStats => {
+                                    if self.v.meter.clear() {
+                                        self.forget_heard()
+                                    }
+                                }
                                 _ => self.jobs.cache(true),
                             }
                             close = true
@@ -2250,6 +2269,7 @@ impl Desk {
                     }
                     ctx.toast(Some(Icon::Queue), tr("Added to queue"))
                 }
+                Do::After(tracks) => self.play_after(ctx, &tracks),
                 Do::Queue(next) => {
                     if let Song(t, _) | Short(t, _) = m {
                         if self.track_blocked(&t) {

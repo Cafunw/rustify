@@ -847,6 +847,10 @@ pub struct Extras {
     pub colors: crate::css::ThemeColors,
     pub glass: glass::GlassStyle,
     pub skip_dj_speech: bool,
+    /// Shuffle is plain chance, and does not go by what was heard lately.
+    pub plain_shuffle: bool,
+    /// Songs heard within this many days come last, or not at all. 0 for all of them.
+    pub spare_days: u32,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
@@ -1164,6 +1168,13 @@ pub struct View {
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,
+    pub fresh: fresh::Record,
+    /// The queue that becomes a playlist.
+    pub queue_saving: Option<queue::Saving>,
+    /// What was cleared in it, while it goes out of sight.
+    pub queue_gone: Option<queue::Gone>,
+    /// The number that takes back what was cleared in the queue last, and the context it belongs to.
+    pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

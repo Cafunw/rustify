@@ -288,7 +288,9 @@ impl Desk {
         ScrollArea::new().id("next").content_width(w).fade(4., 12.).drag_scroll(playback::songs_held(ui.ctx)).show(ui, |ui| {
             ui.spacing = 0.;
             if let Some(song) = self.audio.now_playing.clone() {
-                side_title(ui, tr("Now playing"), 42.);
+                let line = side_title(ui, tr("Now playing"), 42.);
+                let title = ui.ctx.measure(tr("Now playing"), TEXT, Weight::Bold).x;
+                self.queue_tools(ui, line, Some(title));
                 let b = row(ui, ROW);
                 let (r, h) = hit(ui, "current", b, item_title(&song.uri, &song.title));
                 self.side_row(ui, b, &recent_item_from_track(&song), song.explicit, h, true);
@@ -730,7 +732,11 @@ impl Desk {
 /// The title of a group of rows. The first row begins 16 points under its middle.
 pub fn side_title(ui: &mut Ui, s: &str, h: f32) -> Rect {
     let a = row(ui, h);
-    let line = sub(a, ROW_PAD, h - 27., a.width() - 2. * ROW_PAD, 22.);
+    side_title_in(ui, a, s)
+}
+/// The same in a row that is there already.
+pub fn side_title_in(ui: &mut Ui, a: Rect, s: &str) -> Rect {
+    let line = sub(a, ROW_PAD, a.height() - 27., a.width() - 2. * ROW_PAD, 22.);
     text(ui, line, s, TEXT, Weight::Bold, WHITE);
     line
 }

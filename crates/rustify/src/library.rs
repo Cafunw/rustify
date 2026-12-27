@@ -2230,6 +2230,7 @@ impl Desk {
         if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
             self.toggle_shuffle_active()
         }
+        self.fresh_settings(ui);
         if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }

@@ -1118,45 +1118,14 @@ impl Desk {
         id: &'static str,
         label: &str,
         entries: &mut Vec<QueueEntry>,
-        clear: bool,
+        clear: Option<queue::Part>,
     ) {
         let flat = css::spotify();
-        if flat {
-            let b = sidebar::side_title(ui, label, 52.);
-            let more = tr("Clear");
-            let w = ui.ctx.measure(more, 12.6, Weight::Bold).x + 1.;
-            if clear
-                && self.remote_target().is_none()
-                && link_text_ex(ui, "clear", sub(b, b.width() - w, 0., w, b.height()), more, 12.6, Weight::Bold, MUTED).0
-            {
-                self.player.send(PlayerCommand::ClearQueue)
-            }
-        }
-        let b = if flat { Rect::default() } else { row(ui, 32.) };
-        // Music has none next to what comes.
-        let clear = clear && !css::apple();
-        if !flat && b.intersects(&ui.clip) {
-            text(
-                ui,
-                sub(b, 4., 2., b.width() - 82., 26.),
-                label,
-                13.,
-                Weight::Semibold,
-                MUTED,
-            );
-            if clear
-                && self.remote_target().is_none()
-                && pill(
-                    ui,
-                    "clear",
-                    sub(b, b.width() - 64., 0., 64., 28.),
-                    tr("Clear"),
-                    None,
-                    false,
-                )
-            {
-                self.player.send(PlayerCommand::ClearQueue)
-            }
+        let clear = clear.filter(|_| self.remote_target().is_none());
+        let pressed = self.queue_head(ui, id, label, clear);
+        let clear = clear.filter(|_| pressed);
+        if let Some(part) = clear {
+            self.clear_queue(ui.ctx, part)
         }
         if entries.is_empty() {
             return;
@@ -1253,6 +1222,10 @@ impl Desk {
             return;
         }
         self.v.queue_rows.extend(entries.iter().zip(&responses).map(|(e, r)| (e.snapshot, r.rect)));
+        if let Some(part) = clear {
+            let rows = entries.iter().zip(&responses).map(|(e, r)| (r.rect.top() - self.v.queue_top, e.item.track.clone()));
+            self.v.queue_gone = Some(queue::Gone::new(part, label, rows.collect(), ui.ctx.time))
+        }
         // One that was dragged and put back is not clicked.
         let still = ui.ctx.input.pointer.is_none_or(|p| (p - ui.ctx.input.press_origin).length() <= 6.);
         for (entry, r) in entries.iter().zip(responses.iter()) {
@@ -1294,6 +1267,8 @@ impl Desk {
         }
         ScrollArea::new().id("next").fade(6., 28.).drag_scroll(songs_held(ui.ctx)).show(ui, |ui| {
             ui.spacing = 2.;
+            let a = row(ui, 32.);
+            self.queue_tools(ui, a, None);
             self.queue_groups(ui)
         })
     }
@@ -1357,8 +1332,16 @@ impl Desk {
         let upcoming = self.queue_shown(ui.ctx);
         let mut entries = Vec::with_capacity(upcoming.len());
         for (n, item) in upcoming.iter().enumerate() {
-            let count = counts.entry(item.track.uri.clone()).or_default();
-            let key = format!("{}#{}", item.track.uri, *count);
+            // A song that is in two parts of the queue is not the same line.
+            let part = match item.source {
+                UpcomingSource::UserQueue(_) => "own",
+                UpcomingSource::Context(_) => "list",
+                UpcomingSource::After(_) => "after",
+                UpcomingSource::Autoplay(_) => "similar",
+            };
+            let name = format!("{part}:{}", item.track.uri);
+            let count = counts.entry(name.clone()).or_default();
+            let key = format!("{name}#{}", *count);
             *count += 1;
             entries.push(QueueEntry {
                 snapshot: n,
@@ -1370,32 +1353,45 @@ impl Desk {
         self.v.queue_seats.begin(ui.ctx, Id::new("queue"), glide::sign(entries.iter().map(|e| &e.key)), keys);
         let mut user = Vec::new();
         let mut context = Vec::new();
+        let mut after = Vec::new();
+        let mut again = Vec::new();
         let mut autoplay = Vec::new();
         for entry in entries {
             match entry.item.source {
                 UpcomingSource::UserQueue(_) => user.push(entry),
-                UpcomingSource::Context(_) => context.push(entry),
+                UpcomingSource::Context(_) if after.is_empty() => context.push(entry),
+                UpcomingSource::Context(_) => again.push(entry),
+                UpcomingSource::After(_) => after.push(entry),
                 UpcomingSource::Autoplay(_) => autoplay.push(entry),
             }
         }
         let flat = css::spotify();
+        self.queue_leaves(ui, [&user, &after].map(|part| part.is_empty()));
         if !user.is_empty() {
             let label = if flat { tr("Next in queue") } else { tr("Added by you") };
-            self.queue_group(ui, "queue-user", label, &mut user, true);
+            self.queue_group(ui, "queue-user", label, &mut user, Some(queue::Part::Own));
         }
+        let label = if !flat {
+            self.source_line()
+        } else if audio.context_label.is_empty() || self.context_is_device() {
+            tr("Next up").into()
+        } else {
+            tf("Next from: {label}", &[("label", &audio.context_label)])
+        };
         if !context.is_empty() {
-            let label = if !flat {
-                self.source_line()
-            } else if audio.context_label.is_empty() || self.context_is_device() {
-                tr("Next up").into()
-            } else {
-                tf("Next from: {label}", &[("label", &audio.context_label)])
-            };
-            self.queue_group(ui, "queue-context", &label, &mut context, false);
+            self.queue_group(ui, "queue-context", &label, &mut context, None);
+        }
+        if !after.is_empty() {
+            self.queue_more(ui);
+            let after_what = tf("After {label}", &[("label", &audio.context_label)]);
+            self.queue_group(ui, "queue-after", &after_what, &mut after, Some(queue::Part::After));
+        }
+        if !again.is_empty() {
+            self.queue_group(ui, "queue-again", &label, &mut again, None);
         }
         if !autoplay.is_empty() {
             let label = if flat { tr("Next up") } else { tr("Similar songs") };
-            self.queue_group(ui, "queue-autoplay", label, &mut autoplay, false);
+            self.queue_group(ui, "queue-autoplay", label, &mut autoplay, None);
         }
     }
     pub fn play_next_up(&mut self, ctx: &mut Context, n: usize) {

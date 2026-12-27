@@ -3,10 +3,12 @@
 //! read immutable snapshots.
 
 mod ab_repeat;
+mod fresh;
 mod loader;
 mod preview;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
+pub use fresh::{Freshness, Heard};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
@@ -81,9 +83,15 @@ pub enum UpcomingSource {
     UserQueue(usize),
     /// Index in the active playback context.
     Context(usize),
+    /// Index in the songs that wait for the end of the context.
+    After(usize),
     /// Index in the autoplay continuation appended after the context.
     Autoplay(usize),
 }
+
+/// How many songs [`PlayerState::upcoming`] has room for. Those that wait for the end of the context have as much
+/// room again, so that they are seen behind a long one.
+const SHOWN: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct UpcomingItem {
@@ -142,6 +150,11 @@ pub struct PlayerState {
     pub audio_backend: &'static str,
     pub dj_level: f32,
     pub upcoming: Arc<Vec<UpcomingItem>>,
+    /// How many songs before the end of the context `upcoming` has no room for.
+    pub upcoming_more: usize,
+    /// How long everything lasts that comes after this song, in ms. `None` where there is no end, or where
+    /// the length of a song is not known.
+    pub upcoming_ms: Option<u64>,
 }
 
 impl Default for PlayerState {
@@ -182,6 +195,8 @@ impl Default for PlayerState {
             audio_backend: "",
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
+            upcoming_more: 0,
+            upcoming_ms: None,
         }
     }
 }
@@ -244,6 +259,8 @@ pub enum PlayerCommand {
     SetTranspose(Transpose),
     ToggleShuffle,
     SetShuffle(bool),
+    /// How songs that were heard lately are treated. `anew` orders what is still to come again.
+    SetFreshness { to: Freshness, anew: bool },
     CycleRepeat,
     SetRepeat(RepeatMode),
     SetAutoAdvance(bool),
@@ -270,13 +287,20 @@ pub enum PlayerCommand {
     StopClip,
     SetBlockedArtists(Vec<String>),
     SetOutput(Option<String>),
-    ClearQueue,
+    /// Forgets the songs that the listener added to play next, or those that wait for the end of the context.
+    ClearQueue { after: bool },
+    /// Brings back what the last `ClearQueue` took away, as long as the same context plays.
+    UndoClear,
     PlayNext(Track),
     AddToQueue(Track),
+    /// Adds songs that play once the context is over, before similar ones and before it starts again.
+    PlayAfter(Vec<Track>),
     /// Plays the item at this index of the published `upcoming` snapshot.
     PlayUpcoming(usize),
     /// Moves a track within the user queue, context order or autoplay tail.
     MoveUpcoming { from: usize, to: usize },
+    /// Asks for the song that plays and all that come after it, also those that the snapshot has no room for.
+    WholeQueue(Sender<Vec<Track>>),
     /// Puts tracks in front of the item at this index of the `upcoming` snapshot.
     InsertUpcoming { at: usize, tracks: Vec<Track> },
     AppendDj { revision: u64, tracks: Vec<Track> },
@@ -467,7 +491,14 @@ pub struct QueueModel {
     pub repeat: RepeatMode,
     shuffle_order: Vec<usize>,
     shuffle_pos: usize,
+    freshness: Freshness,
     pub up_next: Vec<Track>,
+    /// What plays once the context is over.
+    after: Vec<Track>,
+    /// The song that was taken out of one of these two lists last, until the context goes on.
+    aside: Option<Track>,
+    /// What was cleared last, and whether it came out of `after`.
+    cleared: Option<(bool, Vec<Track>)>,
     pub auto_advance: bool,
     autoplay_tracks: Vec<Track>,
     autoplay_next: usize,
@@ -492,7 +523,11 @@ impl Default for QueueModel {
             repeat: RepeatMode::Off,
             shuffle_order: Vec::new(),
             shuffle_pos: 0,
+            freshness: Freshness::default(),
             up_next: Vec::new(),
+            after: Vec::new(),
+            aside: None,
+            cleared: None,
             auto_advance: true,
             autoplay_tracks: Vec::new(),
             autoplay_next: 0,
@@ -516,23 +551,9 @@ fn time_seed(extra: usize) -> u64 {
     nanos ^ ((extra as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ 0xA5A5_5A5A_1234_5678
 }
 
-fn shuffle_with_seed(len: usize, first: usize, mut seed: u64) -> Vec<usize> {
-    if len == 0 {
-        return Vec::new();
-    }
-    let first = first.min(len - 1);
-    let mut rest: Vec<usize> = (0..len).filter(|i| *i != first).collect();
-    for i in (1..rest.len()).rev() {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        let j = (seed as usize) % (i + 1);
-        rest.swap(i, j);
-    }
-    let mut order = Vec::with_capacity(len);
-    order.push(first);
-    order.extend(rest);
-    order
+/// The time in seconds since 1970.
+pub fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 impl QueueModel {
@@ -576,6 +597,9 @@ impl QueueModel {
         self.context_uri = uri;
         self.context_index = start;
         self.up_next.clear();
+        self.after.clear();
+        self.aside = None;
+        self.cleared = None;
         self.autoplay_tracks.clear();
         self.autoplay_next = 0;
         self.autoplay_current = None;
@@ -608,8 +632,9 @@ impl QueueModel {
     /// context/continuation. Returns the number of newly added tracks.
     pub fn append_autoplay(&mut self, tracks: Vec<Track>) -> usize {
         let mut added = 0;
-        for t in tracks {
-            if t.uri.is_empty() || self.is_blocked(&t) || !self.seen_uris.insert(t.uri.clone()) {
+        let new = tracks.into_iter().filter(|t| !t.uri.is_empty() && !self.is_blocked(t) && !self.seen_uris.contains(&t.uri)).collect();
+        for t in self.freshness.leave_out(new, now_secs()) {
+            if !self.seen_uris.insert(t.uri.clone()) {
                 continue;
             }
             self.autoplay_tracks.push(t);
@@ -627,12 +652,35 @@ impl QueueModel {
 
     fn reset_shuffle(&mut self, first: usize) {
         if self.shuffle && !self.context_tracks.is_empty() {
-            self.shuffle_order =
-                shuffle_with_seed(self.context_tracks.len(), first, time_seed(first));
+            let len = self.context_tracks.len();
+            let first = first.min(len - 1);
+            self.shuffle_order = vec![first];
+            self.shuffle_order.extend(self.shuffled((0..len).filter(|i| *i != first).collect(), &[first]));
             self.shuffle_pos = 0;
         } else {
             self.shuffle_order.clear();
             self.shuffle_pos = 0;
+        }
+    }
+
+    /// These places of the context in the order they are played in, after those `before`.
+    fn shuffled(&self, places: Vec<usize>, before: &[usize]) -> Vec<usize> {
+        let seed = time_seed(places.len());
+        self.freshness.order(&self.context_tracks, places, before, now_secs(), seed)
+    }
+
+    /// What was heard, and what the listener wants of it. `anew` puts what is still to come in another order.
+    pub fn set_freshness(&mut self, to: Freshness, anew: bool) {
+        self.freshness = to;
+        if anew {
+            let similar = self.autoplay_tracks.split_off(self.autoplay_next.min(self.autoplay_tracks.len()));
+            self.autoplay_tracks.extend(self.freshness.leave_out(similar, now_secs()))
+        }
+        if anew && self.shuffle && self.shuffle_order.len() == self.context_tracks.len() {
+            let rest = self.shuffle_order.split_off((self.shuffle_pos + 1).min(self.shuffle_order.len()));
+            let before = &self.shuffle_order[self.shuffle_order.len().saturating_sub(2)..];
+            let rest = self.shuffled(rest, before);
+            self.shuffle_order.extend(rest)
         }
     }
 
@@ -644,6 +692,11 @@ impl QueueModel {
             return Some(t.clone());
         }
         self.context_tracks.get(self.context_index).cloned()
+    }
+
+    /// The song to play when the current one has to be loaded again: also one that is not of the context.
+    fn playing_track(&self) -> Option<Track> {
+        self.aside.clone().or_else(|| self.current_track())
     }
 
     pub fn set_shuffle(&mut self, on: bool) {
@@ -667,67 +720,74 @@ impl QueueModel {
         self.repeat
     }
 
-    fn next_context_index(&mut self, _auto: bool) -> Option<usize> {
+    /// The next place of the context, as long as it is not over.
+    fn next_in_round(&mut self) -> Option<usize> {
         let len = self.context_tracks.len();
-        if len == 0 {
-            return None;
-        }
         if self.shuffle {
             if self.shuffle_order.len() != len {
-                self.shuffle_order = shuffle_with_seed(len, self.context_index.min(len - 1), time_seed(1));
-                self.shuffle_pos = 0;
+                self.reset_shuffle(self.context_index);
             }
-            let mut n = self.shuffle_pos + 1;
-            while n < self.shuffle_order.len() {
-                let idx = self.shuffle_order[n];
-                if idx < len {
-                    self.shuffle_pos = n;
-                    return Some(idx);
-                }
-                n += 1;
-            }
-            if self.repeat == RepeatMode::Context {
-                let start = (time_seed(2) as usize) % len;
-                self.shuffle_order = shuffle_with_seed(len, start, time_seed(start));
-                self.shuffle_pos = 0;
-                return Some(start);
-            }
-            None
+            let n = (self.shuffle_pos + 1..self.shuffle_order.len()).find(|n| self.shuffle_order[*n] < len)?;
+            self.shuffle_pos = n;
+            Some(self.shuffle_order[n])
         } else {
-            let n = self.context_index + 1;
-            if n < len {
-                Some(n)
-            } else if self.repeat == RepeatMode::Context {
-                Some(0)
-            } else {
-                None
-            }
+            Some(self.context_index + 1).filter(|n| *n < len)
         }
     }
 
-    /// Returns the next playable track, taking the user queue first.
-    pub fn next_track(&mut self, auto: bool) -> Option<Track> {
-        while let Some(track) = self.up_next.first().cloned() {
-            self.up_next.remove(0);
-            if track.is_playable() && !self.is_blocked(&track) {
+    /// The first place of a context that starts again.
+    fn start_over(&mut self) -> Option<usize> {
+        let len = self.context_tracks.len();
+        if len == 0 || self.repeat != RepeatMode::Context {
+            return None;
+        }
+        if !self.shuffle {
+            return Some(0);
+        }
+        let now = self.context_index;
+        self.shuffle_order = self.shuffled((0..len).collect(), &[now]);
+        // The song that just ended does not play twice in a row.
+        if self.shuffle_order[0] == now {
+            self.shuffle_order.rotate_left(1)
+        }
+        self.shuffle_pos = 0;
+        Some(self.shuffle_order[0])
+    }
+
+    /// Takes the next song out of a list of the listener: the one to play next, or the one for later.
+    fn next_aside(&mut self, after: bool) -> Option<Track> {
+        let mut list = std::mem::take(if after { &mut self.after } else { &mut self.up_next });
+        let n = list.iter().position(|t| t.is_playable() && !self.is_blocked(t))?;
+        let rest = list.split_off(n + 1);
+        *(if after { &mut self.after } else { &mut self.up_next }) = rest;
+        self.aside = list.pop();
+        self.aside.clone()
+    }
+
+    /// The next song of the context that can be played. `again` starts it over at its end if it repeats.
+    fn next_of_context(&mut self, again: bool) -> Option<Track> {
+        for _ in 0..self.context_tracks.len() {
+            let mut next = self.next_in_round();
+            if next.is_none() && again {
+                next = self.start_over()
+            }
+            self.context_index = next?;
+            let track = &self.context_tracks[self.context_index];
+            if track.is_playable() && !self.is_blocked(track) && !(self.skip_dj_speech && track.narration.is_some()) {
+                let track = track.clone();
+                self.autoplay_current = None;
+                self.aside = None;
                 return Some(track);
             }
         }
-        let len = self.context_tracks.len();
-        for _ in 0..len.max(1) {
-            let Some(idx) = self.next_context_index(auto) else {
-                break;
-            };
-            self.context_index = idx;
-            if let Some(track) = self.context_tracks.get(idx) {
-                if track.is_playable()
-                    && !self.is_blocked(track)
-                    && !(self.skip_dj_speech && track.narration.is_some())
-                {
-                    self.autoplay_current = None;
-                    return Some(track.clone());
-                }
-            }
+        None
+    }
+
+    /// Returns the next playable track, taking the user queue first.
+    pub fn next_track(&mut self, _auto: bool) -> Option<Track> {
+        let next = self.next_aside(false).or_else(|| self.next_of_context(false));
+        if let Some(track) = next.or_else(|| self.next_aside(true)).or_else(|| self.next_of_context(true)) {
+            return Some(track);
         }
         while self.autoplay_next < self.autoplay_tracks.len() {
             let idx = self.autoplay_next;
@@ -735,6 +795,7 @@ impl QueueModel {
             if let Some(track) = self.autoplay_tracks.get(idx).cloned() {
                 if track.is_playable() && !self.is_blocked(&track) {
                     self.autoplay_current = Some(idx);
+                    self.aside = None;
                     return Some(track);
                 }
             }
@@ -750,21 +811,24 @@ impl QueueModel {
             return Some(track);
         }
         let len = self.context_tracks.len();
-        let wraps = self.repeat == RepeatMode::Context;
+        if self.shuffle && self.shuffle_order.len() != len {
+            return None;
+        }
         let song = |i: usize| {
             self.context_tracks.get(i).filter(plays).filter(|t| !(self.skip_dj_speech && t.narration.is_some()))
         };
-        let next = if self.shuffle {
-            let next = self.shuffle_order.iter().skip(self.shuffle_pos + 1).find_map(|&i| song(i));
-            if next.is_none() && wraps || self.shuffle_order.len() != len {
+        if let Some(track) = self.rest_of_round().find_map(song).or_else(|| self.after.iter().find(plays)) {
+            return Some(track);
+        }
+        if self.repeat == RepeatMode::Context {
+            if self.shuffle {
                 return None;
             }
-            next
-        } else {
-            let again = if wraps { 0..len.min(self.context_index + 1) } else { 0..0 };
-            (self.context_index + 1..len).chain(again).find_map(song)
-        };
-        next.or_else(|| self.autoplay_tracks.iter().skip(self.autoplay_next).find(plays))
+            if let Some(track) = (0..len.min(self.context_index + 1)).find_map(song) {
+                return Some(track);
+            }
+        }
+        self.autoplay_tracks.iter().skip(self.autoplay_next).find(plays)
     }
 
     /// The song `current` is to be blended into, and how.
@@ -782,8 +846,8 @@ impl QueueModel {
     fn advance_to(&mut self, uri: &str) {
         if self.peek_next().is_some_and(|t| t.uri == uri) {
             self.next_track(true);
-        } else if let Some(i) = self.upcoming(usize::MAX).iter().position(|u| u.track.uri == uri) {
-            self.select_upcoming(i);
+        } else if let Some(u) = self.upcoming(usize::MAX).iter().find(|u| u.track.uri == uri) {
+            self.select(u.source);
         }
     }
 
@@ -792,6 +856,12 @@ impl QueueModel {
         let len = self.context_tracks.len();
         if len == 0 {
             return None;
+        }
+        // Before a song that was put in between there is the one that it came after.
+        if self.aside.take().is_some() {
+            if let Some(t) = self.current_track().filter(|t| t.is_playable() && !self.is_blocked(t)) {
+                return Some(t);
+            }
         }
         if let Some(mut cur) = self.autoplay_current {
             while cur > 0 {
@@ -864,6 +934,7 @@ impl QueueModel {
         let track = self.context_tracks.get(idx)?.clone();
         self.context_index = idx;
         self.autoplay_current = None;
+        self.aside = None;
         if self.shuffle {
             self.reset_shuffle(idx);
         }
@@ -878,112 +949,104 @@ impl QueueModel {
         self.up_next.insert(0, track);
     }
 
-    /// Upcoming list: user queue first, then context order (respecting shuffle
-    /// and repeat-context wrapping).
-    pub fn upcoming(&self, limit: usize) -> Vec<UpcomingItem> {
-        let mut out = Vec::new();
-        for (i, t) in self.up_next.iter().enumerate() {
-            if self.is_blocked(t) {
-                continue;
-            }
-            if out.len() >= limit {
-                return out;
-            }
-            out.push(UpcomingItem {
-                source: UpcomingSource::UserQueue(i),
-                track: t.clone(),
-            });
+    /// Takes away what the listener added to play next, or `after` the context.
+    pub fn clear(&mut self, after: bool) {
+        let list = std::mem::take(if after { &mut self.after } else { &mut self.up_next });
+        if !list.is_empty() {
+            self.cleared = Some((after, list))
         }
+    }
+
+    /// Puts back what was cleared last, in front of what was added since.
+    pub fn undo_clear(&mut self) -> bool {
+        let Some((after, list)) = self.cleared.take() else { return false };
+        (if after { &mut self.after } else { &mut self.up_next }).splice(0..0, list);
+        true
+    }
+
+    /// Whether a song is left out of what comes.
+    fn is_passed_over(&self, t: &Track) -> bool {
+        self.is_blocked(t) || self.skip_dj_speech && t.narration.is_some()
+    }
+
+    /// The places of the context that did not have their turn yet, in the order they are played in.
+    fn rest_of_round(&self) -> impl Iterator<Item = usize> + '_ {
         let len = self.context_tracks.len();
-        if len == 0 {
-            return out;
+        let shuffled = self.shuffle && self.shuffle_order.len() == len;
+        let order = if shuffled { &self.shuffle_order[(self.shuffle_pos + 1).min(len)..] } else { &[] };
+        let list = if shuffled { 0..0 } else { (self.context_index + 1).min(len)..len };
+        order.iter().copied().chain(list).filter(move |i| *i < len)
+    }
+
+    /// Everything that comes, once: a context that repeats has its songs in here only as far as this round goes.
+    fn to_come(&self) -> impl Iterator<Item = &Track> + '_ {
+        let context = self.rest_of_round().map(|i| &self.context_tracks[i]);
+        let similar = self.autoplay_tracks.iter().skip(self.autoplay_next);
+        let all = self.up_next.iter().chain(context).chain(&self.after).chain(similar);
+        all.filter(|t| !self.is_passed_over(t))
+    }
+
+    /// How many songs before the end of the context a list of `limit` has no room for.
+    fn hidden(&self, limit: usize) -> usize {
+        let context = self.rest_of_round().map(|i| &self.context_tracks[i]);
+        self.up_next.iter().chain(context).filter(|t| !self.is_passed_over(t)).count().saturating_sub(limit)
+    }
+
+    /// How long that lasts after the song that plays, which is `now`. A podcast goes at `pace`.
+    fn length(&self, now: Option<&Track>, pace: f32) -> Option<u64> {
+        if self.repeat != RepeatMode::Off || self.before_dj.is_some() {
+            return None;
         }
-        if self.shuffle && self.shuffle_order.len() == len {
-            let mut n = self.shuffle_pos + 1;
-            while n < len && out.len() < limit {
-                let idx = self.shuffle_order[n];
-                if let Some(t) = self.context_tracks.get(idx) {
-                    if !self.is_blocked(t) {
-                        out.push(UpcomingItem {
-                            source: UpcomingSource::Context(idx),
-                            track: t.clone(),
-                        });
-                    }
-                }
-                n += 1;
+        let mixes = self.auto_advance && !self.blends.is_empty() && self.context_uri == self.mix_context;
+        let mut sum = 0u64;
+        // The length of the song that plays is cut where the next one takes over. That is known for it already.
+        let mut last = now.map(|t| (&t.uri, 0u64));
+        for t in self.to_come().filter(|t| t.is_playable()) {
+            if t.duration_ms == 0 {
+                return None;
             }
-            if self.repeat == RepeatMode::Context {
-                let mut n = 0;
-                while n < len && out.len() < limit {
-                    let idx = self.shuffle_order[n];
-                    if let Some(t) = self.context_tracks.get(idx) {
-                        if !self.is_blocked(t) {
-                            out.push(UpcomingItem {
-                                source: UpcomingSource::Context(idx),
-                                track: t.clone(),
-                            });
-                        }
-                    }
-                    n += 1;
+            let mut ms = t.duration_ms;
+            if let Some((uri, full)) = last.filter(|_| mixes) {
+                if let Some(blend) = self.blends.get(&(uri.clone(), t.uri.clone())) {
+                    sum = sum.saturating_sub(full.saturating_sub(blend.leave_ms));
+                    ms = ms.saturating_sub(blend.enter_ms)
                 }
             }
-        } else {
-            for idx in self.context_index + 1..len {
-                if self.skip_dj_speech && self.context_tracks[idx].narration.is_some() {
-                    continue;
-                }
-                if self.is_blocked(&self.context_tracks[idx]) {
-                    continue;
-                }
-                if out.len() >= limit {
-                    return out;
-                }
-                out.push(UpcomingItem {
-                    source: UpcomingSource::Context(idx),
-                    track: self.context_tracks[idx].clone(),
-                });
-            }
-            if self.repeat == RepeatMode::Context {
-                for idx in 0..=self.context_index.min(len - 1) {
-                    if out.len() >= limit {
-                        break;
-                    }
-                    if let Some(t) = self.context_tracks.get(idx) {
-                        if self.is_blocked(t) {
-                            continue;
-                        }
-                        out.push(UpcomingItem {
-                            source: UpcomingSource::Context(idx),
-                            track: t.clone(),
-                        });
-                    }
-                }
-            }
+            sum += if is_speech(t) { (ms as f64 / pace as f64) as u64 } else { ms };
+            last = Some((&t.uri, t.duration_ms))
         }
-        if self.repeat != RepeatMode::Context {
-            let mut idx = self.autoplay_next;
-            while idx < self.autoplay_tracks.len() && out.len() < limit {
-                if let Some(t) = self.autoplay_tracks.get(idx) {
-                    if !self.is_blocked(t) {
-                        out.push(UpcomingItem {
-                            source: UpcomingSource::Autoplay(idx),
-                            track: t.clone(),
-                        });
-                    }
-                }
-                idx += 1;
-            }
-        }
+        Some(sum)
+    }
+
+    /// Upcoming list: user queue first, then context order (respecting shuffle), then what waits for its end,
+    /// and after that the context from its start if it repeats, or similar songs. What waits is there also when
+    /// what is before it has more than `limit` songs. It has room for as many again.
+    pub fn upcoming(&self, limit: usize) -> Vec<UpcomingItem> {
+        use UpcomingSource::*;
+        let wraps = self.repeat == RepeatMode::Context;
+        let len = self.context_tracks.len();
+        let shuffled = self.shuffle && self.shuffle_order.len() == len;
+        let again = if shuffled { len } else { len.min(self.context_index + 1) };
+        let again = (0..if wraps { again } else { 0 }).map(|n| if shuffled { self.shuffle_order[n] } else { n });
+        let of_context = |i: usize| Some((Context(i), self.context_tracks.get(i)?));
+        let similar = self.autoplay_tracks.iter().enumerate().skip(if wraps { usize::MAX } else { self.autoplay_next });
+        let item = |(source, t): (UpcomingSource, &Track)| (!self.is_passed_over(t)).then(|| UpcomingItem { source, track: t.clone() });
+
+        let own = self.up_next.iter().enumerate().map(|(i, t)| (UserQueue(i), t));
+        let mut out: Vec<_> = own.chain(self.rest_of_round().filter_map(of_context)).filter_map(item).take(limit).collect();
+        out.extend(self.after.iter().enumerate().map(|(i, t)| (After(i), t)).filter_map(item).take(limit));
+        let room = limit.saturating_sub(out.len());
+        out.extend(again.filter_map(of_context).chain(similar.map(|(i, t)| (Autoplay(i), t))).filter_map(item).take(room));
         out
     }
 
     /// Reorders an item inside the current upcoming snapshot. Tracks can move
-    /// within the user queue, the context order or the autoplay tail.
+    /// within the user queue, the context order, the songs after it or the autoplay tail.
     pub fn move_upcoming(&mut self, from: usize, to: usize) -> bool {
         if from == to {
             return false;
         }
-        let items = self.upcoming(usize::MAX);
+        let items = self.upcoming(SHOWN);
         let (Some(a), Some(b)) = (items.get(from), items.get(to)) else {
             return false;
         };
@@ -1035,6 +1098,11 @@ impl QueueModel {
                     true
                 }
             }
+            (UpcomingSource::After(fi), UpcomingSource::After(ti)) => {
+                let track = self.after.remove(fi);
+                self.after.insert(ti, track);
+                true
+            }
             (UpcomingSource::Autoplay(fi), UpcomingSource::Autoplay(ti)) => {
                 if fi >= self.autoplay_tracks.len()
                     || ti >= self.autoplay_tracks.len()
@@ -1063,13 +1131,13 @@ impl QueueModel {
     }
 
     /// Puts tracks in front of the item at `at` in the current upcoming snapshot. They go where the item
-    /// before them comes from: the user queue, the context or the autoplay tail. In front of all of them
-    /// that is the user queue.
+    /// before them comes from: the user queue, the context, the songs after it or the autoplay tail. In front of
+    /// all of them that is the user queue.
     pub fn insert_upcoming(&mut self, at: usize, tracks: Vec<Track>) -> bool {
         if tracks.is_empty() {
             return false;
         }
-        let items = self.upcoming(usize::MAX);
+        let items = self.upcoming(SHOWN);
         let before = at.min(items.len()).checked_sub(1).map(|i| items[i].source);
         let many = tracks.len();
         match before {
@@ -1095,6 +1163,9 @@ impl QueueModel {
                     self.context_index += many
                 }
             }
+            Some(UpcomingSource::After(i)) => {
+                self.after.splice(i + 1..i + 1, tracks);
+            }
             Some(UpcomingSource::Autoplay(i)) => {
                 self.autoplay_tracks.splice(i + 1..i + 1, tracks);
             }
@@ -1104,24 +1175,34 @@ impl QueueModel {
 
     /// Selects an item from the current upcoming snapshot by index.
     pub fn select_upcoming(&mut self, upcoming_index: usize) -> Option<Track> {
-        let items = self.upcoming(usize::MAX);
-        let item = items.get(upcoming_index)?;
-        match item.source {
-            UpcomingSource::UserQueue(i) => {
-                if i < self.up_next.len() {
-                    let track = self.up_next.remove(i);
-                    Some(track)
-                } else {
-                    None
-                }
+        let source = self.upcoming(SHOWN).get(upcoming_index)?.source;
+        self.select(source)
+    }
+
+    fn select(&mut self, source: UpcomingSource) -> Option<Track> {
+        match source {
+            UpcomingSource::UserQueue(i) | UpcomingSource::After(i) => {
+                let list = if matches!(source, UpcomingSource::After(_)) { &mut self.after } else { &mut self.up_next };
+                self.aside = (i < list.len()).then(|| list.remove(i)).or(self.aside.take());
+                self.aside.clone()
             }
-            UpcomingSource::Context(idx) => self.play_context_index(idx),
+            UpcomingSource::Context(idx) => {
+                // Further on in the same order, so that nothing comes again that played already.
+                let later = self.shuffle_order.iter().skip(self.shuffle_pos + 1).position(|i| *i == idx);
+                let (true, Some(more)) = (self.shuffle, later) else { return self.play_context_index(idx) };
+                self.shuffle_pos += 1 + more;
+                self.context_index = idx;
+                self.autoplay_current = None;
+                self.aside = None;
+                self.context_tracks.get(idx).cloned()
+            }
             UpcomingSource::Autoplay(idx) => {
                 if idx >= self.autoplay_tracks.len() {
                     return None;
                 }
                 self.autoplay_current = Some(idx);
                 self.autoplay_next = idx + 1;
+                self.aside = None;
                 self.autoplay_tracks.get(idx).cloned()
             }
         }
@@ -1482,7 +1563,9 @@ impl Engine {
         self.state.shuffle = self.queue.shuffle;
         self.state.repeat = self.queue.repeat;
         self.state.auto_advance = self.queue.auto_advance;
-        self.state.upcoming = Arc::new(self.queue.upcoming(64));
+        self.state.upcoming = Arc::new(self.queue.upcoming(SHOWN));
+        self.state.upcoming_more = self.queue.hidden(SHOWN);
+        self.state.upcoming_ms = self.queue.length(self.state.now_playing.as_ref(), self.state.pace);
         self.refresh_duration();
     }
 
@@ -2089,7 +2172,7 @@ impl Engine {
                 }
                 PlayerCommand::ReloadAudio => {
                     // Drop the old quality's download and start this track again.
-                    if let Some(t) = self.queue.current_track().or_else(|| self.state.now_playing.clone()) {
+                    if let Some(t) = self.queue.playing_track().or_else(|| self.state.now_playing.clone()) {
                         self.pending_paused = self.state.paused;
                         self.pending = Some(t);
                         self.pending_auto = false;
@@ -2198,6 +2281,13 @@ impl Engine {
                 self.sync_queue_state();
                 self.publish();
             }
+            PlayerCommand::SetFreshness { to, anew } => {
+                self.queue.set_freshness(to, anew);
+                if anew {
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
             PlayerCommand::CycleRepeat => {
                 self.queue.cycle_repeat();
                 self.sync_queue_state();
@@ -2208,8 +2298,19 @@ impl Engine {
                 self.sync_queue_state();
                 self.publish();
             }
-            PlayerCommand::ClearQueue => {
-                self.queue.up_next.clear();
+            PlayerCommand::ClearQueue { after } => {
+                self.queue.clear(after);
+                self.sync_queue_state();
+                self.publish();
+            }
+            PlayerCommand::UndoClear => {
+                if self.queue.undo_clear() {
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
+            PlayerCommand::PlayAfter(tracks) => {
+                self.queue.after.extend(tracks);
                 self.sync_queue_state();
                 self.publish();
             }
@@ -2218,6 +2319,7 @@ impl Engine {
                 if let Some(player) = self.player.as_ref().filter(|_| self.state.now_playing.as_ref().is_some_and(is_speech)) {
                     player.set_pace(self.state.pace);
                 }
+                self.sync_queue_state();
                 self.publish();
             }
             PlayerCommand::SetOutput(id) => {
@@ -2238,14 +2340,15 @@ impl Engine {
                 blends.values_mut().filter(|b| b.speed.is_nan()).for_each(|b| b.speed = 1.);
                 self.queue.mix_context = context_uri;
                 self.queue.blends = blends;
-                if self.refresh_duration() {
+                let left = self.queue.length(self.state.now_playing.as_ref(), self.state.pace);
+                let other = std::mem::replace(&mut self.state.upcoming_ms, left) != left;
+                if self.refresh_duration() | other {
                     self.publish();
                 }
             }
             PlayerCommand::SetAutoAdvance(on) => {
                 self.queue.auto_advance = on;
-                self.state.auto_advance = on;
-                self.refresh_duration();
+                self.sync_queue_state();
                 self.publish();
             }
             PlayerCommand::SetAutoplay(on) => {
@@ -2331,6 +2434,10 @@ impl Engine {
                     self.publish();
                 }
             }
+            PlayerCommand::WholeQueue(reply) => {
+                let now = self.state.now_playing.iter().chain(self.queue.to_come());
+                _ = reply.send(now.filter(|t| t.narration.is_none()).cloned().collect())
+            }
             PlayerCommand::InsertUpcoming { at, tracks } => {
                 if self.queue.insert_upcoming(at, tracks) {
                     self.sync_queue_state();
@@ -2391,7 +2498,6 @@ impl Engine {
                 volume,
             } => {
                 self.queue.set_context(label, uri, tracks, index);
-                self.queue.up_next.clear();
                 self.autoplay = None;
                 self.autoplay_suppress = None;
                 self.auto_skips = 0;
@@ -2539,7 +2645,7 @@ impl Engine {
                         if let Some(player) = self.player.as_ref() {
                             self.pending_seek = Some(player.position_ms());
                             self.pending_paused = self.state.paused;
-                            self.pending = self.queue.current_track().or_else(|| self.state.now_playing.clone());
+                            self.pending = self.queue.playing_track().or_else(|| self.state.now_playing.clone());
                             self.pending_auto = false;
                             self.auto_skips = 0;
                             self.release_load(None);
@@ -2849,7 +2955,7 @@ impl Engine {
                         // A paused track may still be loading. Start it again
                         // for the new quality and stay paused where it was.
                         if self.state.paused {
-                            if let Some(track) = self.queue.current_track().or_else(|| self.state.now_playing.clone()) {
+                            if let Some(track) = self.queue.playing_track().or_else(|| self.state.now_playing.clone()) {
                                 self.pending_seek = Some(self.pending_seek.unwrap_or(self.state.position_ms));
                                 self.pending_paused = true;
                                 self.pending = Some(track);
@@ -3151,6 +3257,38 @@ mod tests {
     }
 
     #[test]
+    fn a_shuffled_context_goes_on_in_its_order() {
+        let mut q = QueueModel::new();
+        q.set_shuffle(true);
+        q.repeat = RepeatMode::Context;
+        q.set_context("ctx".into(), "c".into(), (0..9).map(|i| track(&i.to_string())).collect(), 4);
+        let uris = |q: &QueueModel| q.upcoming(20).iter().take(8 - q.shuffle_pos).map(|u| u.track.uri.clone()).collect::<Vec<_>>();
+        let before = uris(&q);
+        // One from further down plays, and what comes after it stays as it was.
+        assert_eq!(q.select_upcoming(2).unwrap().uri, before[2]);
+        assert_eq!(uris(&q), before[3..]);
+        assert_eq!(q.previous_track().unwrap().uri, before[1]);
+        // Another way to treat what was heard only changes what is still to come.
+        let played = q.shuffle_order[..=q.shuffle_pos].to_vec();
+        let mut heard = Heard::default();
+        let last = q.context_tracks[q.shuffle_order[q.shuffle_pos + 1]].clone();
+        heard.note(&last.uri, "", "", now_secs());
+        let fresh = Freshness { heard: Arc::new(heard), ..Default::default() };
+        q.set_freshness(fresh.clone(), false);
+        assert_eq!(uris(&q)[0], last.uri);
+        q.set_freshness(fresh, true);
+        assert_eq!(q.shuffle_order[..=q.shuffle_pos], played);
+        assert_eq!(*uris(&q).last().unwrap(), last.uri);
+        // Over and over, no song plays twice in a row.
+        let mut song = q.current_track().unwrap().uri;
+        for _ in 0..200 {
+            let next = q.next_track(true).unwrap().uri;
+            assert_ne!(next, song);
+            song = next
+        }
+    }
+
+    #[test]
     fn select_upcoming_user_and_context() {
         let mut q = QueueModel::new();
         q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
@@ -3187,6 +3325,36 @@ mod tests {
         assert_eq!(q.next_track(true).unwrap().title, "y");
         assert_eq!(q.next_track(true).unwrap().title, "z");
         assert!(q.next_track(true).is_none());
+    }
+
+    #[test]
+    fn autoplay_leaves_out_what_was_heard_lately() {
+        let mut heard = Heard::default();
+        for (id, days) in [("x", 1), ("z", 3)] {
+            heard.note(&track(id).uri, "", "", now_secs() - days * 86_400 - 60);
+        }
+        let week = Freshness { days: 7, heard: Arc::new(heard), ..Default::default() };
+        let similar = |ids: &[&str]| ids.iter().map(|id| track(id)).collect::<Vec<_>>();
+        let names = |q: &QueueModel| q.upcoming(10).iter().map(|u| u.track.title.clone()).collect::<Vec<_>>().join(" ");
+        let queue = || {
+            let mut q = QueueModel::new();
+            q.set_context("ctx".into(), "spotify:playlist:p".into(), vec![track("a")], 0);
+            q
+        };
+        let mut q = queue();
+        q.set_freshness(week.clone(), true);
+        assert_eq!(q.append_autoplay(similar(&["x", "y", "a", "y", "z", "w"])), 2);
+        assert_eq!(names(&q), "y w");
+        // Nothing else is there, so they play after all, the one that was heard longest ago first.
+        assert_eq!(q.append_autoplay(similar(&["x", "y", "z"])), 2);
+        assert_eq!(names(&q), "y w z x");
+        // It also counts for songs that wait already, but not for the one that plays.
+        let mut q = queue();
+        q.append_autoplay(similar(&["x", "y", "z", "w"]));
+        assert_eq!(q.next_track(true).unwrap().title, "x");
+        q.set_freshness(week, true);
+        assert_eq!((q.current_track().unwrap().title.as_str(), names(&q).as_str()), ("x", "y w"));
+        assert_eq!(q.next_track(true).unwrap().title, "y");
     }
 
     #[test]
@@ -3318,6 +3486,128 @@ mod blends {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_queue_knows_how_long_it_goes_on() {
+        let song = |id: &str, seconds: u64| Track { duration_ms: seconds * 1000, ..track(id) };
+        let mut q = QueueModel::new();
+        q.set_context("Mix".into(), CONTEXT.into(), vec![song("a", 100), song("b", 10), song("c", 20), song("d", 40)], 0);
+        let now = song("a", 100);
+        assert_eq!(q.length(Some(&now), 1.), Some(70_000));
+        q.add_to_queue(song("x", 300));
+        q.append_autoplay(vec![song("y", 1000)]);
+        assert_eq!(q.length(Some(&now), 1.), Some(1_370_000));
+        assert_eq!(q.to_come().count(), 5);
+        // What cannot be played takes no time, and a podcast less when it goes faster.
+        q.add_to_queue(Track { playable: false, ..song("z", 500) });
+        q.add_to_queue(Track { uri: "spotify:episode:e".into(), ..song("e", 60) });
+        assert_eq!(q.length(Some(&now), 2.), Some(1_400_000));
+        q.up_next.clear();
+        // Songs that go over into each other share some of it. That of the current one is known already.
+        q.mix_context = CONTEXT.into();
+        let over = Blend { leave_ms: 8_000, enter_ms: 1_000, ..blend(0) };
+        q.blends = [("a", "b"), ("b", "c")].map(|(a, b)| ((track(a).uri, track(b).uri), over)).into();
+        assert_eq!(q.length(Some(&now), 1.), Some(1_070_000 - 1_000 - 2_000 - 1_000));
+        q.blends.clear();
+        // Over and over there is no end, and neither is one known with a song of unknown length.
+        q.repeat = RepeatMode::Context;
+        assert_eq!((q.length(Some(&now), 1.), q.to_come().count()), (None, 4));
+        q.repeat = RepeatMode::Off;
+        q.add_to_queue(track("unknown"));
+        assert_eq!(q.length(Some(&now), 1.), None);
+        assert_eq!(QueueModel::new().length(None, 1.), Some(0));
+    }
+
+    #[test]
+    fn songs_wait_for_the_end_of_the_context() {
+        let ids = |q: &QueueModel| q.upcoming(SHOWN).iter().map(|u| u.track.title.clone()).collect::<Vec<_>>().join(" ");
+        let next = |q: &mut QueueModel| q.next_track(true).map(|t| t.title);
+        let mut q = QueueModel::new();
+        q.set_context("Mix".into(), CONTEXT.into(), ["a", "b", "c"].map(track).into(), 0);
+        q.after.extend(["y", "z"].map(track));
+        q.append_autoplay(vec![track("s")]);
+        q.add_to_queue(track("x"));
+        assert_eq!(ids(&q), "x b c y z s");
+        assert_eq!(q.to_come().count(), 6);
+        // What the queue shows is what plays, to the last song.
+        for id in ["x", "b", "c", "y", "z", "s"] {
+            assert_eq!(q.peek_next().map(|t| t.title.clone()).as_deref(), Some(id));
+            assert_eq!(next(&mut q).as_deref(), Some(id));
+        }
+        assert_eq!(next(&mut q), None);
+
+        // A context that repeats begins again once they had their turn, in its order and shuffled.
+        for shuffle in [false, true] {
+            q.set_context("Mix".into(), CONTEXT.into(), ["a", "b", "c"].map(track).into(), 1);
+            assert!(q.after.is_empty(), "they belong to the context that played");
+            q.repeat = RepeatMode::Context;
+            q.set_shuffle(shuffle);
+            q.after.push(track("y"));
+            let rest = if shuffle { 2 } else { 1 };
+            assert_eq!(q.upcoming(SHOWN).iter().position(|u| u.source == UpcomingSource::After(0)), Some(rest));
+            for _ in 0..rest {
+                assert_ne!(next(&mut q).as_deref(), Some("y"));
+            }
+            assert_eq!(next(&mut q).as_deref(), Some("y"));
+            assert!(["a", "b", "c"].contains(&next(&mut q).unwrap().as_str()));
+            assert_eq!(q.upcoming(SHOWN).len(), if shuffle { 5 } else { 3 });
+        }
+    }
+
+    #[test]
+    fn before_a_song_in_between_there_is_the_one_it_came_after() {
+        let mut q = QueueModel::new();
+        q.set_context("Mix".into(), CONTEXT.into(), ["a", "b"].map(track).into(), 1);
+        q.after.extend(["y", "z"].map(track));
+        q.next_track(false);
+        q.next_track(false);
+        assert_eq!(q.playing_track().unwrap().title, "z");
+        assert_eq!(q.previous_track().unwrap().title, "b");
+        assert_eq!(q.previous_track().unwrap().title, "a");
+        // Picked by hand it plays at once, and the context goes on after it.
+        q.add_to_queue(track("x"));
+        q.after.push(track("w"));
+        assert_eq!(q.select_upcoming(2).unwrap().title, "w");
+        assert_eq!((q.playing_track().unwrap().title.as_str(), q.current_track().unwrap().title.as_str()), ("w", "a"));
+        assert_eq!(q.next_track(false).unwrap().title, "x");
+        assert_eq!(q.next_track(false).unwrap().title, "b");
+        assert_eq!(q.playing_track().unwrap().title, "b");
+    }
+
+    #[test]
+    fn what_waits_is_seen_behind_a_long_context() {
+        let mut q = QueueModel::new();
+        let songs: Vec<Track> = (0..200).map(|n| track(&n.to_string())).collect();
+        q.set_context("Mix".into(), CONTEXT.into(), songs, 0);
+        q.after.extend(["x", "y", "z"].map(track));
+        q.append_autoplay(vec![track("s")]);
+        let shown = q.upcoming(SHOWN);
+        assert_eq!((shown.len(), q.hidden(SHOWN)), (SHOWN + 3, 199 - SHOWN));
+        assert_eq!(shown[SHOWN].source, UpcomingSource::After(0));
+        // The places of that list count for everything that is done in it.
+        assert!(q.move_upcoming(SHOWN + 2, SHOWN));
+        assert!(q.insert_upcoming(SHOWN + 1, vec![track("new")]));
+        assert!(!q.move_upcoming(SHOWN, 0), "each part stays for itself");
+        assert_eq!(q.after.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["z", "new", "x", "y"]);
+        assert_eq!(q.select_upcoming(SHOWN).unwrap().title, "z");
+        assert_eq!(q.context_index, 0);
+    }
+
+    #[test]
+    fn a_cleared_part_of_the_queue_comes_back() {
+        let mut q = QueueModel::new();
+        q.set_context("Mix".into(), CONTEXT.into(), ["a", "b"].map(track).into(), 0);
+        q.after.extend(["y", "z"].map(track));
+        q.add_to_queue(track("x"));
+        q.clear(true);
+        q.after.push(track("w"));
+        assert!(q.undo_clear() && !q.undo_clear());
+        assert_eq!(q.after.len(), 3);
+        assert_eq!((q.after[0].title.as_str(), q.up_next.len()), ("y", 1));
+        q.clear(false);
+        q.set_context("Mix".into(), CONTEXT.into(), ["a", "b"].map(track).into(), 0);
+        assert!(!q.undo_clear() && q.up_next.is_empty(), "another context has a queue of its own");
     }
 
     #[test]
@@ -3585,7 +3875,7 @@ mod blends {
             assert!(!s.mixing);
             s.position_ms > 2500 && s.duration_ms == 3000
         });
-        player.send(PlayerCommand::ClearQueue);
+        player.send(PlayerCommand::ClearQueue { after: false });
         no_blend(&player, "c");
         player.send(mix(&tracks));
         ready(&player);
