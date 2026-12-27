@@ -17,11 +17,13 @@ mod pitch;
 pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
+mod quiet;
 mod room;
 mod scope;
 mod space;
 mod spectrum;
 mod speech;
+mod speed;
 mod voice;
 pub mod text;
 #[cfg(windows)]
@@ -30,8 +32,10 @@ pub use bands::{Bands, BANDS};
 pub use compare::Listen;
 pub use correct::{Correction, Filter, Shape, Unusable};
 pub use outputs::Sink;
+pub use quiet::silences;
 pub use scope::{Scope, Tones, TONES};
 pub use space::Crossfeed;
+pub use speed::Way;
 pub use spectrum::Spectrum;
 
 pub use chain::{Live, Source};

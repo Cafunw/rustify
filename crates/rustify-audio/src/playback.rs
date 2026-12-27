@@ -6,6 +6,7 @@ use crate::outputs::Sink;
 use crate::pulse;
 use crate::pitch::Pitch;
 use crate::voice::{Sides, Voice};
+use crate::speed::{Between, Way, SIDE};
 use crate::speech::Stretch;
 #[cfg(windows)]
 use crate::wasapi;
@@ -127,6 +128,19 @@ impl Splice {
     }
 }
 
+/// A part of a song that is played over and over, in frames of the output.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Round {
+    from: u64,
+    to: u64,
+}
+impl Round {
+    /// Where in the song it is after `at` frames without a jump back.
+    fn place(self, at: u64) -> u64 {
+        if at < self.to { at } else { self.from + (at - self.from) % (self.to - self.from) }
+    }
+}
+
 /// Which frame of the song is heard now. The output takes frames long before their turn, on Windows
 /// 100 ms, and lyrics would run ahead of the voice by as much.
 #[derive(Clone, Copy, Default)]
@@ -139,10 +153,12 @@ struct Heard {
     from: u64,
     /// How much faster than the clock it goes on. 0 for a song, 1 for a podcast at twice its speed.
     faster: f64,
+    /// All of this counts on when the part begins again.
+    round: Option<Round>,
 }
 impl Heard {
     fn new(from: u64) -> Self {
-        Self { end: from, at: None, from, faster: 0. }
+        Self { end: from, from, ..Default::default() }
     }
     /// The output took `frames` at `now`, and the first of them is heard after `delay`.
     fn took(&mut self, end: u64, frames: usize, now: Instant, delay: Option<Duration>, rate: u32) {
@@ -259,8 +275,9 @@ struct StreamQueue {
     error: Option<String>,
     generation: u64,
     tempo: Tempo,
-    /// How fast this one is played wherever it goes on from. Only speech is anything but 1.
-    pace: f32,
+    /// How fast this one is played wherever it goes on from, and what becomes of its pitch.
+    pace: (f32, Way),
+    round: Option<Round>,
     /// Frames since `tempo` began.
     played: u64,
     turn: Turn,
@@ -279,6 +296,11 @@ struct StreamQueue {
     stop: bool,
 }
 impl StreamQueue {
+    /// The frame of the song that is taken next.
+    fn now(&self) -> u64 {
+        let at = self.tempo.position(self.played) as u64;
+        self.round.map_or(at, |r| r.place(at))
+    }
     fn cue(&mut self, tempo: Tempo, live: bool) {
         self.retiming = live;
         self.rebuild = None;
@@ -346,7 +368,8 @@ impl Song {
                 error: None,
                 generation: 0,
                 tempo: Tempo::normal(0),
-                pace: 1.,
+                pace: (1., Way::Record),
+                round: None,
                 played: 0,
                 turn,
                 level: 1.,
@@ -541,25 +564,46 @@ impl Mix {
             std::mem::replace(&mut self.song, next.song).stop();
         }
         let mut q = self.song.queue.lock().map_err(|_| "audio queue unavailable")?;
-        let pace = q.pace;
-        q.cue(Tempo::speech(target, pace), false);
+        let (pace, way) = q.pace;
+        q.cue(Tempo::steady(target, pace, way), false);
         self.song.wake.notify_one();
         Ok(())
     }
     /// Goes on from the same place at another speed. `false` while two songs sound.
-    fn set_pace(&mut self, pace: f32) -> bool {
+    fn set_pace(&mut self, pace: f32, way: Way) -> bool {
         if self.is_mixing() {
             return false;
         }
         let Ok(mut q) = self.song.queue.lock() else { return false };
-        if q.pace != pace {
-            q.pace = pace;
-            let at = q.tempo.position(q.played) as u64;
-            q.cue(Tempo::speech(at, pace), false);
-            self.cuts += 1;
+        // At its own speed there is no difference.
+        let same = |(speed, by): (f32, Way)| speed == pace && (by == way || pace == 1.);
+        if same(std::mem::replace(&mut q.pace, (pace, way))) || q.eof && q.samples.is_empty() {
+            return true;
+        }
+        let at = q.now();
+        // Music sounds on as it was until the decoder is there. A voice stops between two words anyway.
+        let live = way != Way::Speech && !q.samples.is_empty();
+        q.cue(Tempo::steady(at, pace, way), live);
+        self.cuts += !live as u64;
+        self.song.wake.notify_one();
+        true
+    }
+    /// Plays a part over and over, or goes on after it. `false` while two songs sound.
+    fn go_around(&mut self, round: Option<Round>) -> bool {
+        if self.is_mixing() {
+            return false;
+        }
+        let Ok(mut q) = self.song.queue.lock() else { return false };
+        let at = q.now();
+        if std::mem::replace(&mut q.round, round) != round && !(q.eof && q.samples.is_empty()) {
+            let ((pace, way), live) = (q.pace, !q.samples.is_empty());
+            q.cue(Tempo::steady(at, pace, way), live);
             self.song.wake.notify_one()
         }
         true
+    }
+    fn round(&self) -> Option<Round> {
+        self.shown().queue.lock().ok()?.round
     }
 }
 
@@ -604,18 +648,28 @@ struct Start {
     pitch: Option<Pitch>,
     /// Frames before that place. Both need them, and nobody hears them.
     lead: u64,
+    /// The frame of the song that the decoder has next, counted by its own rate.
+    next: u64,
+    /// Frames of the decoder that come before all of this, for what looks to both sides.
+    back: usize,
 }
 impl Start {
-    fn new(reader: &mut StreamDecoder, from: u64, speed: f64, turn: Turn, rate: u32, channels: usize, sides: &Arc<Sides>) -> Self {
+    /// `parts` are those of a [`Tempo`]: how fast frames are taken, and what the pitch has to make shorter then.
+    #[allow(clippy::too_many_arguments)]
+    fn new(reader: &mut StreamDecoder, from: u64, parts: [f64; 2], side: usize, turn: Turn, rate: u32, channels: usize, sides: &Arc<Sides>) -> Self {
+        let [speed, shorter] = parts;
         let before = (from as f64 / speed) as u64;
-        let pitch = if turn.shift == 0. { 0 } else { Pitch::lead(rate).min(before) };
+        let pitch = if turn.shift == 0. && shorter == 1. { 0 } else { Pitch::lead(rate).min(before) };
         let voice = if turn.voice == 0. { 0 } else { Voice::lead(rate).min(before - pitch) };
         let lead = pitch + voice;
         let from = from - (lead as f64 * speed) as u64;
-        Self { packet: reader.seek(from.saturating_mul(reader.rate as u64) / rate as u64), lead, ..Self::here(reader.channels, turn, rate, channels, [voice, pitch], sides) }
+        let next = from.saturating_mul(reader.rate as u64) / rate as u64;
+        let back = next.min(side as u64);
+        let next = next - back;
+        Self { packet: reader.seek(next), lead, next, back: back as usize, ..Self::here(reader.channels, turn, shorter, rate, channels, [voice, pitch], sides) }
     }
     /// Without a move of the decoder.
-    fn here(from: usize, turn: Turn, rate: u32, channels: usize, [voice, pitch]: [u64; 2], sides: &Arc<Sides>) -> Self {
+    fn here(from: usize, turn: Turn, shorter: f64, rate: u32, channels: usize, [voice, pitch]: [u64; 2], sides: &Arc<Sides>) -> Self {
         // One channel is all middle, and more than two have a place of their own for the voice.
         let two = from == 2 && channels > 1;
         if !two {
@@ -624,8 +678,10 @@ impl Start {
         Self {
             packet: Ok(true),
             voice: (turn.voice != 0. && two).then(|| Voice::new(turn.voice, rate, voice as usize, sides.clone())),
-            pitch: (turn.shift != 0.).then(|| Pitch::new(turn.shift, rate, from.min(channels), pitch as usize)),
+            pitch: (turn.shift != 0. || shorter != 1.).then(|| Pitch::new(turn.shift, shorter, rate, from.min(channels), pitch as usize)),
             lead: 0,
+            next: 0,
+            back: 0,
         }
     }
     /// Frames that wait to go on from here.
@@ -665,12 +721,18 @@ fn run_stream_producer(
     let mut buf = Vec::new();
     let mut chunk = Vec::with_capacity(max_chunk);
     let turn = song.queue.lock().unwrap().turn;
-    let mut start = Start::here(src_ch, turn, out_rate, dst_ch, [0; 2], &song.sides);
+    let mut start = Start::here(src_ch, turn, 1., out_rate, dst_ch, [0; 2], &song.sides);
     let mut staged = None;
     let mut phrase = None;
     let mut rebuilding = false;
     let mut stretch: Option<Stretch> = None;
     let mut spoken = Vec::new();
+    // A part that is played over and over, in frames of the decoder, and what still dies away where it began again.
+    let mut round: Option<(u64, u64)> = None;
+    let mut joint = vec![0f32; src_ch];
+    let soft = (-1. / (0.004 * src_rate.max(1) as f32)).exp();
+    // Only for a song at another speed. It looks at frames on both sides, so some stay in `buf`.
+    let mut between: Option<Between> = None;
     loop {
         let mut q = song.queue.lock().unwrap();
         while !q.stop && generation == q.generation && !q.retiming && (q.samples.len() >= limit || q.eof) {
@@ -685,6 +747,7 @@ fn run_stream_producer(
         let rebuild = q.rebuild;
         let turn = q.turn;
         let played = q.played;
+        let around = q.round;
         let space = if retiming { max_chunk } else { (limit - q.samples.len()).min(max_chunk) };
         drop(q);
         if current != generation {
@@ -692,51 +755,87 @@ fn run_stream_producer(
             tempo = wanted;
             made = if rebuild.is_some() { 0 } else { played };
             sent = made;
-            stretch = tempo.speech.then(|| Stretch::new(out_rate, dst_ch, tempo.speed(0)));
-            buf.clear();
-            phase = 0;
+            stretch = (tempo.way == Way::Speech).then(|| Stretch::new(out_rate, dst_ch, tempo.speed(0)));
+            between = (tempo.way == Way::Record && tempo.lasts()).then(|| Between::new(tempo.speed(0) * src_rate as f64 / dst_rate as f64));
+            let side = if between.is_some() { SIDE } else { 0 };
+            phase = side as u64 * one;
             if retiming {
                 staged.get_or_insert_with(|| SampleRing::with_capacity(limit)).clear();
             }
             phrase = rebuild.map(|(_, period)| Phrase::new(out_rate, dst_ch, period));
             rebuilding = phrase.is_some();
-            let from = rebuild.map_or(tempo.position(made) as u64, |(leave, _)| leave);
+            let place = |at: u64| around.map_or(at, |r| r.place(at));
+            let from = rebuild.map_or_else(|| place(tempo.position(made) as u64), |(leave, _)| leave);
+            round = around.map(|r| (r.from * src_rate / dst_rate, r.to * src_rate / dst_rate)).filter(|(from, to)| from < to);
+            joint.fill(0.);
             // Speech gets its speed after all of this.
-            let speed = if stretch.is_some() { 1. } else { tempo.speed(made) };
-            start = Start::new(&mut reader, from, speed, turn, out_rate, dst_ch, &song.sides);
+            let parts = if stretch.is_some() { [1.; 2] } else { tempo.parts(made) };
+            start = Start::new(&mut reader, from, parts, side, turn, out_rate, dst_ch, &song.sides);
+            // Before the first frame of the song there is silence.
+            buf.clear();
+            buf.resize((side - start.back) * src_ch, 0.);
         }
         // Slower speech gets longer than it was, and has to fit all the same.
         let space = if stretch.is_some() { space.min((space as f64 * tempo.speed(0) * 0.9) as usize).max(dst_ch) } else { space };
         let hungry = start.ready() * dst_ch < space;
         // Carry the last source frame and fractional phase across packet boundaries.
         // Decode and resample outside the callback's queue lock.
-        if hungry && matches!(start.packet, Ok(true)) && phase / one + 1 >= (buf.len() / src_ch) as u64 {
-            buf.extend_from_slice(reader.samples());
+        let side = if between.is_some() { SIDE } else { 0 };
+        if hungry && matches!(start.packet, Ok(true)) && phase / one + 1 + side as u64 >= (buf.len() / src_ch) as u64 {
+            let here = buf.len();
+            let came = (reader.samples().len() / src_ch) as u64;
+            // The part ends in here, and its first frame follows the last one.
+            let ends = round.filter(|(from, to)| *to > *from && start.next < *to && start.next + came >= *to);
+            let some = ends.map_or(came, |(_, to)| to - start.next) as usize;
+            buf.extend_from_slice(&reader.samples()[..some * src_ch]);
+            start.next += came;
+            if joint.iter().any(|x| x.abs() > 1e-5) {
+                for frame in buf[here..].chunks_exact_mut(src_ch) {
+                    for (x, rest) in frame.iter_mut().zip(&mut joint) {
+                        *x += *rest;
+                        *rest *= soft
+                    }
+                }
+            }
             start.packet = reader.advance();
+            // So it does when the song is over a little before that.
+            let over = matches!(start.packet, Ok(false));
+            if let Some((from, _)) = ends.or(round.filter(|(_, to)| over && start.next < *to)) {
+                start.packet = reader.seek(from);
+                start.next = from;
+                if let (Some(last), Some(first)) = (buf.len().checked_sub(src_ch).map(|n| &buf[n..]), reader.samples().get(..src_ch)) {
+                    joint.iter_mut().zip(last).zip(first).for_each(|((rest, last), first)| *rest = last - first)
+                }
+            }
         }
         let ready = matches!(start.packet, Ok(true));
         chunk.clear();
         let frames = buf.len() / src_ch;
         while hungry && chunk.len() < space {
             let i = (phase / one) as usize;
-            if i >= frames || (ready && i + 1 == frames) {
+            if i >= frames || (ready && i + 1 + side >= frames) {
                 break;
             }
             let frac = (phase % one) as f32 / one as f32;
             for c in 0..dst_ch {
                 let sc = c % src_ch;
+                if let Some(between) = &between {
+                    chunk.push(between.at(&buf, src_ch, sc, i, frac));
+                    continue;
+                }
                 let a = buf[i * src_ch + sc];
                 let b = buf[(i + 1).min(frames - 1) * src_ch + sc];
                 chunk.push(a + (b - a) * frac);
             }
-            phase += ((src_rate << 16) as f64 * if stretch.is_some() { 1. } else { tempo.speed(made) }) as u64;
+            phase += ((src_rate << 16) as f64 * if stretch.is_some() { 1. } else { tempo.parts(made)[0] }) as u64;
             if start.lead > 0 {
                 start.lead -= 1
             } else {
                 made += 1
             }
         }
-        let used = (phase / one).min(frames as u64);
+        let past = (phase / one).min(frames as u64);
+        let used = if !ready && past == frames as u64 { past } else { past.saturating_sub(side as u64) };
         phase -= used * one;
         buf.drain(..used as usize * src_ch);
         let mut ended = !ready && buf.is_empty();
@@ -780,7 +879,7 @@ fn run_stream_producer(
             (made, sent) = (0, 0);
             buf.clear();
             phase = 0;
-            start = Start::new(&mut reader, tempo.from, tempo.speed(0), turn, out_rate, dst_ch, &song.sides);
+            start = Start::new(&mut reader, tempo.from, [tempo.speed(0), 1.], 0, turn, out_rate, dst_ch, &song.sides);
             continue;
         }
         let mut q = song.queue.lock().unwrap();
@@ -1395,7 +1494,8 @@ impl Player {
                 let end = mix.position();
                 if count > 0 || end != heard.end {
                     heard.took(end, count / out_ch, now, delay, out_rate);
-                    heard.faster = mix.speed() - 1.
+                    heard.faster = mix.speed() - 1.;
+                    heard.round = mix.round()
                 }
                 if std::mem::replace(&mut handovers, mix.handovers) != mix.handovers {
                     heard.from = end
@@ -1493,10 +1593,21 @@ impl Player {
         true
     }
 
-    /// How fast speech is played, from here on. Its pitch stays. `false` where that cannot be changed.
-    pub fn set_pace(&self, pace: f32) -> bool {
+    /// How fast what is heard goes on, and what becomes of its pitch. `false` where that cannot be changed now, as
+    /// while two songs sound.
+    pub fn set_pace(&self, pace: f32, way: Way) -> bool {
         let PlayerInner::Stream(s) = &self.inner else { return false };
-        s.shared.mix.lock().is_ok_and(|mut mix| mix.set_pace(pace.clamp(0.5, 3.)))
+        s.shared.mix.lock().is_ok_and(|mut mix| mix.set_pace(pace.clamp(0.5, 3.), way))
+    }
+
+    /// Plays from `part.0` to `part.1` over and over, in ms, without a gap between the end and the beginning.
+    /// `false` where that is not possible now, as while two songs sound.
+    pub fn go_around(&self, part: Option<(u64, u64)>) -> bool {
+        let PlayerInner::Stream(s) = &self.inner else { return false };
+        let frames = |ms: u64| (ms * s.out_rate as u64).div_ceil(1000);
+        // Less than this is a tone, and the decoder could not keep up.
+        let round = part.map(|(from, to)| Round { from: frames(from), to: frames(to) }).filter(|r| r.to >= r.from + s.out_rate as u64 / 5);
+        s.shared.mix.lock().is_ok_and(|mut mix| mix.go_around(round)) && round.is_some() == part.is_some()
     }
 
     /// Whether a cued blend can start even when it has no lead-in.
@@ -1725,7 +1836,8 @@ impl Player {
             PlayerInner::Stream(s) => (&s.shared.heard, s.out_rate),
         };
         let heard = heard.lock().map_or_else(|e| **e.get_ref(), |h| *h);
-        heard.frame(Instant::now(), rate) * 1000 / rate.max(1) as u64
+        let at = heard.frame(Instant::now(), rate);
+        heard.round.map_or(at, |r| r.place(at)) * 1000 / rate.max(1) as u64
     }
 
     pub fn total_ms(&self) -> u64 {
@@ -1890,7 +2002,8 @@ impl Player {
                 let target = target.min(total);
                 mix.seek(target)?;
                 s.shared.mixing.store(false, Ordering::Release);
-                *s.shared.heard.lock().map_err(|_| "audio position unavailable")? = Heard::new(target);
+                let mut heard = s.shared.heard.lock().map_err(|_| "audio position unavailable")?;
+                *heard = Heard { round: heard.round, ..Heard::new(target) };
                 s.shared.finished.store(false, Ordering::Relaxed);
                 Ok(())
             }
@@ -2139,6 +2252,97 @@ mod clicks {
             assert!(start.elapsed() < TIMEOUT, "it comes to its end");
             thread::sleep(Duration::from_millis(5))
         }
+    }
+
+    #[test]
+    fn a_song_goes_slower_and_faster_while_it_plays() {
+        let title = "slowed";
+        let song = wav(RATE, 1, (0..RATE * 40).map(|n| (n as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.6));
+        TAPES.lock().unwrap().entry(title.to_owned()).or_default().patient = true;
+        let out = Player::play_decoder(song, 0, None, Default::default(), 1., title).unwrap();
+        let hz = |from: usize| {
+            let part = &heard(title)[from..from + RATE as usize / 5];
+            part.windows(2).filter(|w| (w[0] < 0.) != (w[1] < 0.)).count() as f32 * 2.5
+        };
+        after(title, 300, || {});
+        for (speed, way, there) in [(0.8, Way::Record, 176.), (0.8, Way::Music, 220.), (1.25, Way::Music, 220.), (1.25, Way::Record, 275.), (1., Way::Music, 220.)] {
+            after(title, 40, || {
+                let at = out.position_ms();
+                assert!(out.set_pace(speed, way));
+                assert!(out.position_ms().abs_diff(at) <= 1, "it goes on where it is");
+            });
+            let mut now = 0.;
+            for _ in 0..20 {
+                let end = after(title, 280, || {});
+                now = hz(end - RATE as usize / 5);
+                if (now - there).abs() < 8. {
+                    break;
+                }
+            }
+            assert!((now - there).abs() < 8., "{speed} {way:?}: {now}");
+            // The place follows the speed, and a seek keeps it.
+            let (mut from, mut to) = (0, 0);
+            let a = after(title, 40, || from = out.position_ms());
+            let b = after(title, 1_000, || to = out.position_ms());
+            let went = (to - from) as f32 / ((b - a) as f32 * 1000. / RATE as f32);
+            assert!((went - speed).abs() < 0.03, "{speed} {way:?}: {went}");
+            after(title, 40, || out.seek_ms(3_000).unwrap());
+            let end = after(title, 500, || {});
+            now = hz(end - RATE as usize / 5);
+            assert!((now - there).abs() < 8., "{speed} {way:?} after a seek: {now}");
+        }
+        let heard = heard(title);
+        let jump = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
+        assert!(jump < 0.06, "a jump of {jump}, and the highest tone makes steps of 0.024");
+        out.set_pace(1.4, Way::Music);
+        out.seek_ms(39_800).unwrap();
+        let start = Instant::now();
+        while !out.is_finished() {
+            assert!(start.elapsed() < TIMEOUT, "it comes to its end");
+            thread::sleep(Duration::from_millis(5))
+        }
+    }
+
+    #[test]
+    fn a_part_goes_around_without_a_gap() {
+        let title = "around";
+        // Every place of the song has a height of its own.
+        let song = wav(RATE, 1, (0..RATE * 10).map(|n| n as f32 / (RATE * 10) as f32 * 0.8 + 0.1));
+        TAPES.lock().unwrap().entry(title.to_owned()).or_default().patient = true;
+        let out = Player::play_decoder(song, 0, None, Default::default(), 1., title).unwrap();
+        after(title, 100, || out.seek_ms(2_000).unwrap());
+        assert!(!out.go_around(Some((2_000, 2_050))), "too short");
+        after(title, 300, || assert!(out.go_around(Some((2_000, 3_000)))));
+        let mut at = Vec::new();
+        let begin = after(title, 900, || at.push(out.position_ms()));
+        for _ in 0..5 {
+            after(title, 290, || at.push(out.position_ms()));
+        }
+        assert!(at.iter().all(|ms| (2_000..3_000).contains(ms)) && at.windows(2).any(|w| w[1] < w[0]), "{at:?}");
+        let end = heard(title).len();
+        let place = |x: f32| ((x - 0.1) / 0.8 * 10_000.) as i32;
+        let heard = heard(title);
+        let places: Vec<i32> = heard[begin..end].iter().map(|x| place(*x)).collect();
+        assert!(places.iter().all(|ms| (1_990..3_010).contains(ms)), "never beside it, and never silent");
+        let back: Vec<usize> = (100..places.len() - 100).filter(|n| places[n - 1] > 2_900 && places[*n] <= 2_900 ).collect();
+        assert!(!back.is_empty());
+        for pair in back.windows(2) {
+            assert!(pair[1].abs_diff(pair[0]).abs_diff(RATE as usize) < 200, "a round is a second: {back:?}");
+        }
+        // It goes on after the part from where it is.
+        after(title, 100, || assert!(out.go_around(None)));
+        after(title, 1_500, || {});
+        assert!(out.position_ms() > 3_000);
+        // At another speed it goes around as well, and so it does at the very end of the song.
+        out.set_pace(1.25, Way::Music);
+        out.seek_ms(9_400).unwrap();
+        assert!(out.go_around(Some((9_300, 10_000))));
+        let mut least = u64::MAX;
+        for _ in 0..8 {
+            after(title, 200, || least = least.min(out.position_ms()));
+            assert!((9_290..=10_000).contains(&out.position_ms()) && !out.is_finished());
+        }
+        assert!(least < 9_400, "{least}");
     }
 
     #[test]
@@ -2473,7 +2677,7 @@ mod blends {
         let ready = |song: &Arc<Song>| wait("the decoder", || song.queue.lock().unwrap().is_ready());
         play(&mut mix, &mut blender, RATE as usize);
         for (pace, from) in [(2., 1.), (0.5, 3.), (1., 3.5)] {
-            assert!(mix.set_pace(pace));
+            assert!(mix.set_pace(pace, Way::Speech));
             ready(&song);
             assert!((mix.position() as f64 / RATE as f64 - from).abs() < 0.001, "it goes on at the same place");
             let out = play(&mut mix, &mut blender, RATE as usize);
@@ -2482,7 +2686,7 @@ mod blends {
             assert!((mix.position() as f64 / RATE as f64 - from - pace as f64).abs() < 0.001, "{pace}: {}", mix.position());
         }
         // A seek keeps the speed.
-        assert!(mix.set_pace(1.5));
+        assert!(mix.set_pace(1.5, Way::Speech));
         mix.seek(10 * RATE as u64).unwrap();
         ready(&song);
         play(&mut mix, &mut blender, RATE as usize);
