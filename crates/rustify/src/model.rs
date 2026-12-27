@@ -986,6 +986,7 @@ pub struct View {
     pub apple: apple::State,
     pub card_seq: u64,
     pub eq: equalizer::Editor,
+    pub held: compare::Held,
     pub plan: String,
     pub market: String,
     pub edit_when_ready: Option<String>,

@@ -389,7 +389,7 @@ impl Desk {
             self.extra.eq_pro = mode == 1;
             self.extra.eq_name = None;
         }
-        switch(ui, "eq-switch", sub(head, w - 52., 0., 52., 36.), &mut self.extra.eq_enabled, tr("Equalizer"));
+        self.compare_switch(ui, sub(head, w - 52., 0., 52., 36.));
 
         let b = line(56. + second, 36.);
         let menu_w = if tiny { w } else { (w - 200.).min(256.) };
@@ -490,10 +490,11 @@ impl Desk {
                 self.v.pane = Pane::Connect;
             }
         } else if !tiny {
+            let hold = tr("Hold a point to hear only that part");
             let hint_text = if self.v.eq.response {
                 tr("Frequency response   ·   Includes preamp gain")
             } else if narrow && !manual {
-                tr("Automatic gain compensation")
+                hold
             } else if narrow {
                 tr("Adjust gain in 0.5 dB steps")
             } else if self.extra.eq_pro {
@@ -501,12 +502,19 @@ impl Desk {
             } else {
                 tr("6 bands   ·   Drag to adjust   ·   Double-click to reset")
             };
-            // The end of it goes where there is no room for all.
-            let mut hint_text = hint_text;
-            while ui.ctx.measure(hint_text, 12.5, Weight::Regular).x > hint.width() {
-                let Some((first, _)) = hint_text.rsplit_once('·') else { break };
-                hint_text = first.trim_end()
+            // The end of it goes where there is no room for all, but that a point can be held is new to most.
+            let mut fits = |s: &str| ui.ctx.measure(s, 12.5, Weight::Regular).x <= hint.width();
+            let mut parts: Vec<&str> = hint_text.split('·').map(str::trim).collect();
+            if !self.v.eq.response && !narrow {
+                parts.push(hold);
+                while parts.len() > 2 && !fits(&parts.join("   ·   ")) {
+                    parts.remove(if parts.len() > 3 { parts.len() - 2 } else { 0 });
+                }
             }
+            while parts.len() > 1 && !fits(&parts.join("   ·   ")) {
+                parts.pop();
+            }
+            let hint_text = &parts.join("   ·   ");
             text_snug(ui, hint, hint_text, 12.5, Weight::Regular, MUTED);
         }
         if chip(ui, "eq-response", sub(b, response_x, 0., response_w, 30.), response_label, 13., self.v.eq.response) {
@@ -573,6 +581,7 @@ impl Desk {
 
         self.ears(ui, line(440. + view + trim, ears::height(narrow)), narrow, &mut held);
 
+        self.hear(ui.ctx);
         if held && !self.v.eq.dragging {
             self.v.eq.taken = Some(before.clone())
         }
@@ -689,11 +698,19 @@ impl Desk {
         false
     }
 
+    /// The press of a key that turns out to be held has switched it already.
+    pub fn take_back_switch(&mut self) {
+        self.extra.eq_enabled ^= true;
+        // It was never meant, so there is nothing to undo.
+        (self.v.eq.dragging, self.v.eq.taken, self.v.eq.undo) = (true, None, None)
+    }
+
     /// White is what you set, violet is what plays.
     fn chart(&mut self, ui: &mut Ui, a: Rect, cfg: &mut EqConfig, dim: f32, held: &mut bool) -> bool {
         let indices: &[usize] = if self.extra.eq_pro { &ALL } else { &BASIC };
         let graph = sub(a, 32., 24., a.width() - 32., 156.);
-        self.live_bars(ui, graph, indices);
+        let look = self.compare_look(ui, graph, indices.len());
+        self.live_bars(ui, graph, indices, &look);
         for (label, y) in [("dB", graph.top() - 24.), ("Hz", graph.bottom() + 6.)] {
             text(ui, rect(a.left(), y, 32., 20.), label, 12., Weight::Medium, MUTED);
         }
@@ -706,7 +723,8 @@ impl Desk {
                 self.v.eq.measured = Some((*cfg, rate, values));
             }
             if let Some((_, _, values)) = &self.v.eq.measured {
-                response_plot(ui, graph, values, dim, &mut self.v.eq.inspected);
+                response_plot(ui, graph, values, dim, &mut self.v.eq.inspected, &look);
+                self.compare_over(ui, graph, &look)
             }
             return false;
         }
@@ -730,7 +748,10 @@ impl Desk {
                 self.v.eq.grab = if off.abs() <= GRAB { off } else { 0. };
             }
             let mut step = 0.5;
-            if r.secondary_clicked || (r.held && self.v.eq.ignore_drag == Some(i)) {
+            let heard = self.hear_band(ui, i, vec2(x, mid - v * scale), &r, graph, indices);
+            if heard {
+                // The hand looks for something and does not set it.
+            } else if r.secondary_clicked || (r.held && self.v.eq.ignore_drag == Some(i)) {
                 v = 0.;
             } else if (r.held || r.pressed) && (r.pressed || r.delta != Vec2::ZERO) {
                 if let Some(pointer) = r.pointer {
@@ -776,14 +797,15 @@ impl Desk {
                 ui.ctx.set(value_id, rust_glass::animation::Spring::new(v));
             }
             let gain = ui.ctx.animate(value_id, v, Tuning::new(0.26, 0.95)).clamp(-EQ_MAX_DB, EQ_MAX_DB);
+            let gain = gain * look.gain();
             points.push((vec2(x, mid - gain * scale), hot, down));
             ui.focus_ring(id, Rect::from_center_size(vec2(x, mid - gain * scale), Vec2::splat(20.)), 10.);
             // Too narrow for a number each: one at a time, and every other frequency.
             let tight = dx < 34.;
             if !tight {
                 let size = if dx < 43. { 11.5 } else { 12.5 };
-                center(ui, rect(x - 24., graph.top() - 24., 48., 20.), &signed(v), size, Weight::Semibold, if v == 0. || !self.extra.eq_enabled { MUTED } else { WHITE });
-            } else if r.hovered || r.held {
+                center(ui, rect(x - 24., graph.top() - 24., 48., 20.), &signed(v), size, Weight::Semibold, if v == 0. || !self.extra.eq_enabled { MUTED } else { WHITE }.fade(look.numbers()));
+            } else if (r.hovered || r.held) && look.numbers() == 1. {
                 readout(ui, graph, x, PRO_FREQ[i], v);
             }
             if !tight || k % 2 == 0 {
@@ -794,21 +816,29 @@ impl Desk {
             ui.painter().fill(rect(at.x - 0.5, graph.top() + 6., 1., graph.height() - 12.), 0., Color::white(0.05 + 0.13 * hot));
         }
         let line: Vec<_> = points.iter().map(|p| p.0).collect();
-        shape(ui, graph, &through(&line, graph), dim);
+        compare::curve(ui, graph, &through(&line, graph), dim, &look);
+        let opacity = ui.opacity;
         for (at, hot, down) in points {
+            let kept = look.kept(at.x);
+            let hot = hot * ((kept - 0.22) / 0.78);
+            if css::apple() {
+                ui.opacity = opacity * look.numbers().max((kept - 0.22) / 0.78 * look.part_shown())
+            }
             let size = 13. + 4. * hot - 2. * down;
             let mut p = ui.painter();
             p.fill(Rect::from_center_size(at, Vec2::splat(size + 12.)), Corner::Capsule, accent_color().fade(0.28 * hot));
             let dot = Rect::from_center_size(at, Vec2::splat(size));
             p.shadow(dot, Corner::Capsule, 5., Color::black(0.4 * dim));
             // Opaque also when off, or the line would show through.
-            p.fill(dot, Corner::Capsule, Color::hex(0x8a8796).lerp(WHITE, (dim - 0.48) / 0.52));
+            p.fill(dot, Corner::Capsule, Color::hex(0x8a8796).lerp(WHITE, (dim - 0.48) / 0.52 * kept));
         }
+        ui.opacity = opacity;
+        self.compare_over(ui, graph, &look);
         changed
     }
 
     /// Five spectrum samples per band, faint behind the curve.
-    fn live_bars(&mut self, ui: &mut Ui, graph: Rect, indices: &[usize]) {
+    fn live_bars(&mut self, ui: &mut Ui, graph: Rect, indices: &[usize], look: &compare::Look) {
         // Connect reports remote playback progress but supplies no audio samples.
         if self.extra.eq_no_spectrum || self.remote_target().is_some() || !graph.intersects(&ui.clip) {
             return;
@@ -848,13 +878,17 @@ impl Desk {
             let height = (level * range).max(1.5);
             let x = graph.left() + (i as f32 + 0.5) * pitch;
             ui.painter().gradient(rect(x - width * 0.5, floor - height, width, height),
-                Corner::Capsule, Color::white(0.05 + 0.2 * level),
+                Corner::Capsule, Color::white((0.05 + 0.2 * level) * look.kept(x)),
                 Color::white(0.04), vec2(0., 1.));
         }
     }
 }
 /// A switch that also takes clicks on the rest of `a`: alone it is only 27 high.
 fn switch(ui: &mut Ui, key: &str, a: Rect, on: &mut bool, label: &str) -> bool {
+    switch_with(ui, key, a, on, label).0
+}
+/// [`switch`] with what the pointer does to the line and to the switch itself.
+pub(crate) fn switch_with(ui: &mut Ui, key: &str, a: Rect, on: &mut bool, label: &str) -> (bool, Response, Response) {
     let before = *on;
     let line = ui.interact(ui.make_id((key, "line")), a, Sense::Click);
     if line.hovered {
@@ -863,7 +897,7 @@ fn switch(ui: &mut Ui, key: &str, a: Rect, on: &mut bool, label: &str) -> bool {
     *on ^= line.clicked();
     let r = ui.in_rect(key, sub(a, 0., 4.5, 52., 27.5), |ui| ui.add(Toggle::new(on).scale(0.86).tint(accent_color())));
     ui.ctx.access_label(r.id, label);
-    before != *on
+    (before != *on, line, r)
 }
 pub(crate) fn picker(ui: &mut Ui, key: &str, a: Rect, selected: &mut usize, options: &[&str]) -> bool {
     let most = (ui.ctx.screen.height() * 0.48).min(368.);
@@ -935,7 +969,7 @@ fn through(points: &[Vec2], g: Rect) -> Vec<Vec2> {
     out
 }
 /// The line and the light below it.
-fn shape(ui: &mut Ui, g: Rect, line: &[Vec2], dim: f32) {
+pub(crate) fn shape(ui: &mut Ui, g: Rect, line: &[Vec2], dim: f32) {
     let color = Color::hex(0x6c697a).lerp(accent_color(), ((dim - 0.48) / 0.52).clamp(0., 1.));
     let step = 2f32.max(1. / ui.ctx.pixels_per_point);
     let mut p = ui.painter();
@@ -956,7 +990,7 @@ fn shape(ui: &mut Ui, g: Rect, line: &[Vec2], dim: f32) {
         p.line(l[0], l[1], 2.5, color);
     }
 }
-fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut Option<usize>) {
+fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut Option<usize>, look: &compare::Look) {
     let scale = grid(ui, g, (values.iter().map(|v| v.abs()).fold(6., f32::max) / 6.).ceil() * 6.);
     for f in [20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.] {
         if f > 10000. && g.width() < 420. {
@@ -971,8 +1005,8 @@ fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut
         };
         center(ui, rect(label_x - 20., g.bottom() + 6., 40., 20.), &label, 12., Weight::Medium, MUTED);
     }
-    let point = |i: usize| vec2(g.left() + g.width() * i as f32 / 256., g.center().y - values[i] * scale);
-    shape(ui, g, &(0..values.len()).map(point).collect::<Vec<_>>(), dim);
+    let point = |i: usize| vec2(g.left() + g.width() * i as f32 / 256., g.center().y - values[i] * scale * look.gain());
+    compare::curve(ui, g, &(0..values.len()).map(point).collect::<Vec<_>>(), dim, look);
     let id = ui.make_id("eq-inspect");
     let r = ui.interact(id, g, Sense::Hover);
     ui.focusable(id);
@@ -1001,7 +1035,7 @@ fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut
     if adjusting {
         ui.ctx.request_repaint_after(Duration::from_millis(100));
     }
-    if r.hovered || adjusting {
+    if (r.hovered || adjusting) && look.numbers() == 1. {
         let v = point(i);
         let dot = Rect::from_center_size(v, Vec2::splat(8.));
         ui.painter().fill(rect(v.x - 0.5, g.top(), 1., g.height()), 0., Color::white(0.36));
@@ -1014,7 +1048,7 @@ fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut
             tr("Hover to inspect gain"),
             12.,
             Weight::Medium,
-            MUTED,
+            MUTED.fade(look.numbers()),
         );
     }
 }
@@ -1029,7 +1063,7 @@ fn readout(ui: &mut Ui, g: Rect, x: f32, hz: f32, db: f32) {
     };
     center(ui, rect(x - 70., g.top() - 24., 140., 20.), &level(hz, db), 12.5, Weight::Semibold, WHITE);
 }
-fn frequency(indices: &[usize], x: f32) -> f32 {
+pub(crate) fn frequency(indices: &[usize], x: f32) -> f32 {
     let i = (x.floor().max(0.) as usize).min(indices.len() - 2);
     let a = PRO_FREQ[indices[i]];
     let b = PRO_FREQ[indices[i + 1]];

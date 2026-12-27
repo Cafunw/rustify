@@ -1,5 +1,6 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
 use crate::chain::{Live, Report};
+use crate::compare::{Ask, Compare, Listen};
 use crate::room::Room;
 use crate::space::{Crossfeed, Place, Spread};
 use crate::spectrum::Tap;
@@ -160,6 +161,7 @@ pub struct EqShared {
     version: AtomicU64,
     pub(crate) tap: Tap,
     place: Place,
+    ask: Ask,
     report: Report,
 }
 impl Default for EqShared {
@@ -176,6 +178,7 @@ impl EqShared {
             version: AtomicU64::new(1),
             tap: Tap::default(),
             place: Place::default(),
+            ask: Ask::default(),
             report: Report::default(),
         }
     }
@@ -201,6 +204,10 @@ impl EqShared {
     /// What is done to the sound right now.
     pub fn live(&self) -> Live {
         self.report.read()
+    }
+    /// Lets only this be heard for a moment. It has to be said again before that is over.
+    pub fn listen(&self, to: Listen) {
+        self.ask.ask(to)
     }
     pub fn set_crossfeed(&self, kind: Crossfeed) {
         self.place.set_crossfeed(kind)
@@ -389,6 +396,7 @@ pub(crate) struct EqRuntime {
     capture: bool,
     room: Room,
     spread: Spread,
+    compare: Compare,
     /// The least the limiter let through since the last report.
     lowest: f32,
     live: Live,
@@ -472,6 +480,7 @@ impl EqRuntime {
             capture: false,
             room,
             spread,
+            compare: Compare::new(fs, channels),
             lowest: 1.,
             live: Live::default(),
         };
@@ -499,6 +508,10 @@ impl EqRuntime {
         self.capture = self.shared.tap.requested();
         self.room.go(self.shared.place.distance());
         self.spread.follow(&self.shared.place);
+        self.compare.follow(&self.shared.ask);
+        if self.room.on_the_way() || (self.live.crossfeed, self.live.sides) != (self.spread.kind, self.spread.wanted_sides) {
+            self.compare.changed()
+        }
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
             // A concurrent UI edit can wait for the next buffer. Audio never waits.
@@ -517,6 +530,7 @@ impl EqRuntime {
                     EqEffect::None
                 };
                 self.version = ver;
+                self.compare.changed()
             }
         }
         self.report()
@@ -707,6 +721,10 @@ impl EqRuntime {
     #[inline]
     pub(crate) fn frame(&mut self, frame: &mut [f32], volume: f32) {
         let mut peak = 0f32;
+        let compares = self.compare.is_on();
+        if compares {
+            self.compare.keep(frame)
+        }
         for (c, x) in frame.iter_mut().enumerate() {
             *x = self.process(c, *x);
         }
@@ -715,6 +733,9 @@ impl EqRuntime {
         }
         self.room.frame(frame);
         self.spread.frame(frame);
+        if compares {
+            self.compare.frame(frame)
+        }
         for x in frame.iter_mut() {
             *x *= volume;
             peak = peak.max(x.abs());

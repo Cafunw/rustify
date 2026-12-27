@@ -79,6 +79,9 @@ impl Room {
     pub(crate) fn go(&mut self, distance: f32) {
         self.wanted = distance
     }
+    pub(crate) fn on_the_way(&self) -> bool {
+        self.now != self.wanted
+    }
     pub(crate) fn is_here(&self) -> bool {
         self.now == 0. && self.wanted == 0. && self.gains.mix == 0.
     }

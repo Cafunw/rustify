@@ -230,3 +230,119 @@ async fn the_next_room() {
         }
     }
 }
+
+/// The switch and the points of the equalizer are held to hear the difference, and then all is as it was.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn hold_to_compare() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let tag = if size == SMALL { format!("{tag}-small") } else { tag.to_owned() };
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            play_sound(&mut w, "water").await;
+            let d = w.desk();
+            (d.extra.eq_enabled, d.extra.eq_gains) = (true, [6., 4., -2., 1., 3., 5.]);
+            d.extra.tune(d.player.equalizer());
+            w.go(Route::Settings).await;
+            w.scroll_to("Equalizer", 112.).await;
+            let node = |w: &Walk, label: &str| w.node(label).unwrap_or_else(|| panic!("{label}")).rect;
+            let switch = node(&w, "Equalizer").center();
+            w.at(switch);
+            w.wait().await;
+            w.save(&format!("sound-hold-{tag}-hint"));
+            let chart = Rect { min: node(&w, "60 Hz equalizer").min - vec2(34., 20.), max: node(&w, "15000 Hz equalizer").max + vec2(4., 6.) };
+            let set = w.desk().extra.eq_gains;
+            // A long press on the switch lets go of the curve, and the end of it switches nothing.
+            w.events(&[E::PointerDown]);
+            w.strip(&format!("sound-hold-{tag}-flat"), chart, 48, 4);
+            w.wait().await;
+            w.save(&format!("sound-hold-{tag}-plain"));
+            assert!(w.node("Equalizer").is_some() && w.desk().v.held_plain());
+            w.events(&[E::PointerUp]);
+            w.strip(&format!("sound-hold-{tag}-swings"), chart, 48, 4);
+            w.wait().await;
+            assert!(!w.desk().v.held_plain() && w.desk().extra.eq_enabled);
+            // A short one still switches it.
+            w.press(switch);
+            w.wait().await;
+            assert!(!w.desk().extra.eq_enabled);
+            w.press(switch);
+            w.wait().await;
+            assert!(w.desk().extra.eq_enabled);
+            // A point is held and moved to both sides, and its gain stays.
+            let a = node(&w, "400 Hz equalizer");
+            let mid = a.center().y + 2. * (a.height() - 24. - 12.) * 0.5 / 6.;
+            let at = vec2(a.center().x + 3., mid);
+            w.at(at);
+            w.events(&[E::PointerDown]);
+            w.strip(&format!("sound-hold-{tag}-comes"), chart, 40, 4);
+            w.wait().await;
+            w.save(&format!("sound-hold-{tag}-part"));
+            assert_eq!(w.desk().v.held_part().map(f32::round), Some(400.));
+            for n in 1..=16 {
+                w.at(at + vec2(a.width() * 2.4 * n as f32 / 16., 14.));
+                w.frames(1)
+            }
+            w.wait().await;
+            let hz = w.desk().v.held_part().expect("still held");
+            assert!((2800. ..9000.).contains(&hz), "{hz}");
+            w.save(&format!("sound-hold-{tag}-moved"));
+            w.events(&[E::PointerUp]);
+            w.wait().await;
+            assert_eq!((w.desk().v.held_part(), w.desk().extra.eq_gains), (None, set));
+            // A press that moves up at once still sets the point.
+            w.at(at);
+            w.events(&[E::PointerDown]);
+            w.at(at - vec2(0., 24.));
+            w.wait().await;
+            assert_eq!(w.desk().v.held_part(), None);
+            w.events(&[E::PointerUp]);
+            assert_ne!(w.desk().extra.eq_gains, set);
+            w.click("Undo");
+            w.wait().await;
+            // The same from the keyboard.
+            let id = w.node("150 Hz equalizer").expect("a band").id;
+            w.host.ctx.focus_with_keys(id);
+            w.frames(2);
+            w.tap(Key::Enter);
+            w.wait().await;
+            assert_eq!(w.desk().v.held_part().map(f32::round), Some(150.));
+            w.tap(Key::Left);
+            w.tap(Key::Left);
+            w.wait().await;
+            assert!(w.desk().v.held_part().is_some_and(|hz| hz < 125.));
+            w.save(&format!("sound-hold-{tag}-keys"));
+            w.tap(Key::Enter);
+            w.wait().await;
+            assert_eq!((w.desk().v.held_part(), w.desk().extra.eq_gains), (None, set));
+            let id = w.desk().v.held_switch().expect("the switch");
+            w.host.ctx.focus_with_keys(id);
+            w.frames(2);
+            w.tap(Key::Enter);
+            assert!(!w.desk().extra.eq_enabled, "a press switches it");
+            w.frames(20);
+            for _ in 0..12 {
+                w.events(&[E::Repeat(Key::Enter)]);
+                w.frames(2)
+            }
+            assert!(w.desk().v.held_plain() && w.desk().extra.eq_enabled, "and held it compares");
+            w.wait().await;
+            assert!(!w.desk().v.held_plain() && w.desk().extra.eq_enabled);
+            if size == NORMAL {
+                // In the other view as well.
+                w.click("Response");
+                w.wait().await;
+                let switch = node(&w, "Equalizer").center();
+                w.at(switch);
+                w.events(&[E::PointerDown]);
+                w.wait().await;
+                assert!(w.desk().v.held_plain());
+                w.save(&format!("sound-hold-{tag}-response"));
+                w.events(&[E::PointerUp]);
+                w.wait().await;
+                w.click("Edit bands");
+            }
+        }
+    }
+}

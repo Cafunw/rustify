@@ -13,6 +13,7 @@ mod css;
 mod debug_info;
 mod device_names;
 mod devices;
+mod compare;
 mod distance;
 mod dj;
 mod ears;
