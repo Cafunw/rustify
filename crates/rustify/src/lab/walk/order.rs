@@ -130,3 +130,99 @@ async fn a_long_list_is_put_in_order() {
     }
     css::set_skin(Skin::Glass);
 }
+/// How much the songs `a` and `b` have in common, from what the page knows of them.
+fn goes(w: &mut Walk, a: &Track, b: &Track) -> rustify_core::order::Fit {
+    let [a, b] = [a, b].map(|t| w.app.0.tempo(&t.uri).cloned().expect("a tempo"));
+    rustify_core::order::fit(&a, &b)
+}
+/// The room between two rows that lie next to each other.
+fn between(w: &Walk, a: &str, b: &str) -> f32 {
+    song_row(w, b).top() - song_row(w, a).bottom()
+}
+/// Gaps of a mixed playlist open wide where a song fits, stay narrow where it clashes, and are heard.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn gaps_draw_songs_that_fit() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, WIDE, false).await;
+        let shot = |s: &str| format!("e7-magnet-{tag}-{s}");
+        // An order of songs where each fits to the next, so that there are such gaps at all.
+        w.app.0.open_arrange(&mut w.host.ctx, list("m_kitchen").uri(), "Kitchen radio");
+        w.wait().await;
+        w.click("Save order");
+        w.wait().await;
+        w.click("Mix");
+        w.wait().await;
+        w.scroll_to("Engines Below", 170.).await;
+        let songs = titled(&mut w, "m_kitchen");
+        let names = titles(&mut w, "m_kitchen");
+        // A song, and two gaps in reach of it: one it fits into and one it does not.
+        let gap = |w: &mut Walk, s: usize, slot: usize| [goes(w, &songs[slot - 1], &songs[s]), goes(w, &songs[s], &songs[slot])];
+        let mut found = None;
+        for s in 0..9 {
+            let free: Vec<usize> = (1..9).filter(|n| *n != s && *n != s + 1).collect();
+            let good = free.iter().copied().find(|n| gap(&mut w, s, *n).iter().all(|f| f.good()));
+            let bad = free.iter().copied().find(|n| gap(&mut w, s, *n).iter().any(|f| !f.beats));
+            if let (Some(good), Some(bad)) = (good, bad) {
+                found = Some((s, good, bad));
+                break;
+            }
+        }
+        let (s, good, bad) = found.expect("gaps of both kinds");
+        let from = w.top(&names[s]);
+        let at = |w: &Walk, slot: usize| {
+            let (a, b) = (song_row(w, &names[slot - 1]), song_row(w, &names[slot]));
+            vec2(from.x + 330., (a.bottom() + b.top()) * 0.5 + 8.)
+        };
+        let (wide, narrow) = (at(&w, good), at(&w, bad));
+        let rest = between(&w, &names[good - 1], &names[good]);
+        carry(&mut w, from, narrow);
+        w.frames(10);
+        w.save(&shot("clash"));
+        let closed = between(&w, &names[bad - 1], &names[bad]);
+        let said = w.app.0.gap_says(&w.host.ctx).expect("a reason");
+        assert!(said.0.ends_with("tempos clash") && !said.2, "{tag}: {said:?}");
+        // To the one that fits. Its opening is a motion of its own.
+        w.at(wide);
+        let place = Rect::from_center_size(vec2(wide.x - 60., wide.y), vec2(420., 170.));
+        assert!(w.strip(&shot("opens"), place, 24, 2) > 4, "{tag}");
+        assert!(w.desk().local.mix_preview.is_none(), "{tag}: nothing is heard at once");
+        w.frames(40);
+        w.save(&shot("fits"));
+        let open = between(&w, &names[good - 1], &names[good]);
+        let said = w.app.0.gap_says(&w.host.ctx).expect("a reason");
+        assert!(said.2, "{tag}: {said:?}");
+        assert!(open - rest > 12. && closed - rest < 8. && open - closed > 10., "{tag}: {rest}, {closed} and {open}");
+        // Held still it is heard, and that ends when the song is let go.
+        for _ in 0..200 {
+            w.frames(4);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            if w.desk().local.mix_preview.is_some() { break }
+        }
+        assert!(w.desk().local.mix_preview.is_some(), "{tag}: the transition is heard");
+        w.save(&shot("heard"));
+        let_go(&mut w);
+        for _ in 0..100 {
+            w.frames(2);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            if w.desk().local.mix_preview.is_none() { break }
+        }
+        assert!(w.desk().local.mix_preview.is_none(), "{tag}: and no longer than it is held");
+        let after = titles(&mut w, "m_kitchen");
+        assert_eq!(after[if s < good { good - 1 } else { good }], names[s], "{tag}: it is where it was let go");
+        control(&mut w, 'z');
+        w.frames(60);
+        assert_eq!(titles(&mut w, "m_kitchen"), names, "{tag}");
+        assert!((between(&w, &names[good - 1], &names[good]) - rest).abs() < 0.5, "{tag}: the rows are back");
+
+        // Where nobody asked for tempos nothing is said.
+        w.desk().toggle_mix(list("m_kitchen").uri());
+        w.wait().await;
+        let (from, to) = (w.top(&names[0]), song_row(&w, &names[4]).center());
+        carry(&mut w, from, vec2(from.x + 330., to.y));
+        assert!(w.app.0.gap_says(&w.host.ctx).is_none(), "{tag}");
+        w.at(from);
+        let_go(&mut w);
+    }
+    css::set_skin(Skin::Glass);
+}

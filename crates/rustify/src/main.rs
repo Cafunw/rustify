@@ -61,6 +61,7 @@ mod clean;
 mod clips;
 mod landing;
 mod library;
+mod magnet;
 mod memory;
 mod menus;
 mod motion;

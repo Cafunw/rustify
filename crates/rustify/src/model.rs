@@ -1117,6 +1117,8 @@ pub struct View {
     pub queue_top: f32,
     /// When rows were last apart for something that is dragged between them.
     pub rows_part: f64,
+    /// The gap between two rows that songs are held over, where it can tell how they would sound there.
+    pub magnet: Option<magnet::Magnet>,
     /// The plate with what is dragged as it was drawn last, and what that would lie on where it was taken from.
     pub plate: Option<landing::Plate>,
     pub drag_home: Option<(u64, Rect)>,

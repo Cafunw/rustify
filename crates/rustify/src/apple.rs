@@ -3516,7 +3516,7 @@ impl Desk {
             // Each disc counts its songs from one.
             let before = discs.partition_point(|at| *at <= i);
             let number = i + 1 - discs[..before].last().copied().unwrap_or(0);
-            let aside = if live { self.row_aside(ui, id, i, slot) } else { 0. };
+            let aside = if live { self.row_aside(ui, id, i, slot, false) } else { 0. };
             let b = sub(area, 0., way.y + disc_room(before) + aside, w, h);
             if !even && !b.intersects(&ui.clip) {
                 continue;
