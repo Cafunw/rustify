@@ -189,3 +189,46 @@ async fn the_queue_becomes_a_playlist() {
     }
     css::set_skin(Skin::Glass);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_queue_says_how_long_it_goes_on() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, true).await;
+        let shot = |s: &str| format!("93-left-{tag}-{s}");
+        w.desk().player.set_autoplay(false);
+        w.desk().v.pane = Pane::Queue;
+        w.wait().await;
+        let sum = |w: &mut Walk| {
+            let a = w.desk().audio.clone();
+            (a.upcoming.iter().map(|u| u.track.duration_ms).sum::<u64>() + a.duration_ms - a.position_ms).div_ceil(60_000)
+        };
+        let minutes = sum(&mut w);
+        assert_eq!(w.desk().queue_time(), Some(format!("{minutes} min left")), "{tag}");
+        w.save(&shot("some"));
+        // Longer than an hour, and with more songs than the panel shows. The words go over into the new ones.
+        let songs = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.tracks.clone(),
+            _ => panic!("no list"),
+        };
+        for t in songs.iter().cycle().take(100) {
+            w.desk().player.add_to_queue(t.clone())
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        let end = w.host.ctx.screen.right();
+        let changes = w.strip(&shot("changes"), rect(end - 400., 60., 400., 160.), 24, 2);
+        assert!(changes >= 4, "{tag}: {changes}");
+        w.wait().await;
+        w.save(&shot("many"));
+        let all = songs.iter().cycle().take(100).map(|t| t.duration_ms).sum::<u64>();
+        let said = w.desk().queue_time().expect("a time");
+        let hours: u64 = said.split(' ').next().and_then(|h| h.parse().ok()).expect("hours");
+        assert!(hours >= all / 3_600_000 && hours <= all / 3_600_000 + 1 && said.contains(" hr "), "{tag}: {said}");
+        // Without an end there is nothing to say.
+        w.desk().player.set_repeat(RepeatMode::Context);
+        w.wait().await;
+        assert_eq!(w.desk().queue_time(), None, "{tag}");
+        w.save(&shot("repeats"));
+    }
+    css::set_skin(Skin::Glass);
+}

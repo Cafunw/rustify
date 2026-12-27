@@ -3467,6 +3467,37 @@ mod blends {
     }
 
     #[test]
+    fn the_queue_knows_how_long_it_goes_on() {
+        let song = |id: &str, seconds: u64| Track { duration_ms: seconds * 1000, ..track(id) };
+        let mut q = QueueModel::new();
+        q.set_context("Mix".into(), CONTEXT.into(), vec![song("a", 100), song("b", 10), song("c", 20), song("d", 40)], 0);
+        let now = song("a", 100);
+        assert_eq!(q.length(Some(&now), 1.), Some(70_000));
+        q.add_to_queue(song("x", 300));
+        q.append_autoplay(vec![song("y", 1000)]);
+        assert_eq!(q.length(Some(&now), 1.), Some(1_370_000));
+        assert_eq!(q.to_come().count(), 5);
+        // What cannot be played takes no time, and a podcast less when it goes faster.
+        q.add_to_queue(Track { playable: false, ..song("z", 500) });
+        q.add_to_queue(Track { uri: "spotify:episode:e".into(), ..song("e", 60) });
+        assert_eq!(q.length(Some(&now), 2.), Some(1_400_000));
+        q.up_next.clear();
+        // Songs that go over into each other share some of it. That of the current one is known already.
+        q.mix_context = CONTEXT.into();
+        let over = Blend { leave_ms: 8_000, enter_ms: 1_000, ..blend(0) };
+        q.blends = [("a", "b"), ("b", "c")].map(|(a, b)| ((track(a).uri, track(b).uri), over)).into();
+        assert_eq!(q.length(Some(&now), 1.), Some(1_070_000 - 1_000 - 2_000 - 1_000));
+        q.blends.clear();
+        // Over and over there is no end, and neither is one known with a song of unknown length.
+        q.repeat = RepeatMode::Context;
+        assert_eq!((q.length(Some(&now), 1.), q.to_come().count()), (None, 4));
+        q.repeat = RepeatMode::Off;
+        q.add_to_queue(track("unknown"));
+        assert_eq!(q.length(Some(&now), 1.), None);
+        assert_eq!(QueueModel::new().length(None, 1.), Some(0));
+    }
+
+    #[test]
     fn the_queue_follows_a_song_that_already_plays() {
         let mut q = QueueModel::new();
         let tracks: Vec<Track> = ["a", "b", "c"].map(track).into();

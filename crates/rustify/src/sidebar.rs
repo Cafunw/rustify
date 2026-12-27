@@ -289,7 +289,8 @@ impl Desk {
             ui.spacing = 0.;
             if let Some(song) = self.audio.now_playing.clone() {
                 let line = side_title(ui, tr("Now playing"), 42.);
-                self.queue_tools(ui, line);
+                let title = ui.ctx.measure(tr("Now playing"), TEXT, Weight::Bold).x;
+                self.queue_tools(ui, line, Some(title));
                 let b = row(ui, ROW);
                 let (r, h) = hit(ui, "current", b, item_title(&song.uri, &song.title));
                 self.side_row(ui, b, &recent_item_from_track(&song), song.explicit, h, true);

@@ -1289,7 +1289,7 @@ impl Desk {
         ScrollArea::new().id("next").fade(6., 28.).drag_scroll(songs_held(ui.ctx)).show(ui, |ui| {
             ui.spacing = 2.;
             let a = row(ui, 32.);
-            self.queue_tools(ui, a);
+            self.queue_tools(ui, a, None);
             self.queue_groups(ui)
         })
     }
