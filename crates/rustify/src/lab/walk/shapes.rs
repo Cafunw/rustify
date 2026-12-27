@@ -449,6 +449,8 @@ async fn a_song_keeps_its_length_without_places() {
         play_verses(&mut w, true).await;
         w.click("More controls");
         w.wait().await;
+        w.click("Sound");
+        w.wait().await;
         w.click("Song length");
         w.wait().await;
         w.frames(40);

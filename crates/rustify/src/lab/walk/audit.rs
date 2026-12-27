@@ -416,7 +416,7 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             }
             a.look(&mut w, &format!("menu-{name}"));
             if name == "song" {
-                for sub in ["Add to playlist", "Sleep timer", "Share"] {
+                for sub in ["Add to playlist", "Download", "Sleep timer", "Start from this song", "Share"] {
                     if let Some(p) = w.find(sub) {
                         w.press(p);
                         w.wait().await;
@@ -441,7 +441,23 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             w.press(p);
             w.wait().await;
             a.look(&mut w, &format!("open-{name}"));
+            for part in ["Sound", "Window"] {
+                if let Some(p) = w.find(part).filter(|_| name == "more") {
+                    w.press(p);
+                    w.wait().await;
+                    a.look(&mut w, &format!("open-{name}-{part}"));
+                    // Music has it next to the menu, which stays.
+                    if !css::apple() {
+                        w.click(part);
+                        w.wait().await
+                    }
+                }
+            }
             w.tap(Key::Escape);
+            if css::apple() && w.desk().v.menu.is_some() {
+                w.wait().await;
+                w.tap(Key::Escape)
+            }
             w.wait().await;
             w.at(Vec2::ZERO);
         }

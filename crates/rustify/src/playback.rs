@@ -21,6 +21,38 @@ impl Hash for QueueEntry {
         self.key.hash(state);
     }
 }
+/// The parts of the menu of the rare controls. What few people want every day is behind a line of the first one.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum MorePart {
+    #[default]
+    All,
+    Sound,
+    Window,
+}
+/// Which part of it is open, which one was before, and since when.
+#[derive(Clone, Copy, Default)]
+struct Turned {
+    part: MorePart,
+    before: MorePart,
+    at: f64,
+    /// It was opened with the keyboard, which goes on there.
+    keys: bool,
+}
+impl Turned {
+    /// Lets the entries come from the side that they are on.
+    fn come(&self, ui: &mut Ui) {
+        let took = motion::secs(motion::Move::Menus, if css::spotify() { 0.14 } else { 0.24 });
+        let t = if ui.ctx.theme.reduce_motion || self.part == self.before { 1. } else { ((ui.ctx.time - self.at) / took).clamp(0., 1.) as f32 };
+        if t < 1. {
+            ui.ctx.request_repaint()
+        }
+        let left = (1. - t).powi(3);
+        let way = if css::spotify() { 0. } else { 22. } * left * if self.part == MorePart::All { -1. } else { 1. };
+        ui.opacity *= 1. - left;
+        ui.max_rect = ui.max_rect.translate(vec2(way, 0.));
+        ui.cursor.x += way
+    }
+}
 use worker::{FPS, VH, VW};
 const CANVAS_RETRY_DELAYS: [f64; 3] = [1.5, 4., 10.];
 pub fn localized_format(label: &str) -> String {
@@ -968,6 +1000,9 @@ impl Desk {
         // What is on in there shows through.
         let on = ui.ctx.popup_open(Self::more_id()) || !self.v.away.shown && self.away_place().is_some() || self.sings();
         if icon(ui, "more", a, Icon::Ellipsis, tr("More controls"), on) {
+            if !ui.ctx.popup_open(Self::more_id()) {
+                ui.ctx.set(Self::more_id().with("part"), Turned::default())
+            }
             ui.ctx.toggle_popup(Self::more_id())
         }
     }
@@ -978,19 +1013,40 @@ impl Desk {
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
+        let distance = !self.v.away.shown && self.can_go_away();
+        // One entry alone needs no part of its own.
+        let sounds = self.movable().map_or(0, |_| 2 + self.can_stretch() as usize) + self.signal_light().is_some() as usize + distance as usize;
+        let windows = 1 + self.can_mini_player() as usize + !self.v.apart as usize + self.can_stand_aside() as usize;
+        let turned: Turned = ctx.get(id.with("part"));
+        let mut turn = None;
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
-            if !volume {
+            turned.come(ui);
+            let all = turned.part == MorePart::All;
+            if !all {
+                let label = if turned.part == MorePart::Sound { tr("Sound") } else { tr("Window") };
+                let r = ui.add(MenuItem::new(label).leads(true));
+                if turned.keys {
+                    ui.ctx.focus_with_keys(r.id)
+                }
+                if r.clicked() {
+                    turn = Some(MorePart::All)
+                }
+            }
+            let mut leads = |ui: &mut Ui, part: MorePart, label: &str, i: Icon, on: bool| {
+                let r = ui.add(MenuItem::new(label).icon(i).checked(on).leads(false));
+                if turned.keys && turned.before == part {
+                    ui.ctx.focus_with_keys(r.id)
+                }
+                if r.clicked() {
+                    turn = Some(part)
+                }
+            };
+            if all && !volume {
                 let a = row(ui, 40.);
                 self.volume(ui, sub(a, 6., 3., a.width() - 16., 34.))
             }
-            if !self.v.away.shown && self.can_go_away() {
-                let place = self.away_place().unwrap_or_default();
-                if ui.add(MenuItem::new(tr("Distance")).icon(Icon::Doorway).shortcut(place)).clicked() {
-                    (close, away) = (true, true)
-                }
-            }
             let audio = self.audio.clone();
-            if width < SMALL_BAR && audio.context_uri != rustify_core::dj::URI {
+            if all && width < SMALL_BAR && audio.context_uri != rustify_core::dj::URI {
                 if ui.add(MenuItem::new(tr("Shuffle")).icon(Icon::Shuffle).checked(audio.shuffle)).clicked() {
                     self.toggle_shuffle_active()
                 }
@@ -999,18 +1055,22 @@ impl Desk {
                     self.cycle_repeat_active()
                 }
             }
-            if let Some(t) = audio.now_playing.as_ref().filter(|t| width < SMALL_BAR && t.narration.is_none() && !local_files::is_local_uri(&t.uri)) {
+            if let Some(t) = audio.now_playing.as_ref().filter(|t| all && width < SMALL_BAR && t.narration.is_none() && !local_files::is_local_uri(&t.uri)) {
                 if ui.add(MenuItem::new(tr("Liked")).icon(Icon::Heart).checked(self.saved(&t.uri))).clicked() {
                     self.like(ui.ctx, t)
                 }
             }
-            if audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) && ui.add(MenuItem::new(tr("Song options")).icon(Icon::Music)).clicked() {
+            if all && audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) && ui.add(MenuItem::new(tr("Song options")).icon(Icon::Music)).clicked() {
                 (close, song) = (true, true)
             }
-            if audio.now_playing.is_some() && ui.add(MenuItem::new(tr("Show playing song")).icon(Icon::Locate).shortcut(&find)).clicked() {
+            if all && audio.now_playing.is_some() && ui.add(MenuItem::new(tr("Show playing song")).icon(Icon::Locate).shortcut(&find)).clicked() {
                 (close, show) = (true, true)
             }
-            if let Some(t) = self.movable() {
+            if all && sounds > 1 {
+                leads(ui, MorePart::Sound, tr("Sound"), Icon::Sliders, self.sings())
+            }
+            let here = turned.part == MorePart::Sound || all && sounds == 1;
+            if let Some(t) = self.movable().filter(|_| here) {
                 let shift = self.extra.transpose.of(&t.uri);
                 let shown = if shift == 0 { String::new() } else { transpose::signed(shift) };
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
@@ -1023,10 +1083,16 @@ impl Desk {
                     self.toggle_voice()
                 }
             }
-            if self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {
+            if here && self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {
                 (close, signal) = (true, true)
             }
-            if width < SMALL_BAR {
+            if here && distance {
+                let place = self.away_place().unwrap_or_default();
+                if ui.add(MenuItem::new(tr("Distance")).icon(Icon::Doorway).shortcut(place)).clicked() {
+                    (close, away) = (true, true)
+                }
+            }
+            if all && width < SMALL_BAR {
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
                     if ui.add(MenuItem::new(tr(label)).icon(i).checked(self.v.pane == pane)).clicked() {
                         self.flip(pane);
@@ -1036,7 +1102,7 @@ impl Desk {
             }
             for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Volume, "Audio output", Pane::AudioOutput), (Icon::Friends, "Friend activity", Pane::Friends)] {
                 // In the Spotify version the edge of the window opens the song.
-                if pane == Pane::Details && css::spotify() {
+                if !all || pane == Pane::Details && css::spotify() {
                     continue;
                 }
                 if ui.add(MenuItem::new(tr(label)).icon(i).checked(self.v.pane == pane)).clicked() {
@@ -1044,9 +1110,15 @@ impl Desk {
                     close = true
                 }
             }
-            if self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Photo).checked(self.extra.canvas)).clicked() {
+            if all && self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Photo).checked(self.extra.canvas)).clicked() {
                 self.extra.canvas ^= true;
                 self.save()
+            }
+            if all && windows > 1 {
+                leads(ui, MorePart::Window, tr("Window"), Icon::Window, self.v.beside.aside.on)
+            }
+            if turned.part != MorePart::Window && !(all && windows == 1) {
+                return;
             }
             if self.can_mini_player()
                 && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::ArrowsIn).shortcut(&mini)).clicked()
@@ -1068,6 +1140,14 @@ impl Desk {
                 close = true
             }
         });
+        if let Some(part) = turn {
+            // In the next frame it is measured, and has its place in the one after that.
+            let at = ctx.time + ctx.dt as f64;
+            ctx.set(id.with("part"), Turned { part, before: turned.part, at, keys: ctx.key_focus().is_some() });
+            ctx.request_repaint()
+        } else if turned.keys {
+            ctx.set(id.with("part"), Turned { keys: false, ..turned })
+        }
         if close {
             ctx.set_popup(id, false)
         }

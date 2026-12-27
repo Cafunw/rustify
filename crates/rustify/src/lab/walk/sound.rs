@@ -112,6 +112,8 @@ async fn signal_path() {
                 // Music has no room for it on its bar.
                 w.click("More controls");
                 w.wait().await;
+                w.click("Sound");
+                w.wait().await;
                 w.save(&format!("sound-path-{tag}-menu"));
                 w.click("Signal path");
             }
@@ -180,6 +182,8 @@ async fn the_next_room() {
                     w.click(label)
                 } else {
                     w.click("More controls");
+                    w.frames(40);
+                    w.click("Sound");
                     w.frames(40);
                     w.click("Distance")
                 }

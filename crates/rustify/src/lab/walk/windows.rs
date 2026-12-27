@@ -280,6 +280,8 @@ async fn big_player_in_its_own_window() {
         let apple = skin == Skin::Apple;
         if !apple {
             w.click("More controls");
+            w.frames(30);
+            w.click("Window");
             w.frames(30)
         }
         w.save(&shot("menu"));
@@ -331,6 +333,9 @@ async fn big_player_in_its_own_window() {
             w.side_key(PLAYER, Key::Escape, false);
             w.sides(PLAYER, 40);
             w.side_click(PLAYER, "More controls");
+            w.sides(PLAYER, 30);
+            assert!(w.side_find(PLAYER, "Full screen").is_some() && w.side_find(PLAYER, "Visualizer").is_none(), "{tag}: that is in the main window");
+            w.side_click(PLAYER, "Sound");
             w.sides(PLAYER, 30);
             w.side_click(PLAYER, "Signal path");
             w.sides(PLAYER, 40);

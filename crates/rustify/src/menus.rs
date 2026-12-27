@@ -203,6 +203,8 @@ pub enum Submenu {
     Tools(String, String, bool),
     /// The listener's lists that this song is in.
     Held(Box<Track>),
+    /// What this menu has of a kind.
+    More(Group, Box<Menu>),
 }
 /// A line in the menu of orders, and what it changes.
 struct OrderRow {
@@ -230,6 +232,65 @@ enum SubKind {
     Share(String),
     Tools(String, String, bool),
     Held(Box<Track>),
+    More(Group, Box<Menu>),
+}
+
+/// Entries of a long menu that stand next to it, behind one line. There are several of them, and few want them
+/// every day.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Group {
+    /// Another place for the song in its playlist.
+    Move,
+    Download,
+    /// What begins with this song.
+    From,
+    /// How the song that plays sounds.
+    Sound,
+    /// Where the player is seen.
+    Window,
+}
+impl Group {
+    fn of(e: &Entry) -> Option<Self> {
+        Some(match e.action.as_ref()? {
+            Do::Change(Change::Move(..)) => Self::Move,
+            Do::DownloadTrack(_) | Do::DownloadCancel(_) | Do::DownloadRemove(_) | Do::Export { .. } => Self::Download,
+            Do::Radio(_) | Do::Journey(_) => Self::From,
+            Do::Key | Do::Next(Length) | Do::Sing | Do::Signal | Do::Away => Self::Sound,
+            Do::FullScreen | Do::Visualizer | Do::Mini | Do::OwnWindow => Self::Window,
+            _ => return None,
+        })
+    }
+    fn line(self) -> (Icon, &'static str) {
+        match self {
+            Self::Move => (Icon::ChevronsUpDown, tr("Move")),
+            Self::Download => (Icon::Download, tr("Download")),
+            Self::From => (Icon::Music, tr("Start from this song")),
+            Self::Sound => (Icon::Sliders, tr("Sound")),
+            Self::Window => (Icon::Window, tr("Window")),
+        }
+    }
+}
+/// Puts what belongs together behind one line, where the first of it was. One alone stays where it is.
+fn fold(all: Vec<Entry>, m: &Menu) -> Vec<Entry> {
+    let groups: Vec<_> = all.iter().map(Group::of).collect();
+    let lit: Vec<_> = all.iter().filter(|e| e.on).map(Group::of).collect();
+    let mut list: Vec<Entry> = Vec::with_capacity(all.len());
+    let mut divider = false;
+    for (n, e) in all.into_iter().enumerate() {
+        let same = |g: &Option<Group>| g.is_some() && *g == groups[n];
+        // A line above one that goes stays above the next.
+        divider |= e.divider;
+        match groups[n].filter(|_| groups.iter().filter(|g| same(g)).count() > 1) {
+            Some(_) if groups[..n].iter().any(same) => continue,
+            Some(g) => {
+                let (icon, label) = g.line();
+                list.push(Entry { divider, on: lit.contains(&Some(g)), ..Entry::submenu(icon, label, SubKind::More(g, Box::new(m.clone()))) })
+            }
+            None => list.push(Entry { divider, ..e }),
+        }
+        divider = false
+    }
+    list
 }
 
 struct Entry {
@@ -797,7 +858,23 @@ impl Desk {
         list.push(Entry::new(Icon::Download, tr("Save as a file"), Do::SaveList(uri.to_owned(), name.to_owned())));
         list
     }
+    /// The lines of a menu, where the longest ones have some of theirs behind a line that opens them.
     fn options(&self, m: &Menu, ctx: &Context) -> Vec<Entry> {
+        let mut all = self.all_options(m, ctx);
+        if let Song(t, _) = m {
+            // The link, the player for a page and the words are what is shared of a song.
+            if let Some(i) = all.iter().position(|e| matches!(e.action, Some(Do::Share(_)))).filter(|_| t.uri.starts_with("spotify:track:")) {
+                all[i] = Entry { divider: all[i].divider, ..Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(t.uri.clone())) };
+                all.retain(|e| !matches!(e.action, Some(Do::Names)))
+            }
+        }
+        if matches!(m, Song(..) | Controls) { fold(all, m) } else { all }
+    }
+    /// The lines behind one of a menu.
+    fn group(&self, g: Group, m: &Menu, ctx: &Context) -> Vec<Entry> {
+        self.all_options(m, ctx).into_iter().filter(|e| Group::of(e) == Some(g)).collect()
+    }
+    fn all_options(&self, m: &Menu, ctx: &Context) -> Vec<Entry> {
         let mut list = Vec::new();
         match m {
             Create => {
@@ -822,7 +899,7 @@ impl Desk {
                 list.push(Entry::new(Icon::Journey, tr("Path between two songs"), Do::Journey(None)))
             }
             Short(t, by) => {
-                let mut all = self.options(&Song(t.clone(), None), ctx);
+                let mut all = self.all_options(&Song(t.clone(), None), ctx);
                 // What is missing for this song is left out.
                 for (part, divider) in [
                     (Part::List, false),
@@ -1524,7 +1601,10 @@ impl Desk {
                 }
                 let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
                 list.push(Entry::new(Icon::ArrowsOut, label, Do::FullScreen).divider());
-                list.push(Entry::new(Icon::Sparkles, tr("Visualizer"), Do::Visualizer).hint(self.extra.shortcuts.label(shortcuts::Action::Visualizer)));
+                // It fills the main window, which the player of its own has nothing to do with.
+                if !self.v.apart {
+                    list.push(Entry::new(Icon::Sparkles, tr("Visualizer"), Do::Visualizer).hint(self.extra.shortcuts.label(shortcuts::Action::Visualizer)))
+                }
                 if self.can_mini_player() {
                     list.push(Entry::new(Icon::MiniPlayer, tr("Mini player"), Do::Mini))
                 }
@@ -1708,11 +1788,20 @@ impl Desk {
                 let tall = ROW_H * rows.len() as f32 + if none > 0. { 54. } else { 0. };
                 vec2((words + MENU_INDENT + 52. + 2. * MENU_PAD).clamp(236., 380.), (tall.min(ROW_H * 9.) + MENU_PAD * 2. + 2.).min((ctx.screen.height() - 24.).max(120.)))
             }
+            Submenu::More(g, m) => {
+                let rows = self.group(*g, m, ctx);
+                let words = rows.iter().map(|r| {
+                    let hint = r.hint.as_ref().map_or(0., |h| ctx.measure(h, 12.5, Weight::Medium).x + 14.);
+                    ctx.measure(&r.label, MENU_TEXT, Weight::Medium).x + hint + if r.on { 26. } else { 0. }
+                });
+                let words = words.fold(0., f32::max);
+                vec2((words + MENU_INDENT + 12. + 2. * MENU_PAD).max(200.), ROW_H * rows.len() as f32 + MENU_PAD * 2. + 2.)
+            }
             Submenu::Order(what) => {
                 let rows = self.order_rows(what);
                 let words = rows.iter().map(|r| ctx.measure(&r.label, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
                 let tall: f32 = rows.iter().map(|r| ROW_H + if r.divider { DIVIDER_H } else { 0. }).sum();
-                vec2(words + MENU_INDENT + 12. + 2. * MENU_PAD, tall + MENU_PAD * 2. + 2.)
+                vec2(words + MENU_INDENT + 12. + 2. * MENU_PAD, (tall + MENU_PAD * 2. + 2.).min((ctx.screen.height() - 24.).max(120.)))
             }
             Submenu::Pick(pick) => {
                 let items = self.pick_items(pick);
@@ -1751,6 +1840,7 @@ impl Desk {
             (Submenu::Share(a), SubKind::Share(b)) => a == b,
             (Submenu::Tools(a, ..), SubKind::Tools(b, ..)) => a == b,
             (Submenu::Held(a), SubKind::Held(b)) => a.uri == b.uri,
+            (Submenu::More(a, _), SubKind::More(b, _)) => a == b,
             _ => false,
         }
     }
@@ -2136,7 +2226,8 @@ impl Desk {
                             para(ui, tr("No editable playlists. Create one in Your Library."));
                         }
                         let indent = if entries.iter().any(|e| e.marked || e.icon.is_some()) { MENU_INDENT } else { PLAIN_INDENT };
-                        ScrollArea::new().show(ui, |ui| {
+                        // Where the window is too low for all of them, it shows that there are more.
+                        ScrollArea::new().fade(14., 30.).show(ui, |ui| {
                             ui.spacing = 0.;
                             for (n, entry) in entries.into_iter().enumerate() {
                                 if n > 0 && entry.divider {
@@ -2276,6 +2367,7 @@ impl Desk {
                         self.hurry_lists(ctx);
                         (Submenu::Held(t), Vec2::ZERO)
                     }
+                    SubKind::More(g, m) => (Submenu::More(g, m), Vec2::ZERO),
                 };
                 let size = if size.x > 0. {
                     size
@@ -2686,18 +2778,38 @@ impl Desk {
                 None
             }
             Submenu::Held(t) => self.held_rows(ui, t).map(|(list, what)| SubAction::Do(Do::Held(list, what))),
-            Submenu::Order(what) => {
+            Submenu::More(g, m) => {
+                for (n, e) in self.group(*g, m, ui.ctx).into_iter().enumerate() {
+                    let r = submenu_row(ui, ("more", n), &e.label, e.icon, e.danger);
+                    let mut right = r.area.right() - 14.;
+                    if e.on {
+                        ui.painter().icon(vec2(right - 4., r.area.center().y), 16., Icon::Check, WHITE);
+                        right -= 26.
+                    }
+                    if let Some(hint) = &e.hint {
+                        let w = ui.ctx.measure(hint, 12.5, Weight::Medium).x + 4.;
+                        text(ui, rect(right - w, r.area.top(), w, ROW_H), hint, 12.5, Weight::Medium, FAINT)
+                    }
+                    if r.clicked {
+                        return e.action.map(SubAction::Do);
+                    }
+                }
+                None
+            }
+            Submenu::Order(what) => ScrollArea::new().id("order").fade(14., 30.).show(ui, |ui| {
+                ui.spacing = 0.;
+                let mut picked = None;
                 for (n, e) in self.order_rows(what).into_iter().enumerate() {
                     if e.divider {
                         let sp = row(ui, DIVIDER_H);
                         ui.painter().fill(rect(sp.left() + MENU_INDENT, sp.center().y, sp.width() - MENU_INDENT - 11., 1.), 0., Color::white(0.09));
                     }
                     if mark_row(ui, n, &e.label, e.on) {
-                        return Some(SubAction::Do(Do::Order(what.clone(), e.pick)));
+                        picked = Some(SubAction::Do(Do::Order(what.clone(), e.pick)))
                     }
                 }
-                None
-            }
+                picked
+            }),
             Submenu::Pick(pick) => {
                 let sr = row(ui, 42.);
                 let hint = if pick.folder.is_some() {
@@ -2916,7 +3028,8 @@ pub fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Op
 /// An entry with a mark in front of it while it is on. `n` tells apart two with the same words.
 fn mark_row(ui: &mut Ui, n: usize, label: &str, on: bool) -> bool {
     let b = row(ui, ROW_H);
-    if !ui.clip.intersects(&b) {
+    // One more on each side, so that Tab finds the row it scrolls to.
+    if !ui.clip.expand(ROW_H).intersects(&b) {
         return false;
     }
     let (r, h) = hit(ui, ("mark-row", n), b, label);
