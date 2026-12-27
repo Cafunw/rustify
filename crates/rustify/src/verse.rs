@@ -129,6 +129,22 @@ pub fn dots(ui: &mut Ui, at: Vec2, size: f32, part: f32, shown: f32, dim: Color,
     }
 }
 
+/// Where the lyrics are while the song goes back to the start of its line: how far all of them are off, how far the
+/// line is that will be sung, and how much of its light there is. `t` is 1 when that is over.
+fn came_back(t: f32, height: f32, size: f32, rtl: bool) -> (f32, Vec2, f32) {
+    if t == 1. {
+        return (0., Vec2::ZERO, 1.);
+    }
+    let left = 1. - t;
+    match css::skin() {
+        // Its light comes up with it.
+        Skin::Glass => (0., vec2(0., size * 0.6 * left), t.clamp(0., 1.)),
+        Skin::Spotify => (0., vec2(size * if rtl { 1.2 } else { -1.2 } * left, 0.), 1.),
+        // They were at the next one already.
+        Skin::Apple => (-height * left, Vec2::ZERO, ((t - 0.4) / 0.6).clamp(0., 1.)),
+    }
+}
+
 /// A quiet switch below the lyrics.
 fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
@@ -264,6 +280,7 @@ impl Desk {
         let small_style = TextStyle { size: size * 0.72, weight: Weight::Semibold, ..style };
         let b = rect(a.center().x - width * 0.5, a.top(), width, full);
         let paper = card.map(|_| self.cover_color(Some((&song.art, song.color))).lerp(Color::WHITE, 0.72));
+        let back = self.stepped_back(ui.ctx);
         let done = ui.in_rect(("verse", &song.uri, big, card.is_some()), b, |ui| {
             let now = clock(ui, pos, playing).saturating_add_signed(self.extra.offset as i64);
             let source = (Arc::as_ptr(page.as_ref().unwrap()) as usize, found.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize));
@@ -351,6 +368,10 @@ impl Desk {
                     let on = active == Some(n);
                     let lit = ui.ctx.animate_bool(id.with(("focus", n)), on, motion::tune(Move::Lyrics, Tuning::new(0.42, 0.86))).clamp(0., 1.);
                     let r = row(ui, if line.line.is_some() { *full } else { full * lit });
+                    // The song went back to the start of this line after a pause.
+                    let (list, own, light) = came_back(back, height(active.unwrap_or(0)), size, l.is_rtl);
+                    let (own, lit) = if on { (own, lit * light) } else { (Vec2::ZERO, lit) };
+                    let r = r.translate(vec2(0., list));
                     if !ui.clip.intersects(&r) {
                         continue;
                     }
@@ -381,7 +402,7 @@ impl Desk {
                             b.left() + 6.
                         },
                         r.center().y,
-                    );
+                    ) + own;
                     let Some(i) = line.line else {
                         if lit > 0.02 {
                             let side = if centered { 0. } else if l.is_rtl { -0.6 } else { 0.6 };
@@ -395,7 +416,7 @@ impl Desk {
                     };
                     let voices = std::iter::once((i, &line.words, &style))
                         .chain(line.also.iter().map(|(j, words)| (*j, words, &small_style)));
-                    let mut voice_y = r.top() + pad * 0.5;
+                    let mut voice_y = r.top() + pad * 0.5 + own.y;
                     for (j, vwords, vstyle) in voices {
                         let text = &l.lines[j].words;
                         let stack = Stack::new(ui, text, reading(j), show, vstyle);

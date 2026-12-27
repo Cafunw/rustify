@@ -719,7 +719,7 @@ impl Desk {
         let words = tf("{device} only gets the files of this computer.", &[("device", self.cast_name().unwrap_or_default())]);
         ctx.toast_action(Some(Icon::Info), words, tr("Play here"), HERE)
     }
-    pub fn play_here(&mut self) {
+    pub fn cast_home(&mut self) {
         if self.cast_end() && !self.audio.is_on() {
             self.player.toggle_pause()
         }

@@ -123,7 +123,7 @@ impl Desk {
         ui.space(8.);
         ui.spacing = old;
         match chosen {
-            Some((_, true)) => self.play_here(),
+            Some((_, true)) => self.cast_home(),
             Some((found, false)) => self.cast_to(&found),
             None => {}
         }
