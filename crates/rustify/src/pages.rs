@@ -695,6 +695,7 @@ impl Desk {
         // behind the direction where there is one.
         let ends = css::spotify() && combo.left() - 76. >= self.v.head_actions.left();
         let to = if ends { -40. } else { combo.width() + if current.key == PlaylistSort::Custom { 6. } else { 42. } };
+        self.v.order_end = combo.left() + if ends { combo.width() } else { to + 68. };
         let x = ui.ctx.animate(ui.make_id("find-at"), to, Tuning::SNAP);
         self.find_button(ui, sub(combo, x, 1., 32., 32.));
         self.filter_button(ui, sub(combo, x + if ends { -36. } else { 36. }, 1., 32., 32.));

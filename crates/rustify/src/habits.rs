@@ -289,7 +289,7 @@ impl Desk {
         };
         let says = |n: usize| {
             let (y, m) = name(n);
-            format!("{y}-{m:02} · {}", played(values[n]))
+            format!("{} · {}", recap::called(tally::Span { year: y, month: Some(m) }), played(values[n]))
         };
         self.v.stats.says = None;
         self.few_bars(ui, Rect { min: a.min + vec2(20., 78.), max: a.max - vec2(20., 12.) }, &Bars { key: "bond", values: &values, label: &label, says: &says, wide: 0.6 }, at);

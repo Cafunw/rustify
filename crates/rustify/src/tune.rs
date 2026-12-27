@@ -209,7 +209,7 @@ impl Desk {
             ui.spacing = 0.;
             let a = row(ui, 50.);
             text(ui, sub(a, 12., 5., a.width() - 80., 20.), tr("AutoPlay"), 14.5, Weight::Semibold, WHITE);
-            text(ui, sub(a, 12., 25., a.width() - 80., 18.), tr("Goes on with similar songs."), 12.5, Weight::Regular, MUTED);
+            text_snug(ui, sub(a, 12., 25., a.width() - 80., 18.), tr("Goes on with similar songs."), 12.5, Weight::Regular, MUTED);
             if library::switch(ui, sub(a, a.width() - 60., 6., 52., 38.), tr("AutoPlay"), self.audio.autoplay) {
                 self.player.set_autoplay(!self.audio.autoplay)
             }
@@ -229,9 +229,12 @@ impl Desk {
                 (ui.opacity, ui.enabled) = before
             }
             self.genre_chips(ui, since);
-            let a = row(ui, 32.);
             let s = self.tune_told();
-            text(ui, sub(a, 12., 4., a.width() - 24., 20.), &s, 12.5, Weight::Regular, MUTED)
+            let l = clamp(ui, &s, 12.5, Weight::Regular, ui.available_width() - 24., 2);
+            let id = ui.make_id("told-tall");
+            let tall = ui.ctx.animate(id, l.size.y + 14., Tuning::SMOOTH);
+            let a = row(ui, tall);
+            ui.painter().text(a.min + vec2(12., 4.), &l, muted_color())
         });
         if let Some(button) = self.v.tune.button_id {
             wander::focus_around(ctx, id, mark, button)

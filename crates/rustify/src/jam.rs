@@ -653,12 +653,19 @@ impl Desk {
     fn jam_invite(&mut self, ui: &mut Ui, link: &str, full: bool) {
         let a = row(ui, 36.);
         let queue = !self.v.jam.is_guest();
-        let w = if queue { (a.width() - 10.) * 0.5 } else { a.width() };
+        // Both are equally wide, unless one of the words needs more.
+        let whole = a.width() - 10.;
+        let wish = [tr("Invite"), tr("Queue")].map(|s| button_width(ui, s, 14., 50., 0.));
+        let w = match queue {
+            false => a.width(),
+            true if wish[0].max(wish[1]) <= whole * 0.5 => whole * 0.5,
+            true => (whole * wish[0] / (wish[0] + wish[1])).round(),
+        };
         if pill(ui, "jam-invite", sub(a, 0., 0., w, 36.), tr("Invite"), Some(Icon::Plus), self.v.jam.inviting) {
             self.v.jam.inviting ^= true
         }
         // What the others add shows up in the queue that is there anyway.
-        if queue && pill(ui, "jam-queue", sub(a, w + 10., 0., w, 36.), tr("Queue"), Some(Icon::MusicQueue), false) {
+        if queue && pill(ui, "jam-queue", sub(a, w + 10., 0., whole - w, 36.), tr("Queue"), Some(Icon::MusicQueue), false) {
             self.flip(Pane::Queue)
         }
         ui.space(12.);

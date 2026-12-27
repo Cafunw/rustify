@@ -196,13 +196,13 @@ impl Desk {
             self.record(ui, Rect::from_center_size(vec2(a.left() + 23., a.center().y), Vec2::splat(46.)));
             let keep = !self.extra.speed_moves_key;
             let words = sub(a, 58., 0., a.width() - 58., 58.);
-            text(ui, sub(words, 0., 9., words.width(), 22.), tr("Playback speed"), 15.5, Weight::Bold, WHITE);
+            text_snug(ui, sub(words, 0., 9., words.width(), 22.), tr("Playback speed"), 15.5, Weight::Bold, WHITE);
             let about = match () {
                 _ if now == 1. => tr("As recorded").to_owned(),
                 _ if keep => tr("The key stays").to_owned(),
                 _ => tf("{n} semitones", &[("n", &tenths(Speed::new(now, false).shift()))]),
             };
-            text(ui, sub(words, 0., 31., words.width(), 18.), &about, 12.5, Weight::Regular, MUTED);
+            text_snug(ui, sub(words, 0., 31., words.width(), 18.), &about, 12.5, Weight::Regular, MUTED);
 
             let a = line(ui, 42.);
             let names = [(tr("Slowed"), SLOWED), (tr("Normal"), 1.), (tr("Sped up"), SPED_UP)];
@@ -241,7 +241,7 @@ impl Desk {
             right(ui, sub(a, a.width() - end, 0., end, 42.), &label(self.v.pace.to), 13., Weight::Semibold, if on { accent_color() } else { muted_color() });
 
             let a = line(ui, 40.);
-            text(ui, sub(a, 0., 0., a.width() - 60., 40.), tr("Keep pitch"), 14., Weight::Medium, WHITE);
+            text_snug(ui, sub(a, 0., 0., a.width() - 60., 40.), tr("Keep pitch"), 14., Weight::Medium, WHITE);
             let mut keeps = keep;
             let t = ui.in_rect("keep-pitch", switch_place(a), |ui| ui.add(Toggle::new(&mut keeps).scale(0.86).tint(accent_color())));
             ui.ctx.access_label(t.id, tr("Keep pitch"));

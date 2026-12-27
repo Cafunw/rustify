@@ -720,11 +720,14 @@ impl Desk {
             tops.push(b.top())
         }
         ui.clip = clip;
+        // In one year the months need no name but their own.
+        let one = s.bars.iter().all(|b| civil_from_days(b.0).0 == civil_from_days(s.bars[0].0).0);
         let label = |day: i64| {
             let (y, m, d) = civil_from_days(day);
             match s.step {
                 Step::Day => i18n::format_date(None, m as usize, d as usize),
-                Step::Month => format!("{y}-{m:02}"),
+                Step::Month if one => tr(crate::recap::MONTHS[m as usize - 1]).into(),
+                Step::Month => crate::recap::called(crate::tally::Span { year: y, month: Some(m) }),
                 Step::Year => y.to_string(),
             }
         };

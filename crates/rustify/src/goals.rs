@@ -111,7 +111,7 @@ impl Desk {
                 center(ui, c, &i18n::format_count(shown), 17., Weight::Bold, text_color().fade(there))
             }
             if there < 0.99 {
-                center(ui, c, tr("No goal"), 14., Weight::Medium, muted_color().fade(1. - there))
+                center_snug(ui, c, tr("No goal"), 14., Weight::Medium, muted_color().fade(1. - there))
             }
         }
     }

@@ -1282,6 +1282,8 @@ pub struct View {
     /// The line of buttons in the head of a list, where the Spotify version puts its sort order.
     /// What the buttons in the head of a page leave of their line.
     pub head_actions: Rect,
+    /// Where the order of the list and the buttons behind it end.
+    pub order_end: f32,
     /// What the sidebar showed last, and what fades out of it since `pane_at`.
     pub pane_seen: Option<Pane>,
     pub pane_prev: Option<Pane>,

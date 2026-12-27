@@ -428,7 +428,7 @@ impl Desk {
     fn offer(&mut self, ui: &mut Ui, n: usize, o: &rustify_core::concerts::Offer) {
         let b = row(ui, 52.);
         let b = sub(b, 0., 0., b.width().min(560.), 48.);
-        let said = if o.gone { tr("Sold out").to_owned() } else if o.price.is_empty() { String::new() } else { tf("From {price}", &[("price", &o.price)]) };
+        let said = if o.gone { tr("Sold out").to_owned() } else if o.price.is_empty() { String::new() } else { tf("From {price}", &[("price", &crate::speed::local(o.price.clone()))]) };
         let (r, h) = hit(ui, ("offer", n), b, &joined(&[&o.seller, &said], ", "));
         let d = press(ui, &r);
         ui.painter().fill(b, round() + 2., text_color().fade(0.055 + 0.05 * h + 0.03 * d));

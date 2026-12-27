@@ -176,13 +176,13 @@ impl Desk {
             let back = ui.ctx.animate_bool(ui.make_id("whole-there"), kept || round || !whole, Tuning::SMOOTH).clamp(0., 1.);
             let wide = (ui.ctx.measure(tr("Whole song"), 13., Weight::Semibold).x + 26.).min(130.);
             let words = sub(a, 0., 0., a.width() - (wide + 10.) * back, 52.);
-            text(ui, sub(words, 0., 6., words.width(), 22.), tr("Start and end"), 15.5, Weight::Bold, WHITE);
+            text_snug(ui, sub(words, 0., 6., words.width(), 22.), tr("Start and end"), 15.5, Weight::Bold, WHITE);
             let about = match () {
                 _ if round => tf("Repeats from {from} to {to}", &[("from", &from), ("to", &to)]),
                 _ if kept && !whole => tf("Plays from {from} to {to}", &[("from", &from), ("to", &to)]),
                 _ => tr("Plays as a whole").to_owned(),
             };
-            text(ui, sub(words, 0., 28., words.width(), 18.), &about, 12.5, Weight::Regular, MUTED);
+            text_snug(ui, sub(words, 0., 28., words.width(), 18.), &about, 12.5, Weight::Regular, MUTED);
             if back > 0.02 {
                 let (opacity, enabled) = (ui.opacity, ui.enabled);
                 ui.opacity *= back;

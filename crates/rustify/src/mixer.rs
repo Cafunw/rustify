@@ -485,8 +485,17 @@ impl Desk {
         let on = self.mixes(&l.uri);
         if !css::spotify() {
             let a = self.v.head_actions;
-            let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-            if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Sliders), on) {
+            let whole = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
+            // Without its word where that would lie on the buttons behind a long name of the order.
+            let beside = if on && own { 44. } else { 0. };
+            let word = self.v.order_end + beside + 6. <= a.right() - whole;
+            let w = if word { whole } else { 36. };
+            let b = sub(a, a.width() - w, 1., w, 36.);
+            let pressed = match word {
+                true => pill(ui, "mix", b, tr("Mix"), Some(Icon::Sliders), on),
+                false => apple::round(ui, "mix", b.center(), 36., Icon::Sliders, tr("Mix"), on),
+            };
+            if pressed {
                 self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
             }
             self.order_beside(ui, sub(a, a.width() - w - 44., 1., 36., 36.), &l.uri, &l.title, on && own);

@@ -256,7 +256,7 @@ fn choices<T: Copy + PartialEq + std::fmt::Debug>(ui: &mut Ui, since: f32, rows:
         ui.opacity = opacity * there;
         let c = MUTED.lerp(WHITE, h).lerp(accent_color(), on);
         ui.painter().icon(vec2(b.left() + 23., b.center().y), 18., *i, c);
-        text(ui, sub(b, 44., 0., b.width() - 44. - 38., ROW), *label, 14., if n == at { Weight::Semibold } else { Weight::Medium }, WHITE);
+        text_snug(ui, sub(b, 44., 0., b.width() - 44. - 38., ROW), *label, 14., if n == at { Weight::Semibold } else { Weight::Medium }, WHITE);
         if on > 0.01 {
             ui.painter().icon(vec2(b.right() - 21., b.center().y), 16. * lerp(0.5, 1., on), Icon::Check, accent_color().fade(on))
         }
@@ -511,7 +511,7 @@ impl Desk {
             ui.spacing = 0.;
             let a = row(ui, 48.);
             text(ui, sub(a, 12., 5., a.width() - 24., 20.), tr("Guest DJ"), 14.5, Weight::Semibold, WHITE);
-            text(ui, sub(a, 12., 25., a.width() - 24., 18.), tr("Slips in songs. The list stays as it is."), 12.5, Weight::Regular, MUTED);
+            text_snug(ui, sub(a, 12., 25., a.width() - 24., 18.), tr("Slips in songs. The list stays as it is."), 12.5, Weight::Regular, MUTED);
             wish = choices(ui, since, &rows, picked);
             ui.space(6.);
             let a = row(ui, 40.);
@@ -523,8 +523,8 @@ impl Desk {
             let words = EVERY.map(|n| n.to_string());
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             let mut at = EVERY.iter().position(|n| *n == self.extra.guests.every()).unwrap_or(1);
-            text(ui, sub(a, 12., 0., a.width() - 150., 36.), tr("Songs between guests"), 13.5, Weight::Medium, WHITE);
-            let b = sub(a, a.width() - 132., 2., 124., 34.);
+            text_snug(ui, sub(a, 12., 0., a.width() - 132., 36.), tr("Songs between guests"), 13.5, Weight::Medium, WHITE);
+            let b = sub(a, a.width() - 114., 2., 106., 34.);
             if ui.in_rect("between", b, |ui| ui.add(Segmented::new(&mut at, &words).width(b.width()).scale(0.9))).changed() {
                 self.extra.guests.every = EVERY[at];
                 // Those that wait are too close to each other, or too far.

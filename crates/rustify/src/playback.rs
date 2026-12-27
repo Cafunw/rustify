@@ -653,8 +653,10 @@ impl Desk {
         };
         let Some(t) = self.audio.now_playing.clone() else {
             let (top, low, _) = rows(a, false);
-            text(ui, top, tr("Nothing playing"), size, Weight::Semibold, WHITE);
-            text(ui, low, tr("Press play for Liked Songs"), size * 0.87, Weight::Regular, MUTED);
+            text_snug(ui, top, tr("Nothing playing"), size, Weight::Semibold, WHITE);
+            // Where the sentence has no room, the name of what would play says enough.
+            let s = longest(ui, &[tr("Press play for Liked Songs"), tr("Liked Songs")], size * 0.87, low.width());
+            text(ui, low, s, size * 0.87, Weight::Regular, MUTED);
             return;
         };
         let x = self.track_change(ui);
