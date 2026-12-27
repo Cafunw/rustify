@@ -2043,6 +2043,9 @@ impl Desk {
             ui.opacity = opacity * (1. - loud * 2.);
             for (n, z, i, label, pane) in [(139., 22., Icon::Quote, "Lyrics", Pane::Lyrics), (101., 21., Icon::ListBullet, "Queue", Pane::Queue), (63., 20., Icon::Speaker, "Connect", Pane::Connect)] {
                 let mut z = z;
+                if pane == Pane::Connect {
+                    self.v.devices_button = Rect::from_center_size(at(w - n), Vec2::splat(36.))
+                }
                 if pane == Pane::Queue {
                     self.v.queue_button = Rect::from_center_size(at(w - n), Vec2::splat(36.));
                     z *= self.gulped("queue", self.v.queue_button).width() / 36.

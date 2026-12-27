@@ -846,6 +846,9 @@ impl Desk {
                 self.v.queue_button = b;
                 b = self.gulped("queue", b)
             }
+            if tool == Tool::Devices {
+                self.v.devices_button = b
+            }
             let pane = |ui: &mut Ui, desk: &mut Self, i: Icon, label: &'static str, pane: Pane| {
                 if icon(ui, label, b, i, tr(label), desk.v.pane == pane) {
                     desk.flip(pane)

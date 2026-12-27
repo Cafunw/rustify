@@ -6,15 +6,19 @@ mod ab_repeat;
 mod fresh;
 mod level;
 mod loader;
+mod outputs;
 mod preview;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use fresh::{Freshness, Heard};
+pub use outputs::Gone;
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
+#[cfg(feature = "lab")]
+pub use rustify_audio::outputs::pretend;
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Bands, Crossfeed, Listen, Live, Source, Spectrum, BANDS};
 use rustify_core::catalog::{self, Track};
@@ -135,6 +139,10 @@ pub struct PlayerState {
     pub ab_repeat_available: bool,
     pub duration_ms: u64,
     pub volume: f32,
+    /// The volume of every output that was in use, by its id.
+    pub volumes: Arc<HashMap<String, f32>>,
+    /// The output that went away, for which the music has stopped.
+    pub gone: Option<Arc<Gone>>,
     /// How fast podcasts are played. Songs always go at 1.
     pub pace: f32,
     pub finished_serial: u64,
@@ -190,6 +198,8 @@ impl Default for PlayerState {
             duration_ms: 0,
             pace: 1.,
             volume: 0.8,
+            volumes: Default::default(),
+            gone: None,
             finished_serial: 0,
             empty_next_serial: 0,
             error_serial: 0,
@@ -258,6 +268,10 @@ pub enum PlayerCommand {
     SeekMs(u64),
     SetAbRepeat { generation: u64, action: AbRepeatAction },
     SetVolume(f32),
+    /// The volumes of the last session. Sent after `SetVolume`, which counts for the next output otherwise.
+    SetVolumes(HashMap<String, f32>),
+    /// Whether the music goes on with another output when its own goes away.
+    GoOnElsewhere(bool),
     SetEqualizer {
         enabled: bool,
         gains: [f32; EQ_BANDS],
@@ -1274,6 +1288,7 @@ struct Engine {
     auto_skips: u8,
     dj_levels: Vec<f32>,
     device_losses: Vec<Instant>,
+    outputs: outputs::Outputs,
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
     preview: Option<preview::Preview>,
@@ -1319,6 +1334,7 @@ impl Engine {
             auto_skips: 0,
             dj_levels: Vec::new(),
             device_losses: Vec::new(),
+            outputs: Default::default(),
             coming: None,
             bypassed_from: None,
             preview: None,
@@ -2044,6 +2060,7 @@ impl Engine {
         if paused {
             player.pause();
         }
+        self.meet_output(&player);
         let duration_ms = if duration_ms == 0 { player.total_ms() } else { duration_ms };
         let shown_ms = self
             .state
@@ -2110,6 +2127,7 @@ impl Engine {
         self.state.source = None;
         self.state.sample_rate = 0;
         self.stop_requested = false;
+        self.end_wait();
         self.publish();
         track
     }
@@ -2288,10 +2306,9 @@ impl Engine {
                 self.sync_queue_state();
                 self.publish();
             }
-            PlayerCommand::SetVolume(v) => {
-                self.state.volume = v.clamp(0.0, 1.5);
-                self.publish();
-            }
+            PlayerCommand::SetVolume(v) => self.set_volume(v),
+            PlayerCommand::SetVolumes(volumes) => self.set_volumes(volumes),
+            PlayerCommand::GoOnElsewhere(on) => self.go_on_elsewhere(on),
             PlayerCommand::SetEqualizer { enabled, gains } => {
                 self.eq.set(enabled, &gains);
             }
@@ -2354,6 +2371,9 @@ impl Engine {
             PlayerCommand::SetOutput(id) => {
                 if self.output == id { return false; }
                 self.output = id;
+                if self.output_chosen() {
+                    return true;
+                }
                 if let Some(stream) = self.player.take() {
                     self.pending_seek = Some(stream.position_ms());
                     stream.fade_out(Duration::from_millis(120));
@@ -2604,13 +2624,6 @@ impl Engine {
                             self.publish();
                         }
                     }
-                    PlayerCommand::SetVolume(v) => {
-                        self.state.volume = v.clamp(0.0, 1.5);
-                        if let Some(player) = self.player.as_ref() {
-                            player.set_volume(self.state.volume);
-                        }
-                        self.publish();
-                    }
                     PlayerCommand::SetAbRepeat { generation, action } => {
                         if generation == self.state.playback_generation && self.state.ab_repeat_available {
                             if let Some(player) = self.player.as_ref() {
@@ -2761,11 +2774,12 @@ impl Engine {
                 pos = self.state.position_ms;
             }
             self.prepare_blend(pos);
+            let moved = self.output_moved();
             let Some(player) = self.player.as_ref() else {
                 return;
             };
             // Open the output again at the same place: now, or on the next press of play.
-            if player.is_lost() {
+            if player.is_lost() || moved {
                 self.reopen_output(pos);
                 return;
             }
@@ -2929,10 +2943,14 @@ impl Engine {
         self.device_losses.push(Instant::now());
         if !self.state.playing {
             // Paused: the next resume opens the output again.
+            self.lost_in_silence();
             return;
         }
         if self.device_losses.len() > 4 {
             self.fail("Audio output error: the output device keeps disconnecting".into());
+            return;
+        }
+        if self.wait_for_output(position_ms) {
             return;
         }
         // Mostly it was a restart, which takes the server a moment.
@@ -2947,8 +2965,13 @@ impl Engine {
         loop {
             // Wait for work while idle.
             if self.player.is_none() && self.pending.is_none() {
-                let command = if self.preview_tick() {
-                    match self.rx.recv_timeout(Duration::from_millis(20)) {
+                let look = self.look_for_output();
+                if self.pending.is_some() {
+                    continue;
+                }
+                let wait = if self.preview_tick() { Some(Duration::from_millis(20)) } else { look };
+                let command = if let Some(wait) = wait {
+                    match self.rx.recv_timeout(wait) {
                         Ok(cmd) => cmd,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -2958,6 +2981,9 @@ impl Engine {
                     cmd
                 };
                 self.before_command(&command);
+                if self.while_away(&command) {
+                    continue;
+                }
                 match command {
                     PlayerCommand::TogglePause => {
                         if let Some(track) = self.state.now_playing.clone() {
@@ -3447,7 +3473,7 @@ mod blends {
     fn mix(tracks: &[Track]) -> PlayerCommand {
         PlayerCommand::SetMix { context_uri: CONTEXT.into(), blends: pairs(tracks) }
     }
-    fn track(id: &str) -> Track {
+    pub(crate) fn track(id: &str) -> Track {
         Track { uri: format!("spotify:track:{id}"), title: id.into(), playable: true, ..Default::default() }
     }
 
@@ -3919,7 +3945,7 @@ mod blends {
         no_blend(&player, "d");
     }
 
-    fn engine() -> (Engine, Sender<PlayerCommand>) {
+    pub(crate) fn engine() -> (Engine, Sender<PlayerCommand>) {
         let (tx, rx) = mpsc::channel();
         let dir = std::env::temp_dir().join(format!("rustify-engine-{}", std::process::id()));
         let cache = AudioCache::new(dir, 1 << 20);

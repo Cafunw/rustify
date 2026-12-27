@@ -757,6 +757,10 @@ pub struct Extras {
     #[serde(deserialize_with = "crate::icons::known")]
     pub icon: crate::icons::AppIcon,
     pub last_volume: Option<f32>,
+    /// The volume of every output of this computer, by its id.
+    pub output_volumes: HashMap<String, f32>,
+    /// Go on with another output when the one that plays goes away.
+    pub plays_on: bool,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
     pub played: Vec<RecentItem>,
@@ -1091,6 +1095,9 @@ pub struct View {
     pub drag_over_small: bool,
     /// Where the player has its button for the queue, and since when songs are held over it.
     pub queue_button: Rect,
+    /// Where the button for the devices is, if the player shows it, and the card above it.
+    pub devices_button: Rect,
+    pub unplugged: unplugged::Unplugged,
     pub queue_since: Option<f64>,
     /// The songs of the queue as they are drawn, by their place among all that come.
     pub queue_rows: Vec<(usize, Rect)>,

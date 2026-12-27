@@ -1,5 +1,6 @@
 use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
 use crate::mix::{Blend, Blender, Phrase, Tempo};
+use crate::outputs::Sink;
 #[cfg(target_os = "linux")]
 use crate::pulse;
 use crate::pitch::Pitch;
@@ -156,6 +157,7 @@ impl Heard {
 pub struct Player {
     inner: PlayerInner,
     lost: Arc<AtomicBool>,
+    pub(crate) sink: Option<Sink>,
 }
 
 enum PlayerInner {
@@ -792,14 +794,15 @@ fn on_stream_error(lost: &Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Send + '
 
 /// Whether this is a test, or the lab on made-up data. Neither may be heard, or disturb what is playing.
 #[cfg(any(test, feature = "lab"))]
-fn silent() -> bool {
+pub(crate) fn silent() -> bool {
     cfg!(test) || std::env::var_os("RUSTIFY_FIXTURE").is_some()
 }
 
 /// Something that can take the sound.
-enum Output {
+pub(crate) enum Output {
+    /// The name of a device that is made up, and whether it was chosen or is the one of the system.
     #[cfg(any(test, feature = "lab"))]
-    Silent,
+    Silent(String, bool),
     #[cfg(target_os = "linux")]
     Server(pulseaudio::Client, Option<String>),
     Device(cpal::Device, cpal::StreamConfig),
@@ -808,7 +811,7 @@ enum Output {
 /// Keeps an output playing until it is dropped.
 enum Stream {
     #[cfg(any(test, feature = "lab"))]
-    Silent { _stream: Arc<()> },
+    Silent { _stream: Arc<()>, on: String, chosen: bool },
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     Device {
@@ -820,10 +823,13 @@ enum Stream {
 // Only a sound server resamples for us and wants to know what plays.
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 impl Output {
-    fn find(id: Option<&str>) -> Result<Self, String> {
+    pub(crate) fn find(id: Option<&str>) -> Result<Self, String> {
         #[cfg(any(test, feature = "lab"))]
         if silent() {
-            return Ok(Self::Silent);
+            let all = crate::outputs::pretend::all();
+            let chosen = all.iter().find(|name| id == Some(name.as_str()));
+            let on = chosen.or(all.first()).ok_or("audio output device unavailable")?;
+            return Ok(Self::Silent(on.clone(), chosen.is_some()));
         }
         #[cfg(target_os = "linux")]
         if id.is_none_or(|id| id.starts_with(pulse::SCHEME)) {
@@ -852,11 +858,22 @@ impl Output {
         Ok(Self::Device(device, config))
     }
 
+    /// The device behind it, where the system tells.
+    pub(crate) fn sink(&self) -> Option<Sink> {
+        match self {
+            #[cfg(any(test, feature = "lab"))]
+            Self::Silent(name, _) => Some(Sink { id: name.clone(), name: name.clone() }),
+            #[cfg(target_os = "linux")]
+            Self::Server(server, sink) => pulse::sink(server, sink.as_deref()),
+            Self::Device(device, _) => Sink::of(device),
+        }
+    }
+
     /// Sample rate and channels to play music of `rate` in.
     fn format(&self, rate: u32) -> (u32, u16) {
         match self {
             #[cfg(any(test, feature = "lab"))]
-            Self::Silent => (rate.max(44_100), 2),
+            Self::Silent(..) => (rate.max(44_100), 2),
             // The equalizer is made for 44.1 kHz and more.
             #[cfg(target_os = "linux")]
             Self::Server(..) => (rate.max(44_100), pulse::CHANNELS),
@@ -874,7 +891,7 @@ impl Output {
     ) -> Result<Stream, String> {
         match self {
             #[cfg(any(test, feature = "lab"))]
-            Self::Silent => {
+            Self::Silent(on, chosen) => {
                 let stream = Arc::new(());
                 let playing = Arc::downgrade(&stream);
                 #[cfg(test)]
@@ -890,7 +907,7 @@ impl Output {
                         thread::sleep(next.saturating_duration_since(Instant::now()));
                     }
                 });
-                Ok(Stream::Silent { _stream: stream })
+                Ok(Stream::Silent { _stream: stream, on, chosen })
             }
             #[cfg(target_os = "linux")]
             Self::Server(server, sink) => {
@@ -973,7 +990,7 @@ impl Player {
     pub fn outputs() -> Vec<(String, String)> {
         #[cfg(any(test, feature = "lab"))]
         if silent() {
-            return ["Headphones", "Speakers"].map(|name| (name.into(), name.into())).to_vec();
+            return crate::outputs::pretend::all().into_iter().map(|name| (name.clone(), name)).collect();
         }
         #[cfg(target_os = "linux")]
         if let Some(server) = pulse::connect() {
@@ -1044,6 +1061,7 @@ impl Player {
         title: &str,
     ) -> Result<Self, String> {
         let output = Output::find(id)?;
+        let sink = output.sink();
         let src_channels = channels.max(1) as usize;
         let src_rate = sample_rate.max(1);
         let (out_rate, out_channels) = output.format(src_rate);
@@ -1147,6 +1165,7 @@ impl Player {
                 eq,
             }),
             lost,
+            sink,
         })
     }
 
@@ -1217,6 +1236,7 @@ impl Player {
             duration_ms
         };
         let output = Output::find(id)?;
+        let sink = output.sink();
         let (out_rate, out_channels) = output.format(reader.rate);
         let out_ch = out_channels.max(1) as usize;
         let song = Arc::new(Song::of(&reader, out_rate, out_ch, duration_ms));
@@ -1322,6 +1342,7 @@ impl Player {
                 seen_handovers: AtomicU64::new(0),
             }),
             lost,
+            sink,
         })
     }
 
@@ -1601,10 +1622,23 @@ impl Player {
         };
         match stream {
             #[cfg(any(test, feature = "lab"))]
-            Stream::Silent { .. } => false,
+            Stream::Silent { on, chosen, .. } => {
+                let all = crate::outputs::pretend::all();
+                !all.contains(on) || !chosen && all.first() != Some(on)
+            }
             #[cfg(target_os = "linux")]
             Stream::Server(stream) => stream.is_lost(),
             Stream::Device { .. } => self.lost.load(Ordering::Relaxed),
+        }
+    }
+
+    /// The sound server behind it, unless the sound goes to a device without one.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn server(&self) -> Option<&pulseaudio::Client> {
+        let (PlayerInner::Full(FullInner { stream, .. }) | PlayerInner::Stream(StreamInner { stream, .. })) = &self.inner;
+        match stream {
+            Stream::Server(stream) => Some(stream.server()),
+            _ => None,
         }
     }
 

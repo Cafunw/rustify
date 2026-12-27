@@ -84,6 +84,7 @@ mod toolbar;
 mod transpose;
 mod tray;
 mod ui_kit;
+mod unplugged;
 mod updater;
 mod worker;
 
