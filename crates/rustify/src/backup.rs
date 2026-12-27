@@ -62,7 +62,7 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "no_places", "even_out",
+                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "no_places", "even_out", "skip_quiet",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
@@ -465,6 +465,7 @@ impl Desk {
                     self.player.set_auto_advance(self.prefs.auto_advance);
                     self.player.set_autoplay(self.prefs.autoplay);
                     self.player.even_out(e.even_out);
+                    self.player.send(PlayerCommand::SkipQuiet(e.skip_quiet));
                     if e.audio_quality != quality {
                         rustify_core::spclient::set_audio_quality(e.audio_quality);
                         self.player.reload_audio()

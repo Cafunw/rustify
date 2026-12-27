@@ -194,3 +194,51 @@ fn drag_on(w: &mut Walk, from: Vec2, to: Vec2) {
         w.at(from + (to - from) * (n as f32 / 24.))
     }
 }
+
+/// Silence is left out as far as the settings say, and the line of the time shows where that is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn skipped_silence() {
+    use rustify_player::SkipQuiet;
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::Settings).await;
+        w.scroll_to("Same loudness for all songs", 200.).await;
+        w.save(&format!("silence-{tag}-off"));
+        // Four silent seconds, a song, half a minute of nothing, and a hidden one.
+        play_parts(&mut w, "water", 1, "hidden", 120, |t| (4. ..50.).contains(&t) || (80. ..116.).contains(&t)).await;
+        assert!(w.desk().audio.skips.is_empty(), "nothing is left out unasked");
+        w.click("Everywhere");
+        w.wait().await;
+        assert_eq!(w.desk().extra.skip_quiet, SkipQuiet::Everywhere);
+        for _ in 0..40 {
+            if !w.desk().audio.skips.is_empty() {
+                break;
+            }
+            w.wait().await
+        }
+        let skips = w.desk().audio.skips.clone();
+        assert_eq!(skips.len(), 3, "{skips:?}");
+        assert!(w.desk().audio.ends_ms.is_some_and(|e| (116_000..118_000).contains(&e)));
+        w.save(&format!("silence-{tag}-on"));
+        w.desk().player.seek_ms(48_500);
+        w.wait().await;
+        let line = w.node("Seek").unwrap().rect;
+        let at = Rect { min: line.min - vec2(60., 24.), max: line.max + vec2(60., 8.) };
+        for _ in 0..200 {
+            if w.desk().audio.position_ms > 52_000 {
+                break;
+            }
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(15)).await
+        }
+        w.strip(&format!("silence-{tag}-jump"), at, 24, 8);
+        let now = w.desk().audio.position_ms;
+        assert!((79_000..84_000).contains(&now), "{now}");
+        w.click("At the start");
+        w.wait().await;
+        let skips = w.desk().audio.skips.clone();
+        assert!(skips.len() == 1 && skips[0].0 == 0, "{skips:?}");
+    }
+}

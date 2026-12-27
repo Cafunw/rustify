@@ -69,6 +69,22 @@ impl Groove {
 }
 
 impl Desk {
+    pub fn quiet_setting(&mut self, ui: &mut Ui) {
+        use rustify_player::SkipQuiet::{self, *};
+        let names = [tr("Off"), tr("At the start"), tr("Everywhere")];
+        let Some(b) = self.setting_of(ui, tr("Skip silence"), &names) else { return };
+        let all: [SkipQuiet; 3] = [Off, Start, Everywhere];
+        let mut at = all.iter().position(|s| *s == self.extra.skip_quiet).unwrap_or(0);
+        if ui.in_rect("skip-silence", b, |ui| ui.add(Segmented::new(&mut at, &names).width(b.width()))).changed() {
+            self.extra.skip_quiet = all[at];
+            self.save();
+            self.player.send(PlayerCommand::SkipQuiet(all[at]))
+        }
+        if self.v.settings_query.trim().is_empty() {
+            let s = tr("Leaves out long silence, also the minutes before a hidden song. Albums played in their order keep their pauses.");
+            ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
+        }
+    }
     /// Looks at what is heard of the song that plays.
     pub fn groove_tick(&mut self, ctx: &mut Context) {
         let a = self.audio.clone();

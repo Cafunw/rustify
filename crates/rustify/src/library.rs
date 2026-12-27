@@ -2162,6 +2162,7 @@ impl Desk {
             draw_note(ui, &self.v.stream_note, if self.v.stream_note_at > 0. { ease } else { 1. });
         }
         self.level_setting(ui);
+        self.quiet_setting(ui);
         self.transpose_settings(ui);
         if !searching { group(ui, tr("Downloads")); }
         if let Some(b) = self.setting(ui, tr("Download quality")) {

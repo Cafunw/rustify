@@ -975,6 +975,8 @@ pub struct Extras {
     pub transpose: rustify_player::Transpose,
     /// Where songs begin and end, where that is not at their own ends. Change it with [`Desk::set_mark`].
     pub marks: rustify_player::Marks,
+    /// Which silent parts of songs are left out.
+    pub skip_quiet: rustify_player::SkipQuiet,
     /// At another speed the key of a song moves along, as on a record.
     pub speed_moves_key: bool,
     /// Whether the new Mix effects and looping controls were opted into.
