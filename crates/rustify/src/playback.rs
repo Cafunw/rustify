@@ -534,6 +534,9 @@ impl Desk {
             return;
         }
         let b = sub(a, 36., 1., a.width() - 36., 32.);
+        let (chosen, slider) = (v, ui.make_id("volume-slider"));
+        let id = ui.ctx.get(slider);
+        v = self.heard_volume(ui, b, id, v);
         let changed = ui
             .in_rect("volume", b, |ui| {
                 let r = ui.add_enabled(!locked, |ui| {
@@ -546,12 +549,13 @@ impl Desk {
                     )
                 });
                 ui.ctx.access_label(r.id, tr("Volume"));
+                ui.ctx.set(slider, Some(r.id));
                 let mut changed = r.changed();
                 if !locked {
                     let wheel = ui.scroll_wheel(ui.make_id("volume-wheel"), b, false, true);
                     if wheel.y != 0.0 {
-                        let next = (v + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
-                        if next != v {
+                        let next = (chosen + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
+                        if next != chosen {
                             v = next;
                             changed = true;
                         }
@@ -677,12 +681,14 @@ impl Desk {
             let reserve = TEMPO_GAP + b.width;
             show_heart = can_like && a.width() >= 72. + GAP + reserve + GAP + HEART;
             let room = (a.width() - reserve - if show_heart { GAP + HEART } else { 0. }).max(0.);
-            a.max.x = a.left() + natural(ui, &t).min(room);
+            let column = natural(ui, &t);
+            a.max.x = a.left() + self.with_room(ui, column, by_size).min(room);
         } else {
             show_heart = a.width() >= 72. + GAP + HEART && can_like;
             if show_heart {
                 // artist_links lays out each name and separator independently.
                 let column = natural(ui, &t);
+                let column = self.with_room(ui, column, by_size);
                 a.max.x = (a.left() + column).min(a.right() - GAP - HEART);
             }
         }
@@ -748,6 +754,10 @@ impl Desk {
         if r.clicked() {
             self.expand_player()
         }
+        let (opacity, enabled) = (ui.opacity, ui.enabled);
+        let said = self.room_line(ui, low, by_size);
+        ui.opacity *= 1. - said;
+        ui.enabled &= said < 0.5;
         let low = self.playing_star(ui, low);
         let low = if t.explicit {
             explicit_badge(ui, sub(low, 0., 0., 17., low.height()));
@@ -757,7 +767,9 @@ impl Desk {
         };
         let clip = ui.clip;
         ui.clip = clip.intersect(a);
-        let menu = self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
+        // Links that nobody sees would lie over that line.
+        let menu = said < 1. && self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
+        (ui.opacity, ui.enabled) = (opacity, enabled);
         if let (Some((line, _)), Some(fr)) = (format_line.as_ref(), format_rect) {
             self.signal_line(ui, fr, line, size * 0.74)
         }
@@ -859,6 +871,7 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
+        self.reason_dot(ui, vec2(art.right() - 2., art.top() + 2.), "bar");
         let dj = self.dj_access == Some(true);
         self.v.away.shown = false;
         if small {
@@ -1015,7 +1028,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length) = (false, false, false, false, false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length, mut why) = (false, false, false, false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
@@ -1098,6 +1111,9 @@ impl Desk {
                     (close, away) = (true, true)
                 }
             }
+            if all && self.has_reasons() && ui.add(MenuItem::new(tr("What happened and why")).icon(Icon::Info)).clicked() {
+                (close, why) = (true, true)
+            }
             if all && width < SMALL_BAR {
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
                     if ui.add(MenuItem::new(tr(label)).icon(i).checked(self.v.pane == pane)).clicked() {
@@ -1172,6 +1188,9 @@ impl Desk {
         }
         if signal {
             self.open_signal(ctx)
+        }
+        if why {
+            self.open_reasons(ctx)
         }
         if away {
             self.open_away(ctx)

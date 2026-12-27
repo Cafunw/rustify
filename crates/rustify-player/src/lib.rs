@@ -9,6 +9,7 @@ mod guests;
 mod level;
 mod loader;
 mod longer;
+mod make_room;
 mod on_beat;
 mod outputs;
 mod past;
@@ -18,6 +19,7 @@ mod preview;
 mod taste;
 mod rules;
 mod transpose;
+mod why;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use away::{is_away, AWAY, CLOCK, ONLY_FILES};
 pub use fresh::{Freshness, Heard};
@@ -25,19 +27,22 @@ pub use guests::{Guest, GuestState};
 pub use longer::{FoundPlaces, Length, Longer};
 pub use rustify_audio::{Leap, Places, LONGEST_MS};
 pub use on_beat::{Joining, LONGEST_WAIT};
+pub use make_room::{Room, ASIDE};
 pub use outputs::Gone;
 pub use past::{Jump, Past};
 pub use rest::{Again, GoOn, MOST_BACK};
 pub use taste::TASTE_END;
 pub use rules::{Kinds, Rules};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
+pub use why::{Passed, Why, Whys};
 
 use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use rustify_audio::{outline, StreamDecoder};
 #[cfg(feature = "lab")]
-pub use rustify_audio::outputs::pretend;
+pub use rustify_audio::{others::pretend as pretend_others, outputs::pretend};
+pub use rustify_audio::{Others, Program};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Pcm, Refusal, Scope, Source, Spectrum, Tones, Unusable, BANDS, EXCLUSIVE, TONES};
 use rustify_core::catalog::{self, Track};
@@ -211,6 +216,10 @@ pub struct PlayerState {
     pub again: Option<Again>,
     /// The song that comes in at the next bar of this one.
     pub joining: Option<Joining>,
+    /// The program that the music makes room for.
+    pub room: Option<Arc<Room>>,
+    /// What was done without having been asked for, the newest last.
+    pub whys: Whys,
 }
 
 impl Default for PlayerState {
@@ -269,6 +278,8 @@ impl Default for PlayerState {
             jumped: None,
             again: None,
             joining: None,
+            room: None,
+            whys: Default::default(),
         }
     }
 }
@@ -305,6 +316,8 @@ pub enum PlayerCommand {
         start: usize,
     },
     PlayTrack(Track),
+    /// Plays this song now, also one that is blocked. The list goes on after it.
+    PlayOnce(Track),
     /// Plays an earlier queue on, by the id of its [`Past`]. `undo` takes back that it was replaced.
     BringBack { id: u64, undo: bool },
     /// Where the song that is paused goes on after a long pause.
@@ -345,6 +358,8 @@ pub enum PlayerCommand {
     SetVolumes(HashMap<String, f32>),
     /// Whether the music goes on with another output when its own goes away.
     GoOnElsewhere(bool),
+    /// Whether the music makes room for other programs, and those next to which it stays loud, by their keys.
+    MakeRoom { on: bool, loud: Vec<String> },
     SetEqualizer {
         enabled: bool,
         gains: [f32; EQ_BANDS],
@@ -630,6 +645,8 @@ pub struct QueueModel {
     tuned: Option<String>,
     mix_context: String,
     blends: HashMap<(String, String), Blend>,
+    /// What it did on its own since that was told.
+    whys: Vec<Why>,
 }
 
 impl Default for QueueModel {
@@ -665,6 +682,7 @@ impl Default for QueueModel {
             tuned: None,
             mix_context: String::new(),
             blends: HashMap::new(),
+            whys: Vec::new(),
         }
     }
 }
@@ -803,6 +821,9 @@ impl QueueModel {
             self.shuffle_order = vec![first];
             self.shuffle_order.extend(self.shuffled((0..len).filter(|i| *i != first).collect(), &[first]));
             self.shuffle_pos = 0;
+            if self.freshness.puts_off(&self.context_tracks, now_secs()) {
+                self.whys.push(Why::Later)
+            }
         } else {
             self.shuffle_order.clear();
             self.shuffle_pos = 0;
@@ -905,7 +926,13 @@ impl QueueModel {
     /// Takes the next song out of a list of the listener: the one to play next, or the one for later.
     fn next_aside(&mut self, after: bool) -> Option<Track> {
         let mut list = std::mem::take(if after { &mut self.after } else { &mut self.up_next });
-        let n = list.iter().position(|t| t.is_playable() && !self.is_blocked(t))?;
+        let n = list.iter().position(|t| t.is_playable() && !self.is_blocked(t));
+        for t in &list[..n.unwrap_or(list.len())] {
+            if let Some(why) = self.why_not(t) {
+                self.pass(why, t)
+            }
+        }
+        let n = n?;
         let rest = list.split_off(n + 1);
         *(if after { &mut self.after } else { &mut self.up_next }) = rest;
         self.aside = list.pop();
@@ -929,6 +956,7 @@ impl QueueModel {
                 self.guests.turn();
                 return Some(track);
             }
+            self.pass_context()
         }
         None
     }
@@ -944,6 +972,9 @@ impl QueueModel {
             self.autoplay_next += 1;
             if let Some(track) = self.autoplay_tracks.get(idx).cloned() {
                 if track.is_playable() && !self.is_blocked(&track) && !self.is_out(&track) {
+                    if self.autoplay_current.is_none() {
+                        self.whys.push(Why::Similar)
+                    }
                     self.autoplay_current = Some(idx);
                     self.aside = None;
                     return Some(track);
@@ -1447,6 +1478,7 @@ struct Engine {
     outputs: outputs::Outputs,
     past: past::Kept,
     rest: rest::Rest,
+    making: make_room::Making,
     watch: watch::Watch,
     on_beat: on_beat::OnBeat,
     coming: Option<ComingSong>,
@@ -1501,6 +1533,7 @@ impl Engine {
             outputs: Default::default(),
             past: Default::default(),
             rest: Default::default(),
+            making: Default::default(),
             watch: Default::default(),
             on_beat: Default::default(),
             coming: None,
@@ -1762,6 +1795,7 @@ impl Engine {
     }
 
     fn sync_queue_state(&mut self) {
+        self.tell_queue();
         self.state.context_uri = self.queue.context_uri.clone();
         self.state.context_label = self.queue.context_label.clone();
         self.state.context_len = self.queue.context_tracks.len();
@@ -1894,6 +1928,7 @@ impl Engine {
             return None;
         }
         let next = self.queue.next_track(true)?;
+        self.tell_broken();
         self.auto_skips += 1;
         self.sync_queue_state();
         Some(next)
@@ -2274,6 +2309,7 @@ impl Engine {
             .filter(|ms| *ms > 0)
             .unwrap_or(duration_ms);
         self.auto_skips = 0;
+        self.tell_quality(format);
         self.state.audio_loading = false;
         self.state.playing = !paused;
         self.state.paused = paused;
@@ -2407,6 +2443,15 @@ impl Engine {
                         interrupted = true;
                     }
                 }
+                PlayerCommand::PlayOnce(t) => {
+                    self.queue.play_once(t.clone());
+                    self.sync_queue_state();
+                    self.pending = Some(t);
+                    self.pending_seek = None;
+                    self.auto_skips = 0;
+                    self.pending_auto = false;
+                    interrupted = true
+                }
                 PlayerCommand::PlayUpcoming(i) => {
                     if let Some(t) = self.queue.select_upcoming(i) {
                         self.sync_queue_state();
@@ -2535,6 +2580,7 @@ impl Engine {
             PlayerCommand::SetVolume(v) => self.set_volume(v),
             PlayerCommand::SetVolumes(volumes) => self.set_volumes(volumes),
             PlayerCommand::GoOnElsewhere(on) => self.go_on_elsewhere(on),
+            PlayerCommand::MakeRoom { on, loud } => self.set_make_room(on, loud),
             PlayerCommand::SetEqualizer { enabled, gains } => {
                 self.eq.set(enabled, &gains);
             }
@@ -2706,6 +2752,15 @@ impl Engine {
                     self.pending_auto = false;
                     return true;
                 }
+            }
+            PlayerCommand::PlayOnce(t) => {
+                self.queue.play_once(t.clone());
+                self.sync_queue_state();
+                self.pending = Some(t);
+                self.pending_seek = None;
+                self.auto_skips = 0;
+                self.pending_auto = false;
+                return true;
             }
             PlayerCommand::PlayUpcoming(i) => {
                 if let Some(t) = self.queue.select_upcoming(i) {
@@ -3006,7 +3061,7 @@ impl Engine {
                         }
                     }
                     other => {
-                        let asked = matches!(&other, PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayUpcoming(_));
+                        let asked = matches!(&other, PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayOnce(_) | PlayerCommand::PlayUpcoming(_));
                         let before = asked.then(|| self.state.clone());
                         let changes_track = self.apply_meta_command(other);
                         if changes_track && before.is_some_and(|before| self.wait_for_bar(before)) {
@@ -3028,6 +3083,7 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
             }
+            self.make_room();
             self.absorb_autoplay();
             self.maybe_prefetch_autoplay();
             let Some(player) = self.player.as_ref() else {
@@ -3169,6 +3225,9 @@ impl Engine {
                     self.publish();
                     return;
                 }
+                if next.is_none() {
+                    self.tell_end()
+                }
                 self.publish();
                 if let Some(t) = next {
                     self.sync_queue_state();
@@ -3254,6 +3313,7 @@ impl Engine {
         loop {
             // Wait for work while idle.
             if self.player.is_none() && self.pending.is_none() {
+                self.end_room();
                 let look = self.look_for_output();
                 self.watch();
                 if self.pending.is_some() {

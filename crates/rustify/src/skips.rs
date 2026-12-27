@@ -43,6 +43,10 @@ pub struct Told {
 }
 
 impl Desk {
+    /// The name of the setting that most likely has left something out.
+    pub fn rules_setting(&self) -> &'static str {
+        tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING })
+    }
     fn skipped_kinds(&self) -> Kinds {
         Kinds(self.extra.skip_kinds)
     }
@@ -191,7 +195,7 @@ impl Desk {
         let pressed = link_text_ex(ui, "queue-skipped", a, &s, 13., Weight::Medium, MUTED).0 && t > 0.9;
         let w = ui.ctx.measure(&s, 13., Weight::Medium).x.min(a.width());
         if !self.tune_line(ui, sub(a, 0., 0., w, a.height()), pressed) && pressed {
-            self.show_setting(tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING }))
+            self.show_setting(self.rules_setting())
         }
         ui.opacity = before
     }

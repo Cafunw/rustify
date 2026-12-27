@@ -44,7 +44,7 @@ impl Desk {
         self.v.unplugged.closed = true;
         self.player.send(PlayerCommand::SetPaused(false))
     }
-    fn set_plays_on(&mut self, on: bool) {
+    pub fn set_plays_on(&mut self, on: bool) {
         self.extra.plays_on = on;
         self.player.send(PlayerCommand::GoOnElsewhere(on));
         self.save()

@@ -238,6 +238,7 @@ fn usual_sort(liked: bool) -> PlaylistSortSetting {
 /// Tells the player what it has to know of the settings, at the start and when others were loaded from a file.
 pub fn tell_player(player: &Player, extra: &Extras, prefs: &user_data::Preferences) {
     player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
+    player.send(make_room::command(extra));
     player.send(awake::watch(extra));
     player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
     player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
@@ -1531,7 +1532,9 @@ impl Desk {
                 if Instant::now() >= until {
                     if self.audio.is_playing() {
                         self.pause_active();
+                        self.because(reasons::What::Slept)
                     }
+                    self.stay_paused();
                     ended = true;
                 } else {
                     self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
@@ -1545,6 +1548,7 @@ impl Desk {
                         && self.audio.position_ms + 900 >= self.audio.duration_ms
                     {
                         self.pause_active();
+                        self.because(reasons::What::Slept);
                         ended = true;
                     } else {
                         self.v.sleep = Some(SleepTimer::EndOfTrack { uri });
@@ -1701,26 +1705,19 @@ impl Desk {
     /// Plays these songs from the one at `idx`, and that one from `ms`.
     pub fn start_at(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize, ms: u64) {
         let Some(idx) = self.first_here(uri, ts, idx).filter(|_| !ts.is_empty()) else { return };
-        let tracks: Vec<Track> = if self.extra.blocked_artists.is_empty() {
-            ts.to_vec()
-        } else {
-            ts.iter()
-                .filter(|t| !self.track_blocked(t))
-                .cloned()
-                .collect()
-        };
         self.dj.cancel();
         self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
         self.v.remote_ab.clear();
         self.v.started = true;
         self.v.pending_play = None;
         self.v.restore = None;
-        if tracks.is_empty() {
-            return;
+        // The player passes over songs of blocked artists on its way, and tells about it.
+        let plays = |i: &usize| !self.track_blocked(&ts[*i]);
+        let Some(start) = (idx..ts.len()).find(plays).or_else(|| (0..idx.min(ts.len())).rev().find(plays)) else { return };
+        if let Some(song) = ts.get(idx).filter(|_| start != idx) {
+            self.because(reasons::What::Told(rustify_player::Why::Passed { why: rustify_player::Passed::Blocked, song: Arc::new(song.clone()), more: 0 }))
         }
-        // By place, not by song: a list may have the same one twice.
-        let start = ts.iter().take(idx).filter(|t| !self.track_blocked(t)).count().min(tracks.len() - 1);
-        let tracks = self.radio_order(label, uri, tracks, start);
+        let tracks = self.radio_order(label, uri, ts.to_vec(), start);
         self.expect_start(label, uri, &tracks[start], ms);
         let first = tracks[start].uri.clone();
         self.send_rules(uri);
@@ -2065,6 +2062,7 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(make_room::UNDO) => self.room_again(),
             Some(coming::OPEN) => self.open_told(),
             Some(scrobble::BACK) => self.signed_in_again(),
             Some(smart::SHOW) => self.show_smart(ctx),
@@ -2102,6 +2100,7 @@ impl Desk {
         self.follow_past(ctx);
         self.follow_again(ctx);
         self.follow_joining(ctx);
+        self.follow_reasons();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.tell_coming(Some(ctx));

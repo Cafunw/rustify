@@ -421,10 +421,13 @@ impl Desk {
         self.dj.anchor = dj::NOWHERE;
         if expand < 0.999 {
             // Denser than other glass: bright covers scroll right below the times.
-            let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
-            Panel::new("player", bar).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
+            let mut dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
+            // While the music makes room for another program the player lies a little deeper.
+            let deep = self.moved_back(ctx, "player");
+            dense.shadow *= 1. - 0.8 * deep;
+            Panel::new("player", bar.shrink(3. * deep)).padding(0.).corner(t.radius - 2. * deep).material(dense).presence(1. - expand).show(ctx, |ui| {
                 let opacity = ui.opacity;
-                ui.opacity = opacity * lang_alpha;
+                ui.opacity = opacity * lang_alpha * (1. - 0.28 * deep);
                 self.player_bar(ui, bar, small);
                 ui.opacity = opacity;
             });
@@ -461,6 +464,7 @@ impl Desk {
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.reasons_popup(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)

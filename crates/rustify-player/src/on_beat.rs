@@ -97,7 +97,7 @@ fn join(a: &Grid, at: u64, b: Option<&Grid>) -> Blend {
 }
 
 impl Engine {
-    fn beats_of(&self, uri: &str) -> Option<&Arc<Grid>> {
+    pub(super) fn beats_of(&self, uri: &str) -> Option<&Arc<Grid>> {
         self.on_beat.grids.iter().find(|(u, g)| u == uri && !g.beats.is_empty()).map(|(_, g)| g)
     }
     /// Has the song in `pending` wait for the next bar, while everything looks as `before`. `false` when it has to
@@ -124,7 +124,9 @@ impl Engine {
         let joining = Joining { track: Arc::new(track.clone()), since, until: since + Duration::from_millis(at - pos) };
         self.coming = Some(ComingSong { track: track.clone(), blend, stage: ComingStage::Fetching });
         self.on_beat.turn = Some(Turn { track, from_ms: pos, at_ms: at, load });
-        self.state = PlayerState { joining: Some(joining), ..before };
+        // What the queue did on its way to that song is true already.
+        let whys = self.state.whys.clone();
+        self.state = PlayerState { joining: Some(joining), whys, ..before };
         self.publish();
         true
     }
@@ -201,7 +203,7 @@ impl Engine {
                 self.apply_meta_command(command);
             }
             PlayerCommand::SetPaused(false) | PlayerCommand::SetAbRepeat { .. } => (),
-            PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayUpcoming(_)
+            PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayOnce(_) | PlayerCommand::PlayUpcoming(_)
             | PlayerCommand::Transfer { .. } | PlayerCommand::Restore { .. } | PlayerCommand::BringBack { .. } | PlayerCommand::Stop => {
                 self.drop_joining();
                 return Some(command);
