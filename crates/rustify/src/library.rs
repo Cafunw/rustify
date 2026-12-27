@@ -2249,6 +2249,7 @@ impl Desk {
             self.save()
         }
         note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
+        self.past_settings(ui);
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
             self.save()

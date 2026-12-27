@@ -2022,6 +2022,7 @@ impl Desk {
         self.remember_played();
         self.remember_heard();
         self.count_listening();
+        self.look_back();
         self.tell_song();
         self.tell_refusal(ctx);
         self.follow_heard();
@@ -2197,7 +2198,11 @@ impl Desk {
                                     c.from = from
                                 }
                             }
+                            let home = r == Route::home();
                             self.pages.insert(r, p);
+                            if home {
+                                self.put_past_on_home()
+                            }
                             if any {
                                 self.v.found = Default::default()
                             }
@@ -2362,6 +2367,7 @@ impl Desk {
                     ctx.request_repaint()
                 }
                 Event::Translation(news) => self.translation_news(ctx, news),
+                Event::Once(news) => self.past_news(ctx, news),
                 Event::Played(songs) => {
                     for i in self.extra.played.iter_mut().filter(|i| i.artists.is_empty()) {
                         if let Some(t) = songs.iter().find(|t| t.uri == i.uri) {

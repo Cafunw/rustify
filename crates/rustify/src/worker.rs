@@ -72,6 +72,7 @@ pub enum Event {
     Clip(String, Option<Vec<u8>>),
     Readings(String, Vec<rustify_core::readings::LineReading>),
     Translation(translate::News),
+    Once(once::News),
     ConnectTracks(Vec<String>, Vec<Track>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),

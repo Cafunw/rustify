@@ -580,6 +580,14 @@ pub fn released(uris: &[String]) -> HashMap<String, u32> {
     };
     uris.iter().filter_map(|u| Some((u.clone(), of(u)?))).collect()
 }
+/// Some albums came out on this day or shortly before it, in other years.
+pub fn albums_released(uris: &[String], today: i64) -> HashMap<String, u32> {
+    let day = |n: usize| {
+        let (y, m, d) = civil_from_days(today - n as i64 % 5);
+        ((y - 1 - 7 * n as i64) * 10_000 + m * 100 + d) as u32
+    };
+    uris.iter().enumerate().map(|(n, u)| (u.clone(), if n % 3 == 2 { 20_130_000 } else { day(n) })).collect()
+}
 pub fn grid(uri: &str) -> rustify_core::mix::Grid {
     let beat = 60_000. / tempos(&[uri.into()])[uri].bpm;
     let length = all_tracks().iter().find(|t| t.uri == uri).map_or(180_000, |t| t.duration_ms) as f32;

@@ -71,6 +71,9 @@ impl Route {
         if s.recent {
             return Some(Self::Recents(0));
         }
+        if s.uri == once::PLAYED {
+            return Some(Self::Stats);
+        }
         if s.cards.len() == 1 {
             // Spotify has nothing more behind a single recommendation.
             return None;
@@ -873,6 +876,8 @@ pub struct Extras {
     pub places: Vec<places::Place>,
     /// Lists do not offer to go on where they were left.
     pub no_places: bool,
+    /// Home has no shelves with what was played in earlier years, and with birthdays of albums.
+    pub no_past: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
     #[serde(default)]
@@ -1219,6 +1224,7 @@ pub struct View {
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
+    pub once: once::Once,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,
     /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.
