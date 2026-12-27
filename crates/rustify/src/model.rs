@@ -780,6 +780,8 @@ pub struct Extras {
     /// The music makes room for other programs, but not for these: what the system calls them, and their names.
     pub make_room: bool,
     pub loud_for: std::collections::BTreeMap<String, String>,
+    /// What the dot has told once and for all, one bit for each.
+    pub reasons_seen: u8,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
     pub played: Vec<RecentItem>,
@@ -1181,6 +1183,7 @@ pub struct View {
     pub unplugged: unplugged::Unplugged,
     /// The program next to which the music stays loud since the last press.
     pub kept_loud: Option<String>,
+    pub reasons: reasons::Reasons,
     pub queue_since: Option<f64>,
     /// The songs of the queue as they are drawn, by their place among all that come.
     pub queue_rows: Vec<(usize, Rect)>,

@@ -259,7 +259,8 @@ impl Desk {
             {
                 self.song_menu(ui.ctx)
             }
-            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.)
+            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.);
+            self.reason_dot(ui, vec2(a.right() - 19., a.top() + 22.), "stage")
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
         }

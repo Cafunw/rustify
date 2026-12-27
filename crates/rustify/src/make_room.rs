@@ -17,7 +17,7 @@ fn stands_back(ctx: &mut Context, id: Id, on: bool) -> f32 {
     }
 }
 /// Goes to `to` at an even pace that takes `secs` for the whole way.
-fn straight(ctx: &mut Context, id: Id, to: f32, secs: f32) -> f32 {
+pub fn straight(ctx: &mut Context, id: Id, to: f32, secs: f32) -> f32 {
     let was: f32 = ctx.try_get(id).unwrap_or(0.);
     let step = if ctx.theme.reduce_motion { 1. } else { ctx.dt / secs };
     let now = was + (to - was).clamp(-step, step);
@@ -151,7 +151,7 @@ impl Desk {
         self.player.send(command(&self.extra));
         self.save()
     }
-    fn keep_loud(&mut self, ctx: &mut Context, program: Program) {
+    pub fn keep_loud(&mut self, ctx: &mut Context, program: Program) {
         let text = tf("The music stays loud for {name}", &[("name", &program.name)]);
         self.v.kept_loud = Some(program.key.clone());
         self.extra.loud_for.insert(program.key, program.name);

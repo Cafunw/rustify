@@ -988,6 +988,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.reasons_popup(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)
@@ -2102,6 +2103,7 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
+        self.reason_dot(ui, vec2(art.right() - 1., art.top() + 1.), "bar");
         let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40., 34.);
         if was < 0.5 {
             self.v.right_targets.push((words, Menu::track(t.clone(), None)))
@@ -2170,6 +2172,14 @@ impl Desk {
         let mark = if t.explicit { 18. } else { 0. };
         let w = ui.ctx.measure(name, size, Weight::Semibold).x.min(a.width() - mark - if heart { 22. } else { 0. });
         let top = sub(a, 0., 0., w + 1., line + 2.);
+        // Why something happened comes over both lines, or only over the lower one.
+        let (over, told) = self.reason_line(ui, a, small, line, if heart { "bar" } else { "stage" });
+        if over >= 1. {
+            return;
+        }
+        let (opacity, enabled) = (ui.opacity, ui.enabled);
+        ui.opacity *= 1. - over;
+        ui.enabled &= over < 0.5;
         text(ui, top, name, size, Weight::Semibold, WHITE);
         if hit(ui, "source", top, name).0.clicked() {
             self.open_own(ui.ctx, t)
@@ -2182,11 +2192,12 @@ impl Desk {
             let shown = ui.ctx.animate_bool(ui.make_id("like-shown"), near, Tuning::SNAP).clamp(0., 1.);
             self.heart_apple(ui, "like", Rect::from_center_size(vec2(top.right() + mark + 11., top.center().y), vec2(20., 20.)), t, shown, 13., None, false)
         }
+        (ui.opacity, ui.enabled) = (opacity * (1. - told), enabled && told < 0.5);
         let low = sub(a, 0., line + 1., a.width(), line);
-        let (opacity, enabled) = (ui.opacity, ui.enabled);
-        let said = self.room_line(ui, low, small);
+        let said = if told < 1. { self.room_line(ui, low, small) } else { 1. };
         if said >= 1. {
             // Links that nobody sees would lie over that line.
+            (ui.opacity, ui.enabled) = (opacity, enabled);
             return;
         }
         ui.opacity *= 1. - said;
@@ -2681,7 +2692,8 @@ impl Desk {
         let w = a.width();
         match song {
             Some(t) => {
-                let about = sub(a, 0., 0., w - 76., 46.);
+                let about = sub(a, 0., 0., w - 96., 46.);
+                self.reason_dot(ui, vec2(a.right() - 78., a.top() + 22.), "stage");
                 self.v.right_targets.push((about, Menu::track(t.clone(), None)));
                 self.song_lines(ui, about, t, 17., 15., 22., false);
                 self.heart_round(ui, "stage-like", vec2(a.right() - 50., a.top() + 22.), 28., t);

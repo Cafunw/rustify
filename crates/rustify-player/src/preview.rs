@@ -97,6 +97,7 @@ impl Engine {
             // What the listener wants to hear now is something else.
             PlayerCommand::PlayContext { .. }
             | PlayerCommand::PlayTrack(_)
+            | PlayerCommand::PlayOnce(_)
             | PlayerCommand::BringBack { .. }
             | PlayerCommand::PlayUpcoming(_)
             | PlayerCommand::TogglePause

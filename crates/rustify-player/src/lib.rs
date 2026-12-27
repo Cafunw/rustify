@@ -18,6 +18,7 @@ mod preview;
 mod taste;
 mod rules;
 mod transpose;
+mod why;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use away::{is_away, AWAY, CLOCK, ONLY_FILES};
 pub use fresh::{Freshness, Heard};
@@ -31,6 +32,7 @@ pub use rest::{Again, GoOn, MOST_BACK};
 pub use taste::TASTE_END;
 pub use rules::{Kinds, Rules};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
+pub use why::{Passed, Why, Whys};
 
 use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput};
@@ -209,6 +211,8 @@ pub struct PlayerState {
     pub joining: Option<Joining>,
     /// The program that the music makes room for.
     pub room: Option<Arc<Room>>,
+    /// What was done without having been asked for, the newest last.
+    pub whys: Whys,
 }
 
 impl Default for PlayerState {
@@ -266,6 +270,7 @@ impl Default for PlayerState {
             again: None,
             joining: None,
             room: None,
+            whys: Default::default(),
         }
     }
 }
@@ -302,6 +307,8 @@ pub enum PlayerCommand {
         start: usize,
     },
     PlayTrack(Track),
+    /// Plays this song now, also one that is blocked. The list goes on after it.
+    PlayOnce(Track),
     /// Plays an earlier queue on, by the id of its [`Past`]. `undo` takes back that it was replaced.
     BringBack { id: u64, undo: bool },
     /// Where the song that is paused goes on after a long pause.
@@ -623,6 +630,8 @@ pub struct QueueModel {
     left_out: HashSet<String>,
     mix_context: String,
     blends: HashMap<(String, String), Blend>,
+    /// What it did on its own since that was told.
+    whys: Vec<Why>,
 }
 
 impl Default for QueueModel {
@@ -654,6 +663,7 @@ impl Default for QueueModel {
             left_out: HashSet::new(),
             mix_context: String::new(),
             blends: HashMap::new(),
+            whys: Vec::new(),
         }
     }
 }
@@ -791,6 +801,9 @@ impl QueueModel {
             self.shuffle_order = vec![first];
             self.shuffle_order.extend(self.shuffled((0..len).filter(|i| *i != first).collect(), &[first]));
             self.shuffle_pos = 0;
+            if self.freshness.puts_off(&self.context_tracks, now_secs()) {
+                self.whys.push(Why::Later)
+            }
         } else {
             self.shuffle_order.clear();
             self.shuffle_pos = 0;
@@ -891,7 +904,13 @@ impl QueueModel {
     /// Takes the next song out of a list of the listener: the one to play next, or the one for later.
     fn next_aside(&mut self, after: bool) -> Option<Track> {
         let mut list = std::mem::take(if after { &mut self.after } else { &mut self.up_next });
-        let n = list.iter().position(|t| t.is_playable() && !self.is_blocked(t))?;
+        let n = list.iter().position(|t| t.is_playable() && !self.is_blocked(t));
+        for t in &list[..n.unwrap_or(list.len())] {
+            if let Some(why) = self.why_not(t) {
+                self.pass(why, t)
+            }
+        }
+        let n = n?;
         let rest = list.split_off(n + 1);
         *(if after { &mut self.after } else { &mut self.up_next }) = rest;
         self.aside = list.pop();
@@ -913,6 +932,7 @@ impl QueueModel {
                 self.aside = None;
                 return Some(track);
             }
+            self.pass_context()
         }
         None
     }
@@ -928,6 +948,9 @@ impl QueueModel {
             self.autoplay_next += 1;
             if let Some(track) = self.autoplay_tracks.get(idx).cloned() {
                 if track.is_playable() && !self.is_blocked(&track) {
+                    if self.autoplay_current.is_none() {
+                        self.whys.push(Why::Similar)
+                    }
                     self.autoplay_current = Some(idx);
                     self.aside = None;
                     return Some(track);
@@ -1726,6 +1749,7 @@ impl Engine {
     }
 
     fn sync_queue_state(&mut self) {
+        self.tell_queue();
         self.state.context_uri = self.queue.context_uri.clone();
         self.state.context_label = self.queue.context_label.clone();
         self.state.context_len = self.queue.context_tracks.len();
@@ -1856,6 +1880,7 @@ impl Engine {
             return None;
         }
         let next = self.queue.next_track(true)?;
+        self.tell_broken();
         self.auto_skips += 1;
         self.sync_queue_state();
         Some(next)
@@ -2236,6 +2261,7 @@ impl Engine {
             .filter(|ms| *ms > 0)
             .unwrap_or(duration_ms);
         self.auto_skips = 0;
+        self.tell_quality(format);
         self.state.audio_loading = false;
         self.state.playing = !paused;
         self.state.paused = paused;
@@ -2368,6 +2394,15 @@ impl Engine {
                         self.pending_auto = false;
                         interrupted = true;
                     }
+                }
+                PlayerCommand::PlayOnce(t) => {
+                    self.queue.play_once(t.clone());
+                    self.sync_queue_state();
+                    self.pending = Some(t);
+                    self.pending_seek = None;
+                    self.auto_skips = 0;
+                    self.pending_auto = false;
+                    interrupted = true
                 }
                 PlayerCommand::PlayUpcoming(i) => {
                     if let Some(t) = self.queue.select_upcoming(i) {
@@ -2669,6 +2704,15 @@ impl Engine {
                     return true;
                 }
             }
+            PlayerCommand::PlayOnce(t) => {
+                self.queue.play_once(t.clone());
+                self.sync_queue_state();
+                self.pending = Some(t);
+                self.pending_seek = None;
+                self.auto_skips = 0;
+                self.pending_auto = false;
+                return true;
+            }
             PlayerCommand::PlayUpcoming(i) => {
                 if let Some(t) = self.queue.select_upcoming(i) {
                     self.sync_queue_state();
@@ -2968,7 +3012,7 @@ impl Engine {
                         }
                     }
                     other => {
-                        let asked = matches!(&other, PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayUpcoming(_));
+                        let asked = matches!(&other, PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayOnce(_) | PlayerCommand::PlayUpcoming(_));
                         let before = asked.then(|| self.state.clone());
                         let changes_track = self.apply_meta_command(other);
                         if changes_track && before.is_some_and(|before| self.wait_for_bar(before)) {
@@ -3131,6 +3175,9 @@ impl Engine {
                     self.state.sample_rate = 0;
                     self.publish();
                     return;
+                }
+                if next.is_none() {
+                    self.tell_end()
                 }
                 self.publish();
                 if let Some(t) = next {

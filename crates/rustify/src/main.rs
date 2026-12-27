@@ -98,6 +98,7 @@ mod playback;
 mod prompted;
 mod proxy;
 mod queue;
+mod reasons;
 mod repeats;
 mod rules;
 mod scrobble;

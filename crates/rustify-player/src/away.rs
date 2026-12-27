@@ -21,7 +21,7 @@ impl Way {
         match command {
             C::Next => *self = Self::On,
             C::Previous => *self = Self::Back,
-            C::PlayContext { .. } | C::PlayTrack(_) | C::Transfer { .. } | C::Restore { .. } | C::PlayUpcoming(_) | C::SetOutput(_)
+            C::PlayContext { .. } | C::PlayTrack(_) | C::PlayOnce(_) | C::Transfer { .. } | C::Restore { .. } | C::PlayUpcoming(_) | C::SetOutput(_)
             | C::TogglePause | C::SetPaused(_) | C::SeekMs(_) => *self = Self::Chosen,
             _ => {}
         }

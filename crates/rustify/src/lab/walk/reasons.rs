@@ -119,7 +119,7 @@ async fn the_music_makes_room() {
             w.press(vec2(at.left() + if round == 0 { 24. } else { at.width() - 10. }, at.center().y));
             until(&mut w, "the music is loud again", |d| d.audio.room.is_none()).await;
             w.wait().await;
-            assert_eq!(w.desk().extra.loud_for.values().collect::<Vec<_>>(), ["Discord"], "{tag}");
+            assert_eq!(w.desk().extra.loud_for.values().collect::<Vec<_>>(), ["Discord"], "{tag} {round}");
             if round == 0 {
                 w.save(&shot("5-loud"));
                 others::quiet("Discord");
@@ -180,6 +180,187 @@ async fn the_music_makes_room_everywhere() {
             until(&mut w, "the music is loud again", |d| d.audio.room.is_none()).await;
             assert_eq!(w.desk().extra.loud_for.len(), 1, "{tag} {name}");
             others::quiet(program);
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// The dot, or the sentence in the place of the artists, by how the sentence begins.
+fn sentence(w: &Walk, start: &str) -> Option<Node> {
+    w.host.ctx.access_nodes().iter().rev().find(|n| n.label.starts_with(start)).cloned()
+}
+/// Where the bubble with the reasons may be: around the left end of the player, or the middle of it.
+fn bubble(w: &Walk, dot: Vec2) -> Rect {
+    let s = w.host.ctx.screen;
+    let bar = w.desk_ref().v.player_bar;
+    let y = if bar.is_positive() && bar.center().y > s.center().y { bar.bottom() - 330. } else { (dot.y - 170.).max(0.) };
+    rect((dot.x - 180.).max(0.), y, 440., 340.).intersect(s)
+}
+/// Opens the bubble from the dot. In Music the sentence stands in the player first.
+async fn open_bubble(w: &mut Walk, start: &str) {
+    if !w.host.ctx.popup_open(Desk::reasons_id()) {
+        let at = sentence(w, start).expect("a dot").rect.center();
+        w.press(at);
+        w.wait().await;
+    }
+    if !w.host.ctx.popup_open(Desk::reasons_id()) {
+        assert!(css::apple(), "nothing opened");
+        let line = w.host.ctx.access_nodes().iter().filter(|n| n.label.starts_with(start)).max_by(|a, b| a.rect.width().total_cmp(&b.rect.width())).expect("the sentence").rect;
+        w.press(vec2(line.left() + 20., line.center().y));
+        w.wait().await;
+    }
+    assert!(w.host.ctx.popup_open(Desk::reasons_id()));
+}
+
+/// A blocked song is passed over. The dot comes, says so, and plays the song once. The next one is only in the list,
+/// which opens from the menu.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_dot_says_why() {
+    const ODA: &str = "spotify:artist:oda_quist";
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |n: &str| format!("why-{tag}-{n}");
+        w.go(list("m_gym")).await;
+        let Some(Page::List(l)) = w.desk().pages.get(&list("m_gym")).map(AsRef::as_ref) else { panic!("no list") };
+        let mut songs = l.tracks.clone();
+        for n in [1, 3, 4] {
+            songs[n].artists = vec![rustify_core::catalog::ArtistRef { uri: ODA.into(), name: "Oda Quist".into() }];
+            songs[n].artist_names = "Oda Quist".into()
+        }
+        let uri = list("m_gym").uri().to_owned();
+        w.desk().extra.blocked_artists.push(ODA.into());
+        let blocked = w.desk().extra.blocked_artists.clone();
+        w.desk().player.set_blocked_artists(blocked);
+        w.desk().start("Gym", &uri, &songs, 0);
+        w.wait().await;
+        assert!(sentence(&w, "Skipped").is_none() && !w.desk().has_reasons(), "{tag}: nothing has happened yet");
+        let playing = |d: &Desk| d.local.now_playing.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+
+        w.click("Next");
+        w.at(Vec2::ZERO);
+        until(&mut w, "a dot", |d| d.has_reasons()).await;
+        let at = bar_end(&w, true);
+        let at = if css::apple() { w.desk().v.player_bar.expand(6.) } else { at };
+        assert!(real_strip(&mut w, &shot("1-dot-comes"), at, 8).await > 1, "{tag}: it is just there");
+        w.wait().await;
+        assert_eq!(playing(w.desk_ref()), songs[2].title, "{tag}");
+        let say = format!("Skipped {}, because you blocked Oda Quist", songs[1].title);
+        let dot = sentence(&w, &say).unwrap_or_else(|| panic!("{tag}: no dot"));
+        w.save(&shot("2-dot"));
+        assert!(!w.host.ctx.popup_open(Desk::reasons_id()), "{tag}: it opened by itself");
+
+        w.press(dot.rect.center());
+        let at = bubble(&w, dot.rect.center());
+        assert!(real_strip(&mut w, &shot("3-opens"), at, 10).await > 2, "{tag}: it does not move");
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        w.save(&shot("4-says"));
+        open_bubble(&mut w, &say).await;
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        w.save(&shot("5-open"));
+        w.click("Play it once");
+        until(&mut w, "the blocked song", |d| playing(d) == songs[1].title).await;
+        let at = bubble(&w, dot.rect.center());
+        w.at(Vec2::ZERO);
+        real_strip(&mut w, &shot("6-closes"), at, 10).await;
+        w.wait().await;
+        assert!(!w.host.ctx.popup_open(Desk::reasons_id()) && sentence(&w, "Skipped").is_none(), "{tag}: the dot stays though it was read");
+        assert_eq!(w.desk().audio.upcoming[0].track.title, songs[5].title, "{tag}: the list has forgotten where it was");
+
+        // Two more of the same artist are no news.
+        w.click("Next");
+        w.at(Vec2::ZERO);
+        until(&mut w, "the next song", |d| playing(d) == songs[5].title).await;
+        w.wait().await;
+        let whys: Vec<_> = w.desk().local.whys.iter().map(|w| w.0).collect();
+        assert_eq!(whys, [1, 2], "{tag}: it is not told");
+        assert!(sentence(&w, "Skipped").is_none(), "{tag}: the dot came again");
+        w.click("More controls");
+        w.wait().await;
+        w.click("What happened and why");
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        w.save(&shot("7-list"));
+        w.click("Allow this artist");
+        w.wait().await;
+        assert!(w.desk().extra.blocked_artists.is_empty(), "{tag}");
+        assert!(w.find("Allow this artist").is_none() && w.host.ctx.popup_open(Desk::reasons_id()), "{tag}");
+        w.tap(Key::Escape);
+        w.wait().await;
+        assert!(!w.host.ctx.popup_open(Desk::reasons_id()), "{tag}");
+
+        // One that was picked itself does not play either, and says why.
+        let artist = songs[5].artists[0].clone();
+        w.desk().extra.blocked_artists.push(artist.uri);
+        w.desk().start("Gym", &uri, &songs, 5);
+        until(&mut w, "the song after it", |d| playing(d) == songs[6].title).await;
+        w.wait().await;
+        let say = format!("Skipped {}, because you blocked {}", songs[5].title, artist.name);
+        assert!(sentence(&w, &say).is_some(), "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// Many reasons, in a small window and in the big player, with the keyboard and without motion.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn reasons_everywhere() {
+    use crate::reasons::What;
+    use rustify_player::Why;
+    for (skin, tag) in skins() {
+        for (size, name) in [(SMALL, "small"), (NORMAL, "stage"), (NORMAL, "still")] {
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.desk().extra.reduce = name == "still";
+            w.play("water", 1, 60_000, false).await;
+            if name == "stage" {
+                w.desk().expand_player();
+                w.wait().await;
+            }
+            for n in 0..4 {
+                w.desk().because(What::Told(Why::Volume { output: format!("Headphones number {n}"), before: 0.8, now: 0.2 }));
+                w.desk().because(What::Slept)
+            }
+            for what in [What::Level(-7.), What::Equalizer(-4.), What::Told(Why::Quality(1)), What::Told(Why::WentBack), What::Told(Why::Later), What::Told(Why::Similar)] {
+                w.desk().because(what)
+            }
+            w.wait().await;
+            w.save(&format!("why-{tag}-{name}-0-dot"));
+            let say = "That was the last song, so similar ones go on";
+            let dot = sentence(&w, say).unwrap_or_else(|| panic!("{tag} {name}: no dot"));
+            assert!(w.host.ctx.screen.contains(dot.rect.center()));
+            w.host.ctx.focus_with_keys(dot.id);
+            w.tap(Key::Enter);
+            w.wait().await;
+            w.save(&format!("why-{tag}-{name}-1-says"));
+            open_bubble(&mut w, say).await;
+            w.at(Vec2::ZERO);
+            w.wait().await;
+            w.save(&format!("why-{tag}-{name}-2-open"));
+            let s = w.host.ctx.screen;
+            let labels = ["Do not do this again", "Open the setting"];
+            assert!(labels.iter().all(|l| w.host.ctx.access_nodes().iter().any(|n| n.label == *l && s.contains(n.rect.min) && s.contains(n.rect.max))), "{tag} {name}");
+
+            // The big button is the uppermost one with these words.
+            assert!(w.desk().local.autoplay, "{tag}");
+            let at = w.top("Do not do this again");
+            w.press(at);
+            until(&mut w, "similar songs are off", |d| !d.local.autoplay).await;
+            w.wait().await;
+            let at = w.top("Do this again");
+            w.press(at);
+            until(&mut w, "similar songs are on", |d| d.local.autoplay).await;
+            w.click("Open the setting");
+            w.wait().await;
+            w.at(Vec2::ZERO);
+            w.wait().await;
+            assert!(w.desk().route == Route::Settings && !w.desk().v.expanded && !w.host.ctx.popup_open(Desk::reasons_id()), "{tag} {name}");
+            if name == "small" {
+                w.save(&format!("why-{tag}-{name}-3-setting"));
+            }
         }
     }
     css::set_skin(Skin::Glass);

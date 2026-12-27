@@ -216,7 +216,7 @@ impl Engine {
         let away = matches!(self.making.way, Way::Away { .. });
         match command {
             PlayerCommand::TogglePause | PlayerCommand::SetPaused(false) if !self.state.is_on() => self.making.press(now),
-            PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayUpcoming(_) | PlayerCommand::BringBack { .. } => self.making.press(now),
+            PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayOnce(_) | PlayerCommand::PlayUpcoming(_) | PlayerCommand::BringBack { .. } => self.making.press(now),
             PlayerCommand::Next | PlayerCommand::Previous if away => self.making.press(now),
             // Whoever looks for another song is to hear some of it.
             PlayerCommand::Next | PlayerCommand::Previous => return self.making.noises.iter_mut().for_each(|n| (n.since, n.said) = (now, n.said.min(HEED))),

@@ -833,6 +833,7 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
+        self.reason_dot(ui, vec2(art.right() - 2., art.top() + 2.), "bar");
         let dj = self.dj_access == Some(true);
         self.v.away.shown = false;
         if small {
@@ -986,7 +987,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length) = (false, false, false, false, false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length, mut why) = (false, false, false, false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
@@ -1037,6 +1038,9 @@ impl Desk {
             }
             if self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {
                 (close, signal) = (true, true)
+            }
+            if self.has_reasons() && ui.add(MenuItem::new(tr("What happened and why")).icon(Icon::Info)).clicked() {
+                (close, why) = (true, true)
             }
             if width < SMALL_BAR {
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
@@ -1098,6 +1102,9 @@ impl Desk {
         }
         if signal {
             self.open_signal(ctx)
+        }
+        if why {
+            self.open_reasons(ctx)
         }
         if away {
             self.open_away(ctx)
