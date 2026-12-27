@@ -28,6 +28,8 @@ pub struct Suggest {
     /// The last answer had nothing new.
     over: bool,
     tall: f32,
+    /// Where they begin in the window, and in which frame that was.
+    top: (u64, f32),
     /// What was shown before a refresh, by the playlist.
     seen: HashMap<String, Vec<String>>,
     /// Songs that go into a playlist as soon as the edit before them is saved.
@@ -75,6 +77,10 @@ impl Suggest {
     #[cfg(test)]
     pub fn shown(&self) -> Vec<String> {
         self.fit.iter().take(SHOWN).map(|i| self.pool[*i].title.clone()).collect()
+    }
+    /// Where the songs of the playlist ended in the last frame, if others were below them.
+    pub fn begins(&self, ctx: &Context) -> Option<f32> {
+        (self.top.0 + 1 >= ctx.frame).then_some(self.top.1)
     }
     /// Those that are seen will not come again.
     fn turn(&mut self) {
@@ -155,6 +161,7 @@ impl Desk {
         }
         s.arrange(now);
         let at = ui.next_pos();
+        s.top = (ui.ctx.frame, at.y);
         let near = ui.clip.expand2(vec2(0., NEAR)).contains(vec2(ui.clip.center().x, at.y));
         if near && !s.asks && !s.over && s.fit.len() < SHOWN {
             s.asks = true;

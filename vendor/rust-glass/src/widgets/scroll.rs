@@ -32,6 +32,7 @@ pub struct ScrollArea {
     follow: Option<(f32, bool)>,
     speed: f32,
     drag: bool,
+    drag_end: Option<f32>,
     id: &'static str,
 }
 
@@ -104,6 +105,7 @@ impl ScrollArea {
             follow: None,
             speed: 1.0,
             drag: false,
+            drag_end: None,
             id: "scroll",
         }
     }
@@ -164,6 +166,11 @@ impl ScrollArea {
     /// dragged belongs here is up to the app.
     pub fn drag_scroll(mut self, on: bool) -> Self {
         self.drag = on;
+        self
+    }
+    /// Where on the screen what is dragged can go to ended in the last frame. It scrolls no further down than there.
+    pub fn drag_end(mut self, y: Option<f32>) -> Self {
+        self.drag_end = y;
         self
     }
     /// Whether the area has scroll bars at all.
@@ -274,7 +281,10 @@ impl ScrollArea {
         s.drag_edge = if pull == 0.0 { 0.0 } else { (s.drag_edge + dt).min(DRAG_RAMP) };
         if pull != 0.0 {
             let ax = &mut s.axes[1];
-            let to = (ax.target + pull * (DRAG_SPEED + DRAG_FASTER * s.drag_edge) * dt).clamp(0.0, max[1]);
+            let end = self.drag_end.map_or(max[1], |y| ax.offset.value + y - view.max.y + self.inset_bottom);
+            // Whoever is further down already stays there.
+            let end = if pull > 0.0 { end.max(ax.target).min(max[1]) } else { max[1] };
+            let to = (ax.target + pull * (DRAG_SPEED + DRAG_FASTER * s.drag_edge) * dt).clamp(0.0, end.max(0.0));
             if to != ax.target {
                 ax.target = to;
                 s.last_move = ui.ctx.time;

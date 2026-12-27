@@ -446,7 +446,8 @@ impl Desk {
             // Rows of this playlist can be taken to where only scrolling shows it.
             let sorts = ui.ctx.dragged::<library::Carried>().is_some_and(|s| s.rows_of(&route.uri()));
             if sorts && ui.ctx.input.pointer.is_some_and(|p| !self.floats(p)) {
-                scroll = scroll.drag_scroll(true)
+                // Below them are others that they cannot go to.
+                scroll = scroll.drag_scroll(true).drag_end(self.v.suggest.begins(ui.ctx))
             }
             if css::apple() {
                 // At the edge of the window, not on the covers.
