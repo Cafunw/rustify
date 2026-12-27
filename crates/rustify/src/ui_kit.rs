@@ -1615,6 +1615,8 @@ struct ImageEntry {
     before: Option<ImageId>,
     bytes: usize,
     avg: u32,
+    /// Three colors of it, for the visualizer.
+    palette: [u32; 3],
     born: f64,
     loaded: f64,
     seen: u64,
@@ -1678,6 +1680,20 @@ pub struct Art {
     wall: Option<ImageId>,
     previous: Option<ImageId>,
     since: f64,
+    /// Goes on with every frame of the app. The contexts of several windows would each count their own.
+    clock: u64,
+    /// How much longer what is drawn now counts as seen, see [`Self::beside`].
+    lead: u64,
+    /// The main window has gone, and only what the others show stays.
+    rested: bool,
+}
+/// The background of a window beside the main one, which may show another cover.
+#[derive(Default)]
+pub struct Wall {
+    glow: Option<(Color, Color, f64)>,
+    wall: Option<ImageId>,
+    previous: Option<ImageId>,
+    since: f64,
 }
 fn url_hash(url: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
@@ -1692,6 +1708,24 @@ fn urls(art: &ImageSet) -> impl Iterator<Item = Cow<'_, str>> {
     art.sources.iter().map(|s| Cow::Borrowed(s.url.as_str())).chain(art.best_url().map(Cow::Owned))
 }
 impl Art {
+    /// A frame begins, and somebody sees what arrives in it.
+    pub fn begin(&mut self) {
+        self.clock += 1;
+        self.away = false;
+        self.rested &= self.lead > 0
+    }
+    /// Whether what follows is for a window beside the main one. Those draw seldom while nothing moves,
+    /// and the main window must not take their pictures for forgotten meanwhile.
+    pub fn beside(&mut self, on: bool) {
+        self.lead = if on { 600 } else { 0 }
+    }
+    /// Changes places with the background of another window.
+    pub fn trade_wall(&mut self, w: &mut Wall) {
+        std::mem::swap(&mut self.glow, &mut w.glow);
+        std::mem::swap(&mut self.wall, &mut w.wall);
+        std::mem::swap(&mut self.previous, &mut w.previous);
+        std::mem::swap(&mut self.since, &mut w.since)
+    }
     /// The file for a cover whose longer side is `side` points.
     fn source(&self, art: &ImageSet, side: f32, ppp: f32, quality: ArtworkQuality, now: f64) -> Option<String> {
         let px = side * ppp;
@@ -1756,9 +1790,10 @@ impl Art {
         let before = self.images.get(&url).and_then(|e| Some((e.before?, e.aspect)));
         let under = before.filter(|_| fresh).or_else(|| {
             let e = self.images.get_mut(&**other.as_ref().filter(|_| fresh)?)?;
-            e.seen = ctx.frame;
+            e.seen = self.clock + self.lead;
             Some((e.id, e.aspect))
         });
+        let seen = self.clock + self.lead;
         let e = if let Some(e) = self.images.get_mut(&url) {
             e.old = false;
             if shown || before.is_some() {
@@ -1775,13 +1810,13 @@ impl Art {
             e.born = f64::NEG_INFINITY;
             e
         };
-        e.seen = ctx.frame;
+        e.seen = seen;
         Some((e.id, e.born, e.aspect, under))
     }
     /// A picture that was drawn before, if it is still there, with its aspect.
-    fn at_hand(&mut self, ctx: &Context, id: ImageId) -> Option<(ImageId, f32)> {
+    fn at_hand(&mut self, id: ImageId) -> Option<(ImageId, f32)> {
         let e = self.images.values_mut().find(|e| e.id == id)?;
-        e.seen = ctx.frame;
+        e.seen = self.clock + self.lead;
         Some((e.id, e.aspect))
     }
 
@@ -1819,14 +1854,17 @@ impl Art {
     }
     /// Keeps only what the last frame showed.
     pub fn rest(&mut self, ctx: &mut Context) {
-        for e in self.images.values_mut() {
-            e.old |= ctx.frame.saturating_sub(e.seen) > 1
-        }
         self.away = true;
+        self.rested = true;
         self.trim(ctx)
     }
     pub fn trim(&mut self, ctx: &mut Context) {
         let now = ctx.time;
+        if self.rested {
+            for e in self.images.values_mut() {
+                e.old |= self.clock.saturating_sub(e.seen) > 1
+            }
+        }
         for e in self.images.values_mut().filter(|e| now - e.loaded >= COVER_SWAP) {
             if let Some(id) = e.before.take() {
                 e.born = f64::NEG_INFINITY;
@@ -1840,7 +1878,7 @@ impl Art {
                 .iter()
                 .filter(|(_, e)| {
                     (full || e.old)
-                        && ctx.frame.saturating_sub(e.seen) > 1
+                        && self.clock.saturating_sub(e.seen) > 1
                         && Some(e.blur) != self.wall
                         && Some(e.blur) != self.previous
                 })
@@ -1922,6 +1960,7 @@ impl Art {
         self.images.insert(
             u,
             ImageEntry {
+                palette: visual::palette(w, h, &bytes),
                 bytes: size,
                 blur: ctx.add_image(edge, edge, backdrop),
                 id: ctx.add_image(w, h, bytes),
@@ -1929,7 +1968,7 @@ impl Art {
                 avg,
                 born,
                 loaded: ctx.time,
-                seen: ctx.frame,
+                seen: self.clock + self.lead,
                 aspect: w as f32 / h as f32,
                 light,
                 old: false,
@@ -1943,7 +1982,7 @@ impl Art {
         let id = art.and_then(|art| {
             urls(art).find_map(|u| {
                 self.images.get_mut(&*u).map(|e| {
-                    e.seen = ctx.frame;
+                    e.seen = self.clock + self.lead;
                     e.blur
                 })
             })
@@ -2046,7 +2085,7 @@ impl Art {
         let Some(entry) = self.images.get_mut(&source.url) else {
             return false;
         };
-        entry.seen = ui.ctx.frame;
+        entry.seen = self.clock + self.lead;
         let ratio = entry.aspect.max(0.01);
         let target = (a.width() / a.height().max(1.)).max(0.01);
         let uv = if ratio > target {
@@ -2060,12 +2099,15 @@ impl Art {
         true
     }
     /// Blurred backdrop of a cover already in the cache, for the mini player's glass.
-    pub(crate) fn mini_backdrop(&mut self, ctx: &Context, art: &ImageSet) -> Option<ImageId> {
+    pub(crate) fn mini_backdrop(&mut self, art: &ImageSet) -> Option<ImageId> {
         let source = art.sources.iter().filter(|s| self.images.contains_key(&s.url))
             .max_by_key(|s| s.width.or(s.height).unwrap_or(0))?;
         let entry = self.images.get_mut(&source.url)?;
-        entry.seen = ctx.frame;
+        entry.seen = self.clock + self.lead;
         Some(entry.blur)
+    }
+    pub fn palette(&self, art: &ImageSet) -> Option<[u32; 3]> {
+        urls(art).find_map(|u| self.images.get(&*u).map(|i| i.palette))
     }
     pub fn color(&self, art: &ImageSet) -> Option<u32> {
         urls(art).find_map(|u| self.images.get(&*u).map(|i| i.avg))
@@ -2133,7 +2175,8 @@ impl Desk {
     /// The colors of a cover on `layer`, in `s`, drifting slowly while it plays.
     pub fn haze_on(&mut self, ctx: &mut Context, layer: usize, s: Rect, art: &ImageSet, alpha: f32, moving: bool) {
         let Some((id, light)) = urls(art).find_map(|u| self.art.images.get(&*u).map(|e| (e.blur, e.light))) else { return };
-        let moving = moving && !ctx.theme.reduce_motion && ctx.quality != Quality::Low && ctx.input.focused;
+        // On a second screen it is looked at while the listener works in another window.
+        let moving = moving && !ctx.theme.reduce_motion && ctx.quality != Quality::Low && (ctx.input.focused || self.v.apart);
         let clock = Id::new("haze");
         let (mut t, mut since): (f64, f64) = ctx.get(clock);
         if moving {
@@ -2264,7 +2307,7 @@ impl Desk {
         let (mut born, mut under) = (loaded.map(|l| l.1), loaded.and_then(|l| l.3));
         // Until a page has its own picture, the one that flew there stays.
         let stand = stand.filter(|s| born.is_none_or(|b| ui.ctx.time - b.max(s.1) < COVER_SWAP));
-        match stand.and_then(|s| Some((self.art.at_hand(ui.ctx, s.0)?, s.1))) {
+        match stand.and_then(|s| Some((self.art.at_hand(s.0)?, s.1))) {
             Some((old, until)) if loaded.is_none_or(|l| l.0 != old.0) => {
                 under = Some(old);
                 born = born.map(|b| b.max(until))
@@ -2517,7 +2560,7 @@ mod tests {
         // After a change to Low the old picture stays until the small one is there.
         art.images.values_mut().for_each(|e| e.old = true);
         for _ in 0..3 {
-            ctx.frame += 1;
+            art.clock += 1;
             art.trim(&mut ctx);
             assert!(art.picture(&ctx, &jobs, &set, 38., ArtworkQuality::Low).is_some());
         }
@@ -2525,7 +2568,7 @@ mod tests {
         art.insert(&mut ctx, low.clone(), Ok(pixels()));
         ctx.time += 1.;
         for _ in 0..3 {
-            ctx.frame += 1;
+            art.clock += 1;
             art.trim(&mut ctx);
             assert_eq!(art.picture(&ctx, &jobs, &set, 38., ArtworkQuality::Low).unwrap().0, art.images[&low].id);
         }
@@ -2535,7 +2578,7 @@ mod tests {
     #[test]
     fn artwork_of_another_quality_goes_once_it_is_out_of_sight() {
         let (mut ctx, mut art) = (Context::new(), Art::default());
-        ctx.frame = 5;
+        art.clock = 5;
         for key in ["visible", "scrolled away"] {
             art.insert(&mut ctx, key.into(), Ok(pixels()));
         }
@@ -2543,7 +2586,7 @@ mod tests {
         art.images.get_mut("scrolled away").unwrap().seen = 2;
         art.trim(&mut ctx);
         assert_eq!(art.images.keys().collect::<Vec<_>>(), ["visible"]);
-        ctx.frame += 2;
+        art.clock += 2;
         art.trim(&mut ctx);
         assert!(art.images.is_empty() && art.bytes == 0);
     }
@@ -2591,8 +2634,8 @@ mod tests {
         }
         art.wall = Some(art.images["wall"].blur);
         art.full.insert("gone".into());
-        ctx.frame += 9;
-        art.images.get_mut("seen").unwrap().seen = ctx.frame;
+        art.clock += 9;
+        art.images.get_mut("seen").unwrap().seen = art.clock;
         art.rest(&mut ctx);
         assert!(art.images.len() == 2 && !art.images.contains_key("gone"));
         assert!(art.full.is_empty(), "it comes back in the size it is needed in");
@@ -2624,8 +2667,8 @@ mod tests {
             art.insert(&mut ctx, key.into(), Ok(image));
         }
         art.wall = Some(art.images["wall"].blur);
-        ctx.frame += 3;
-        art.images.get_mut("visible").unwrap().seen = ctx.frame - 1;
+        art.clock += 3;
+        art.images.get_mut("visible").unwrap().seen = art.clock - 1;
         art.images.get_mut("old").unwrap().bytes += ART_BUDGET;
         art.bytes += ART_BUDGET;
         art.trim(&mut ctx);

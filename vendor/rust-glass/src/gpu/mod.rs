@@ -12,6 +12,8 @@
 //! a small meter moves redraws the meter. Set `RUST_GLASS_FULL_REDRAW=1` to
 //! draw every frame in full.
 
+mod canvas;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -1014,25 +1016,41 @@ impl Growable {
     }
 }
 
+/// What the shaders are given.
+#[derive(Clone)]
+struct Layouts {
+    shape: wgpu::BindGroupLayout,
+    glass: wgpu::BindGroupLayout,
+    atlas: wgpu::BindGroupLayout,
+    image: wgpu::BindGroupLayout,
+    backdrop: wgpu::BindGroupLayout,
+    blur: wgpu::BindGroupLayout,
+    stats: wgpu::BindGroupLayout,
+}
+
+/// The shaders, compiled for the formats of a window.
+#[derive(Clone)]
+struct Pipes {
+    shape: wgpu::RenderPipeline,
+    clear: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
+    half: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+    bed: wgpu::RenderPipeline,
+    present: wgpu::RenderPipeline,
+    stats: wgpu::ComputePipeline,
+}
+
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Format of the scene and of the backdrops made of it.
     scene_format: wgpu::TextureFormat,
-    shape_pipe: wgpu::RenderPipeline,
-    clear_pipe: wgpu::RenderPipeline,
-    glass_pipe: wgpu::RenderPipeline,
-    half_pipe: wgpu::RenderPipeline,
-    blur_pipe: wgpu::RenderPipeline,
-    bed_pipe: wgpu::RenderPipeline,
-    present_pipe: wgpu::RenderPipeline,
-    stats_pipe: wgpu::ComputePipeline,
-    shape_layout: wgpu::BindGroupLayout,
-    glass_layout: wgpu::BindGroupLayout,
-    backdrop_layout: wgpu::BindGroupLayout,
-    blur_layout: wgpu::BindGroupLayout,
-    image_layout: wgpu::BindGroupLayout,
-    stats_layout: wgpu::BindGroupLayout,
+    /// Format of what is drawn to.
+    output: wgpu::TextureFormat,
+    layouts: Layouts,
+    /// Compiled for the first frame. One that only keeps images for other windows needs none.
+    pipes: Option<Pipes>,
     sampler: wgpu::Sampler,
     globals: wgpu::Buffer,
     shapes: Growable,
@@ -1044,10 +1062,12 @@ pub struct Renderer {
     atlas: wgpu::Texture,
     atlas_size: u32,
     sprites: wgpu::Texture,
-    atlas_layout: wgpu::BindGroupLayout,
     atlas_group: wgpu::BindGroup,
+    /// Goes up when the atlas is emptied.
+    atlas_turn: u64,
     images: HashMap<u32, (wgpu::Texture, wgpu::BindGroup)>,
     next_image: u32,
+    canvases: canvas::Canvases,
     targets: Option<Targets>,
     /// Since when there are backdrops without glass.
     spare_since: Option<std::time::Instant>,
@@ -1059,7 +1079,7 @@ pub struct Renderer {
     grid: Grid,
     damage: Damage,
     bed: Bed,
-    /// Goes up with every picture of a video, which keeps its number.
+    /// Goes up with every picture of a video or a canvas, which keep their number.
     video_turn: u64,
     full_redraw: bool,
     /// Draws the inside of large blurred glass at half resolution.
@@ -1084,25 +1104,8 @@ pub struct Renderer {
     pub corner: f32,
 }
 
-impl Renderer {
-    /// With `see_through` the clear color keeps its opacity, down to the window.
-    pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
-        let scene_format = if see_through { HALF_FORMAT } else { SCENE_FORMAT };
-        let device = gpu.device.clone();
-        let queue = gpu.queue.clone();
-
-        let common = include_str!("common.wgsl");
-        let module = |label: &str, src: String| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
-            })
-        };
-        let shape_mod = module("shape", format!("{common}\n{}", include_str!("shape.wgsl")));
-        let glass_mod = module("glass", format!("{common}\n{}", include_str!("glass.wgsl")));
-        let blur_mod = module("blur", include_str!("blur.wgsl").into());
-        let stats_mod = module("stats", include_str!("stats.wgsl").into());
-
+impl Layouts {
+    fn new(device: &wgpu::Device) -> Self {
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let fr = wgpu::ShaderStages::FRAGMENT;
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -1145,11 +1148,11 @@ impl Renderer {
         let layout = |label: &str, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
-        let shape_layout = layout(
+        let shape = layout(
             "shape",
             &[uniform(0, vf, false), storage(1, vf, true), sampler_entry(2, fr), storage(3, vf, true)],
         );
-        let glass_layout = layout(
+        let glass = layout(
             "glass",
             &[
                 uniform(0, vf, false),
@@ -1159,11 +1162,11 @@ impl Renderer {
                 storage(4, vf, true),
             ],
         );
-        let atlas_layout = layout("atlas", &[texture(0, fr), texture(1, fr)]);
-        let image_layout = layout("image", &[texture(0, fr)]);
-        let backdrop_layout = layout("backdrop", &[texture(0, fr)]);
-        let blur_layout = layout("blur", &[texture(0, fr), sampler_entry(1, fr)]);
-        let stats_layout = layout(
+        let atlas = layout("atlas", &[texture(0, fr), texture(1, fr)]);
+        let image = layout("image", &[texture(0, fr)]);
+        let backdrop = layout("backdrop", &[texture(0, fr)]);
+        let blur = layout("blur", &[texture(0, fr), sampler_entry(1, fr)]);
+        let stats = layout(
             "stats",
             &[
                 storage(0, cs, true),
@@ -1173,7 +1176,23 @@ impl Renderer {
                 uniform(4, cs, true),
             ],
         );
+        Self { shape, glass, atlas, image, backdrop, blur, stats }
+    }
+}
 
+impl Pipes {
+    fn new(device: &wgpu::Device, layouts: &Layouts, scene_format: wgpu::TextureFormat, output: wgpu::TextureFormat) -> Self {
+        let common = include_str!("common.wgsl");
+        let module = |label: &str, src: String| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            })
+        };
+        let shape_mod = module("shape", format!("{common}\n{}", include_str!("shape.wgsl")));
+        let glass_mod = module("glass", format!("{common}\n{}", include_str!("glass.wgsl")));
+        let blur_mod = module("blur", include_str!("blur.wgsl").into());
+        let stats_mod = module("stats", include_str!("stats.wgsl").into());
         let pipe_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
@@ -1218,9 +1237,9 @@ impl Renderer {
             })
         };
         use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
-        let shape_pipe = pipe(
+        let shape = pipe(
             "shape",
-            &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
+            &pipe_layout(&[Some(&layouts.shape), Some(&layouts.atlas), Some(&layouts.image)]),
             &shape_mod,
             ("vs", "fs"),
             TriangleStrip,
@@ -1229,9 +1248,9 @@ impl Renderer {
             &[],
         );
         // Takes the place of what was there, for the clear color.
-        let clear_pipe = pipe(
+        let clear = pipe(
             "clear",
-            &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
+            &pipe_layout(&[Some(&layouts.shape), Some(&layouts.atlas), Some(&layouts.image)]),
             &shape_mod,
             ("vs", "fs"),
             TriangleStrip,
@@ -1239,8 +1258,8 @@ impl Renderer {
             None,
             &[],
         );
-        let glass_pl = pipe_layout(&[Some(&glass_layout), Some(&backdrop_layout)]);
-        let glass_pipe = pipe(
+        let glass_pl = pipe_layout(&[Some(&layouts.glass), Some(&layouts.backdrop)]);
+        let glass = pipe(
             "glass",
             &glass_pl,
             &glass_mod,
@@ -1250,7 +1269,7 @@ impl Renderer {
             Some(premultiplied),
             &[],
         );
-        let half_pipe = pipe(
+        let half = pipe(
             "glass half",
             &glass_pl,
             &glass_mod,
@@ -1260,20 +1279,67 @@ impl Renderer {
             None,
             &[],
         );
-        let blur_pl = pipe_layout(&[Some(&blur_layout)]);
-        let blur_pipe =
+        let blur_pl = pipe_layout(&[Some(&layouts.blur)]);
+        let blur =
             pipe("blur", &blur_pl, &blur_mod, ("vs", "fs"), TriangleList, scene_format, None, &[]);
-        let bed_pipe = pipe("bed", &blur_pl, &blur_mod, ("vs", "copy"), TriangleList, scene_format, None, &[]);
-        let present_pipe =
+        let bed = pipe("bed", &blur_pl, &blur_mod, ("vs", "copy"), TriangleList, scene_format, None, &[]);
+        let present =
             pipe("present", &blur_pl, &blur_mod, ("vs", "present"), TriangleList, output, None, &[]);
-        let stats_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let stats = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("stats"),
-            layout: Some(&pipe_layout(&[Some(&stats_layout)])),
+            layout: Some(&pipe_layout(&[Some(&layouts.stats)])),
             module: &stats_mod,
             entry_point: Some("main"),
             compilation_options: Default::default(),
             cache: None,
         });
+        Self { shape, clear, glass, half, blur, bed, present, stats }
+    }
+}
+
+impl Renderer {
+    /// With `see_through` the clear color keeps its opacity, down to the window.
+    pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
+        let mut r = Self::make(gpu.device.clone(), gpu.queue.clone(), output, see_through, None);
+        r.add_image(1, 1, &[255; 4]);
+        // Drawn in place of an image that was removed.
+        let clear = r.add_image(1, 1, &[0; 4]);
+        r.next_image = clear.0;
+        if let Some(clear) = r.images.remove(&clear.0) {
+            r.images.insert(ANY_IMAGE.0, clear);
+        }
+        r
+    }
+
+    /// One for another window, with the glyphs of this one. It has the images only while they are
+    /// [lent](Self::lend) to it.
+    pub fn beside(&self, output: wgpu::TextureFormat, see_through: bool) -> Self {
+        Self::make(self.device.clone(), self.queue.clone(), output, see_through, Some(self))
+    }
+
+    /// Lends the images to a renderer made with [`Self::beside`], and tells it what changed since.
+    pub fn lend(&mut self, to: &mut Self) {
+        std::mem::swap(&mut self.images, &mut to.images);
+        if to.atlas_size != self.atlas_size {
+            (to.atlas, to.atlas_size) = (self.atlas.clone(), self.atlas_size);
+            to.atlas_group = self.atlas_group.clone();
+        }
+        if (to.atlas_turn, to.video_turn) != (self.atlas_turn, self.video_turn) {
+            (to.atlas_turn, to.video_turn) = (self.atlas_turn, self.video_turn);
+            to.damage.valid = false;
+            to.bed.clear();
+        }
+    }
+
+    /// Ends what [`Self::lend`] began.
+    pub fn take_back(&mut self, from: &mut Self) {
+        std::mem::swap(&mut self.images, &mut from.images);
+    }
+
+    fn make(device: wgpu::Device, queue: wgpu::Queue, output: wgpu::TextureFormat, see_through: bool, like: Option<&Self>) -> Self {
+        let scene_format = if see_through { HALF_FORMAT } else { SCENE_FORMAT };
+        let layouts = like.map_or_else(|| Layouts::new(&device), |r| r.layouts.clone());
+        let pipes = like.filter(|r| (r.scene_format, r.output) == (scene_format, output)).and_then(|r| r.pipes.clone());
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear"),
@@ -1315,13 +1381,18 @@ impl Renderer {
                 view_formats: &[],
             })
         };
-        let atlas = tex2d("glyphs", ATLAS_SIZE, wgpu::TextureFormat::R8Unorm);
-        let sprites = tex2d("sprites", SPRITE_ATLAS_SIZE, wgpu::TextureFormat::Rgba8Unorm);
-        let atlas_group = Self::atlas_group(&device, &atlas_layout, &atlas, &sprites);
+        let (atlas, sprites) = match like {
+            Some(r) => (r.atlas.clone(), r.sprites.clone()),
+            None => (
+                tex2d("glyphs", ATLAS_SIZE, wgpu::TextureFormat::R8Unorm),
+                tex2d("sprites", SPRITE_ATLAS_SIZE, wgpu::TextureFormat::Rgba8Unorm),
+            ),
+        };
+        let atlas_group = Self::atlas_group(&device, &layouts.atlas, &atlas, &sprites);
 
-        let shape_group = Self::group4(&device, &shape_layout, &globals, &masks, &sampler, &[&shapes]);
+        let shape_group = Self::group4(&device, &layouts.shape, &globals, &masks, &sampler, &[&shapes]);
         let glass_group =
-            Self::group4(&device, &glass_layout, &globals, &masks, &sampler, &[&glasses, &gshapes]);
+            Self::group4(&device, &layouts.glass, &globals, &masks, &sampler, &[&glasses, &gshapes]);
 
         let readbacks = (0..3)
             .map(|_| Readback {
@@ -1344,24 +1415,13 @@ impl Renderer {
             large: false,
         });
 
-        let mut r = Self {
+        Self {
             device,
             queue,
             scene_format,
-            shape_pipe,
-            clear_pipe,
-            glass_pipe,
-            half_pipe,
-            blur_pipe,
-            bed_pipe,
-            present_pipe,
-            stats_pipe,
-            shape_layout,
-            glass_layout,
-            backdrop_layout,
-            blur_layout,
-            image_layout,
-            stats_layout,
+            output,
+            layouts,
+            pipes,
             sampler,
             globals,
             shapes,
@@ -1371,12 +1431,13 @@ impl Renderer {
             shape_group,
             glass_group,
             atlas,
-            atlas_size: ATLAS_SIZE,
+            atlas_size: like.map_or(ATLAS_SIZE, |r| r.atlas_size),
             sprites,
-            atlas_layout,
             atlas_group,
+            atlas_turn: like.map_or(0, |r| r.atlas_turn),
             images: HashMap::new(),
             next_image: 0,
+            canvases: Default::default(),
             targets: None,
             spare_since: None,
             probes,
@@ -1387,7 +1448,7 @@ impl Renderer {
             grid: Grid::default(),
             damage: Damage::default(),
             bed: Bed::default(),
-            video_turn: 0,
+            video_turn: like.map_or(0, |r| r.video_turn),
             full_redraw: std::env::var_os("RUST_GLASS_FULL_REDRAW").is_some_and(|v| v != "0"),
             half: !std::env::var_os("RUST_GLASS_NO_HALF").is_some_and(|v| v != "0"),
             glass_scratch: Vec::new(),
@@ -1400,15 +1461,7 @@ impl Renderer {
             auto: AutoQuality::default(),
             frame_stats: FrameStats::default(),
             corner: 0.0,
-        };
-        r.add_image(1, 1, &[255; 4]);
-        // Drawn in place of an image that was removed.
-        let clear = r.add_image(1, 1, &[0; 4]);
-        r.next_image = clear.0;
-        if let Some(clear) = r.images.remove(&clear.0) {
-            r.images.insert(ANY_IMAGE.0, clear);
         }
-        r
     }
 
     fn atlas_group(
@@ -1454,6 +1507,9 @@ impl Renderer {
     }
 
     pub(crate) fn upload_image(&mut self, u: crate::context::ImageUpload) {
+        if let Some((shader, data)) = u.shader {
+            return self.paint_canvas(u.id.0, (u.w, u.h), shader, &data);
+        }
         let Some(data) = u.nv12 else {
             // A renderer that takes the place of another goes on with its numbers.
             self.next_image = u.id.0;
@@ -1475,7 +1531,7 @@ impl Renderer {
             });
             let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("video"),
-                layout: &self.image_layout,
+                layout: &self.layouts.image,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())),
@@ -1515,7 +1571,7 @@ impl Renderer {
         }
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("image"),
-            layout: &self.image_layout,
+            layout: &self.layouts.image,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())),
@@ -1530,6 +1586,7 @@ impl Renderer {
     pub fn remove_image(&mut self, id: ImageId) {
         if id.0 != 0 {
             self.images.remove(&id.0);
+            self.canvases.forget(id.0);
         }
     }
 
@@ -1563,6 +1620,7 @@ impl Renderer {
         if std::mem::take(&mut text.atlas_reset) {
             self.damage.valid = false;
             self.bed.clear();
+            self.atlas_turn += 1;
         }
         if text.atlas_size != self.atlas_size {
             self.grow_atlas(text.atlas_size);
@@ -1605,7 +1663,7 @@ impl Renderer {
             wgpu::Extent3d { width: old, height: old, depth_or_array_layers: 1 },
         );
         self.queue.submit([enc.finish()]);
-        self.atlas_group = Self::atlas_group(&self.device, &self.atlas_layout, &atlas, &self.sprites);
+        self.atlas_group = Self::atlas_group(&self.device, &self.layouts.atlas, &atlas, &self.sprites);
         self.atlas = atlas;
         self.atlas_size = size;
         log::debug!("glyph atlas grown to {size} x {size}");
@@ -1670,9 +1728,10 @@ impl Renderer {
             Item::Glass(_) => None,
         });
         let hashes = shapes.flat_map(|(shapes, image)| {
-            // As in `Damage::find`, and a video shows something else under the same number.
+            // As in `Damage::find`, and a video or a canvas shows something else under the same number.
+            let lives = |t: &wgpu::Texture| t.format() == wgpu::TextureFormat::R8Unorm || t.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT);
             let seen = match images.get(&image.0) {
-                Some((t, _)) if t.format() == wgpu::TextureFormat::R8Unorm => (image.0 as u64) << 32 ^ turn,
+                Some((t, _)) if lives(t) => (image.0 as u64) << 32 ^ turn,
                 Some(_) => image.0 as u64,
                 None => ANY_IMAGE.0 as u64,
             };
@@ -1726,7 +1785,7 @@ impl Renderer {
         let half_view = half.create_view(&Default::default());
         let half_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("half"),
-            layout: &self.image_layout,
+            layout: &self.layouts.image,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::TextureView(&half_view),
@@ -1738,7 +1797,7 @@ impl Renderer {
     fn blur_group(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.blur_layout,
+            layout: &self.layouts.blur,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
@@ -1780,7 +1839,7 @@ impl Renderer {
         let mip_groups = mip_views.iter().map(|v| self.blur_group(v)).collect();
         let glass_group = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("backdrop"),
-            layout: &self.backdrop_layout,
+            layout: &self.layouts.backdrop,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::TextureView(&full),
@@ -1788,7 +1847,7 @@ impl Renderer {
         });
         let stats_group = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("stats"),
-            layout: &self.stats_layout,
+            layout: &self.layouts.stats,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.probes.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: self.stats.as_entire_binding() },
@@ -2064,6 +2123,7 @@ impl Renderer {
         self.auto.frame(std::time::Instant::now());
         let mut plan = std::mem::take(&mut self.plan);
         let (dev, q) = (self.device.clone(), self.queue.clone());
+        let pipes = self.pipes.get_or_insert_with(|| Pipes::new(&dev, &self.layouts, self.scene_format, self.output)).clone();
         let tex = self.targets.as_ref().unwrap().tex;
         let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let dirty = std::mem::take(&mut self.damage.dirty);
@@ -2183,7 +2243,7 @@ impl Renderer {
         if self.shapes.write(&dev, &q, &plan.shapes) | masks_new {
             self.shape_group = Self::group4(
                 &dev,
-                &self.shape_layout,
+                &self.layouts.shape,
                 &self.globals,
                 &self.masks,
                 &self.sampler,
@@ -2193,7 +2253,7 @@ impl Renderer {
         if self.glasses.write(&dev, &q, &glasses) | self.gshapes.write(&dev, &q, &data.gshapes) | masks_new {
             self.glass_group = Self::group4(
                 &dev,
-                &self.glass_layout,
+                &self.layouts.glass,
                 &self.globals,
                 &self.masks,
                 &self.sampler,
@@ -2273,7 +2333,7 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            rp.set_pipeline(&self.shape_pipe);
+            rp.set_pipeline(&pipes.shape);
             rp.set_bind_group(0, &self.shape_group, &[]);
             rp.set_bind_group(1, &self.atlas_group, &[]);
             for item in &plan.passes[0].items {
@@ -2334,7 +2394,7 @@ impl Renderer {
                             })],
                             ..Default::default()
                         });
-                        rp.set_pipeline(&self.blur_pipe);
+                        rp.set_pipeline(&pipes.blur);
                         let mut from_scene = None;
                         for &(x0, y0, x1, y1, first) in copied.iter() {
                             // A capture without the full size copy reads the
@@ -2357,7 +2417,7 @@ impl Renderer {
                     let probes = probe_ranges[pi].clone();
                     if !probes.is_empty() && pi < MAX_PASSES as usize {
                         let mut cp = enc.begin_compute_pass(&Default::default());
-                        cp.set_pipeline(&self.stats_pipe);
+                        cp.set_pipeline(&pipes.stats);
                         cp.set_bind_group(0, &lv.stats_group, &[(pi as u64 * INFO_STRIDE) as u32]);
                         cp.dispatch_workgroups(probes.len() as u32, 1, 1);
                     }
@@ -2379,7 +2439,7 @@ impl Renderer {
                         })],
                         ..Default::default()
                     });
-                    rp.set_pipeline(&self.half_pipe);
+                    rp.set_pipeline(&pipes.half);
                     rp.set_bind_group(0, &self.glass_group, &[]);
                     if let Some(lv) = level {
                         rp.set_bind_group(1, &lv.glass_group, &[]);
@@ -2432,14 +2492,14 @@ impl Renderer {
                 let bed = bed.filter(|_| pi == 0);
                 if let Some((_, group)) = bed {
                     mode = 0;
-                    rp.set_pipeline(&self.bed_pipe);
+                    rp.set_pipeline(&pipes.bed);
                     rp.set_bind_group(0, group, &[]);
                     rp.draw(0..3, 0..1);
                 } else if let (0, Some(c)) = (pi, clear)
                     && let Some((_, g)) = self.images.get(&0)
                 {
                     mode = 0;
-                    rp.set_pipeline(&self.clear_pipe);
+                    rp.set_pipeline(&pipes.clear);
                     rp.set_bind_group(0, &self.shape_group, &[]);
                     rp.set_bind_group(1, &self.atlas_group, &[]);
                     rp.set_bind_group(2, g, &[]);
@@ -2455,7 +2515,7 @@ impl Renderer {
                             }
                             if mode != 1 {
                                 mode = 1;
-                                rp.set_pipeline(&self.shape_pipe);
+                                rp.set_pipeline(&pipes.shape);
                                 rp.set_bind_group(0, &self.shape_group, &[]);
                                 rp.set_bind_group(1, &self.atlas_group, &[]);
                             }
@@ -2475,7 +2535,7 @@ impl Renderer {
                             let half = half_shapes[index as usize];
                             if half != u32::MAX {
                                 if mode != 1 {
-                                    rp.set_pipeline(&self.shape_pipe);
+                                    rp.set_pipeline(&pipes.shape);
                                     rp.set_bind_group(0, &self.shape_group, &[]);
                                     rp.set_bind_group(1, &self.atlas_group, &[]);
                                 }
@@ -2485,7 +2545,7 @@ impl Renderer {
                             }
                             if mode != 2 {
                                 mode = 2;
-                                rp.set_pipeline(&self.glass_pipe);
+                                rp.set_pipeline(&pipes.glass);
                                 rp.set_bind_group(0, &self.glass_group, &[]);
                                 rp.set_bind_group(1, &lv.glass_group, &[]);
                             }
@@ -2516,7 +2576,7 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            rp.set_pipeline(&self.present_pipe);
+            rp.set_pipeline(&pipes.present);
             rp.set_bind_group(0, &t.present_group, &[]);
             // The instance index carries the corner radius.
             let corner = self.corner.max(0.0).round() as u32;

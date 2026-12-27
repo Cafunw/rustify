@@ -19,7 +19,7 @@ const RUBY_LEADING: f32 = 1.5;
 
 /// The player tells its position 40 times a second, which light that moves over a letter shows.
 /// This goes on evenly in between.
-fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
+pub fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
     let (id, time) = (ui.make_id("clock"), ui.ctx.time);
     let ms = match ui.ctx.try_get::<(f64, f64)>(id) {
         Some((ms, at)) if playing => steady(ms, (time - at) * 1000., pos as f64),
@@ -35,17 +35,36 @@ fn steady(shown: f64, passed: f64, told: f64) -> f64 {
 }
 
 /// A line with what stands above and below it.
-struct Stack {
-    main: Rc<TextLayout>,
+pub struct Stack {
+    pub main: Rc<TextLayout>,
     /// Where what stands below begins.
     base: f32,
     /// First and last byte, where it goes, and the kana.
     ruby: Vec<(usize, usize, Vec2, Rc<TextLayout>)>,
     latin: Option<Rc<TextLayout>>,
-    height: f32,
+    pub height: f32,
+}
+/// How the words of a [`Stack`] are sung.
+pub struct Voice<'a> {
+    pub text: &'a str,
+    pub words: &'a [sung::Word],
+    pub now: u64,
+    pub rtl: bool,
+    /// Words light up at once instead of from one end to the other.
+    pub whole: bool,
+    /// How much the letters move while they are sung. `None` lights the line without its words.
+    pub moves: Option<f32>,
+    /// Not sung yet, and sung.
+    pub colors: [Color; 2],
+    /// Of what stands below in Latin letters.
+    pub below: Color,
+    /// The line is scaled around this point, where its beginning is with a `side` of 0, and its end with 1.
+    pub origin: Vec2,
+    pub scale: f32,
+    pub side: f32,
 }
 impl Stack {
-    fn new(ui: &mut Ui, words: &str, reading: Option<&LineReading>, show: [bool; 2], style: &TextStyle) -> Self {
+    pub fn new(ui: &mut Ui, words: &str, reading: Option<&LineReading>, show: [bool; 2], style: &TextStyle) -> Self {
         let size = style.size;
         let kana = reading.map_or(&[][..], |r| if show[0] { &r.ruby } else { &[] });
         let main = ui.layout_text(words, &if kana.is_empty() { *style } else { style.leading(RUBY_LEADING) });
@@ -64,10 +83,42 @@ impl Stack {
         let height = base + latin.as_ref().map_or(0., |l| l.size.y);
         Self { main, base, ruby, latin, height }
     }
+    /// Draws it from `top` down.
+    pub fn sing(&self, ui: &mut Ui, top: f32, v: &Voice) {
+        let left = |l: &TextLayout| v.origin.x - l.size.x * v.side;
+        let at = vec2(left(&self.main), top);
+        let Voice { text, colors, scale, origin, .. } = *v;
+        if let Some(moves) = v.moves {
+            let mut looks = looks(v.words, text, &self.main, v.now, v.rtl, v.whole);
+            for l in &mut looks {
+                (l.1.lift, l.1.grow) = (l.1.lift * moves, l.1.grow * moves)
+            }
+            ui.painter().text_sung(at, &self.main, colors, scale, origin, |byte| look_of(&looks, byte));
+            for (start, end, to, kana) in &self.ruby {
+                // Kana go with the kanji they stand over.
+                let word = &text[*start..*end];
+                let count = word.chars().count();
+                let below = |byte: usize| {
+                    let x = kana.span(byte, byte + 1).map_or(0., |s| (s.0 + s.1) * 0.5 / kana.size.x.max(1.));
+                    let n = ((x * count as f32) as usize).min(count - 1);
+                    start + word.char_indices().nth(n).map_or(0, |c| c.0)
+                };
+                ui.painter().text_sung(at + *to, kana, colors, scale, origin, |byte| look_of(&looks, below(byte)).beside(to.x, RUBY))
+            }
+        } else {
+            ui.painter().text_scaled(at, &self.main, colors[1], scale, origin);
+            for (_, _, to, kana) in &self.ruby {
+                ui.painter().text_scaled(at + *to, kana, colors[1], scale, origin)
+            }
+        }
+        if let Some(l) = &self.latin {
+            ui.painter().text_scaled(vec2(left(l), at.y + self.base), l, v.below, scale, origin)
+        }
+    }
 }
 
 /// Three dots that light up one after the other until the singing goes on.
-fn dots(ui: &mut Ui, at: Vec2, size: f32, part: f32, shown: f32, dim: Color, still: bool) {
+pub fn dots(ui: &mut Ui, at: Vec2, size: f32, part: f32, shown: f32, dim: Color, still: bool) {
     let r = size * 0.14;
     for k in 0..3 {
         let x = (part * 3. - k as f32).clamp(0., 1.);
@@ -93,7 +144,7 @@ fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool) -> bool {
 
 impl Desk {
     /// How the lines of a song are read, once that is worked out.
-    fn readings(&mut self, uri: &str, l: &lyrics::Lyrics) -> Option<Arc<Vec<LineReading>>> {
+    pub fn readings(&mut self, uri: &str, l: &lyrics::Lyrics) -> Option<Arc<Vec<LineReading>>> {
         let (furigana, latin) = readings::wanted(l.lines.iter().map(|l| l.words.as_str()));
         if !(furigana && !self.extra.no_furigana || latin && self.extra.lyric_latin) {
             return None;
@@ -185,7 +236,7 @@ impl Desk {
         // Large and on the left, everything but the line that is sung faint.
         let music = big && css::apple();
         // Black text needs a cover that is bright enough, and the big player is dark at the bottom.
-        let dark = self.v.expanded || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
+        let dark = self.v.expanded || self.v.visual.open || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
         let size = if flat {
             (laid_width * 0.034).clamp(24., 48.)
         } else if music {
@@ -348,7 +399,7 @@ impl Desk {
                     for (j, vwords, vstyle) in voices {
                         let text = &l.lines[j].words;
                         let stack = Stack::new(ui, text, reading(j), show, vstyle);
-                        let Stack { main, base, ruby, latin, height } = stack;
+                        let height = stack.height;
                         let vr = rect(r.left(), voice_y, r.width(), height);
                         voice_y += height + voice_gap;
                         let (pressed, h) = if card == Some(false) {
@@ -381,42 +432,26 @@ impl Desk {
                             }
                         };
                         let origin = vec2(origin.x, vr.center().y);
-                        let left = |x: &TextLayout| origin.x - x.size.x * if centered { 0.5 } else if l.is_rtl { 1. } else { 0. };
-                        let at = vec2(left(&main), vr.center().y - height * 0.5);
                         let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
                         let dim = shade(active.is_some_and(|x| n < x), h);
                         let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
                         // The last letters settle while the next line begins.
-                        if synced && mode != LyricMode::Line && (on || lit > 0.01) {
-                            let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);
-                            if !on {
-                                for l in &mut looks {
-                                    (l.1.lift, l.1.grow) = (l.1.lift * lit, l.1.grow * lit)
-                                }
-                            }
-                            ui.painter().text_sung(at, &main, [dim, bright], scale, origin, |byte| look_of(&looks, byte));
-                            for (start, end, to, kana) in &ruby {
-                                // Kana go with the kanji they stand over.
-                                let word = &text[*start..*end];
-                                let count = word.chars().count();
-                                let below = |byte: usize| {
-                                    let x = kana.span(byte, byte + 1).map_or(0., |s| (s.0 + s.1) * 0.5 / kana.size.x.max(1.));
-                                    let n = ((x * count as f32) as usize).min(count - 1);
-                                    start + word.char_indices().nth(n).map_or(0, |c| c.0)
-                                };
-                                ui.painter().text_sung(at + *to, kana, [dim, bright], scale, origin, |byte| look_of(&looks, below(byte)).beside(to.x, RUBY))
-                            }
-                            if let Some(ms) = rest(vwords, now).filter(|_| on) {
-                                wake(ms)
-                            }
-                        } else {
-                            ui.painter().text_scaled(at, &main, bright, scale, origin);
-                            for (_, _, to, kana) in &ruby {
-                                ui.painter().text_scaled(at + *to, kana, bright, scale, origin)
-                            }
-                        }
-                        if let Some(l) = &latin {
-                            ui.painter().text_scaled(vec2(left(l), at.y + base), l, dim.lerp(WHITE, lit).fade(0.72), scale, origin)
+                        let sung = synced && mode != LyricMode::Line && (on || lit > 0.01);
+                        stack.sing(ui, vr.center().y - height * 0.5, &Voice {
+                            text,
+                            words: vwords,
+                            now,
+                            rtl: l.is_rtl,
+                            whole: mode == LyricMode::Word,
+                            moves: sung.then_some(if on { 1. } else { lit }),
+                            colors: [dim, bright],
+                            below: dim.lerp(WHITE, lit).fade(0.72),
+                            origin,
+                            scale,
+                            side: if centered { 0.5 } else if l.is_rtl { 1. } else { 0. },
+                        });
+                        if let Some(ms) = rest(vwords, now).filter(|_| on && sung) {
+                            wake(ms)
                         }
                     }
                 }
