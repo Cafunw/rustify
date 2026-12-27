@@ -121,6 +121,7 @@ impl Engine {
                 }
             }
             PlayerCommand::Prefetch(_)
+            | PlayerCommand::FindPlaces { .. }
             | PlayerCommand::SetMix { .. }
             | PlayerCommand::SetEqualizer { .. }
             | PlayerCommand::EditMix { .. }

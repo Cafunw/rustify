@@ -2106,7 +2106,8 @@ impl Desk {
             if h > 0.01 {
                 let line = rect(x, a.top() + 18., wide, 18.);
                 text(ui, line, &format_ms(past), 13., Weight::Medium, WHITE.fade(h));
-                ui_kit::right(ui, line, &format!("−{}", format_ms(self.audio.duration_ms.saturating_sub(past))), 13., Weight::Medium, WHITE.fade(h))
+                let left = self.left_label(past);
+                ui_kit::right(ui, line, &left, stretch::label_size(&left, 13.), Weight::Medium, WHITE.fade(h))
             }
         }
     }
@@ -2655,7 +2656,9 @@ impl Desk {
             let duration = self.audio.duration_ms;
             let past = (duration as f32 * now) as u64;
             text(ui, sub(a, 0., 72., 80., 16.), &format_ms(past), 11., Weight::Medium, MUTED);
-            right(ui, sub(a, w - 80., 72., 80., 16.), &format!("−{}", format_ms(duration.saturating_sub(past))), 11., Weight::Medium, MUTED)
+            let seen = self.stretch_bar(ui, Rect::from_center_size(vec2(a.center().x, a.top() + 62.), vec2(w, 5.)));
+            let left = self.left_label(past);
+            right(ui, sub(a, w - 80., 72., 80., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, MUTED.fade(seen))
         }
         let m = vec2(a.center().x, a.top() + 116.);
         let far = (w * 0.5 - 12.).min(176.);

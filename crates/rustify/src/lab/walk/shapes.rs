@@ -1,5 +1,5 @@
 //! Walks: pictures and shapes of a song.
-use super::columns::{live_strip, play_drums};
+use super::columns::{live_strip, play_drums, play_made};
 use super::*;
 use crate::visual::{Pick, Scene};
 
@@ -259,4 +259,207 @@ async fn a_path_fits_in_a_small_window() {
         w.save(&shot("c-turned"));
     }
     css::set_skin(Skin::Glass);
+}
+
+/// Four chords for every eight seconds, over a drum on every beat. Verse and chorus come back, unless every bar has
+/// a chord of its own.
+async fn play_verses(w: &mut Walk, repeats: bool) {
+    const TONE: f32 = std::f32::consts::TAU;
+    const A: [i32; 4] = [0, 5, 7, 3];
+    const B: [i32; 4] = [9, 2, 10, 6];
+    let parts = if repeats { vec![[1, 8, 4, 11], A, A, B, B, A, A, B, B, [6, 11, 1, 8]] } else { vec![[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]] };
+    let (name, seconds) = (if repeats { "verses" } else { "never" }, parts.len() as u32 * 8);
+    play_made(w, "harbor", name, seconds, move |t, noise| {
+        let at = (t / 2.) as usize;
+        let root = parts[(at / 4).min(parts.len() - 1)][at % 4];
+        let (beat, count) = (t % 0.5, (t / 0.5) as usize % 4);
+        let hz = |half: i32| 220. * 2f32.powf(half as f32 / 12.);
+        let chord: f32 = [0, 4, 7].iter().map(|k| (t * hz(root + k) * TONE).sin()).sum::<f32>() * 0.09 * (-beat * 2.).exp();
+        let kick = if count == 0 { 0.5 } else { 0.12 } * (beat * 60. * TONE).sin() * (-beat * 18.).exp();
+        chord + kick + noise * (-beat * 40.).exp() * 0.2
+    })
+    .await;
+}
+/// The end of the bar of the player that is seen.
+fn end_of_bar(w: &Walk) -> Vec2 {
+    let a = w.node("Seek").expect("a bar for the position").rect;
+    vec2(a.right() + 2., a.center().y)
+}
+async fn until(w: &mut Walk, what: &str, mut done: impl FnMut(&mut Desk) -> bool) {
+    let start = Instant::now();
+    while !done(w.desk()) {
+        assert!(start.elapsed().as_secs() < 25, "{what}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        w.frames(1)
+    }
+}
+/// Pulls the end of the bar by `dx`, bit by bit, and holds it there.
+fn pull_end(w: &mut Walk, dx: f32) {
+    let p = end_of_bar(w);
+    w.at(p);
+    w.frames(2);
+    w.events(&[E::PointerDown]);
+    for n in 1..=12 {
+        w.at(p + vec2(dx * n as f32 / 12., 0.))
+    }
+}
+
+/// The end of the bar is pulled longer, shorter and back, by hand and in the menu, and each jump can be heard or left out.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_is_pulled_longer() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("y10-{tag}-{s}");
+        play_verses(&mut w, true).await;
+        w.desk().v.expanded = true;
+        w.wait().await;
+        let end = end_of_bar(&w);
+        let bar = w.node("Seek").unwrap().rect;
+        let strip = rect(end.x - 150., end.y - 46., 330., 76.);
+        // A pointer that stays there makes it look for places already.
+        w.at(end);
+        w.frames(60);
+        w.save(&shot("0-near"));
+        until(&mut w, "places that sound alike", |d| d.knows_places()).await;
+        // Escape lets go of it.
+        pull_end(&mut w, 70.);
+        w.frames(20);
+        w.save(&shot("1-pulled"));
+        w.tap(Key::Escape);
+        w.frames(2);
+        w.events(&[E::PointerUp]);
+        w.wait().await;
+        assert!(!w.desk().is_stretched(), "{tag}: nothing was pulled in the end");
+        // Four minutes or so, with the room that is there for a pull.
+        let far = ((NORMAL.0 as f32 - 14. - end.x) / 1.14).clamp(48., 150.) * 0.46;
+        w.at(end);
+        w.events(&[E::PointerDown]);
+        for n in 1..=6 {
+            w.at(end + vec2(far * n as f32 / 6., 0.))
+        }
+        w.strip(&shot("2-goes-out"), strip, 12, 1);
+        w.events(&[E::PointerUp]);
+        w.at(end + vec2(-60., -90.));
+        let moved = w.strip(&shot("3-goes-back"), strip, 24, 1);
+        assert!(moved > 4, "{tag}: the end springs back, {moved}");
+        until(&mut w, "a longer song", |d| d.is_stretched()).await;
+        w.at(vec2(end.x - 60., end.y - 8.));
+        w.frames(50);
+        let total = w.desk().audio.longer.as_ref().unwrap().total_ms(80_000).unwrap();
+        assert!((150_000..420_000).contains(&total), "{tag}: {total}");
+        let label = w.desk().length_label();
+        assert_eq!(label, rustify_core::catalog::format_ms(total + 500), "{tag}");
+        w.save(&shot("4-longer"));
+        // The next jump is an arc that can be pressed.
+        let next = w.desk().next_leaps()[0];
+        let x = |ms: f64| bar.left() + bar.width() * (ms / 80_000.) as f32;
+        let line = rect(bar.left(), bar.center().y - 2.5, bar.width(), 5.);
+        let top = crate::stretch::on_arc(line, [x(next.from), x(next.to)], 0.5);
+        w.at(top);
+        w.frames(50);
+        w.save(&shot("5-arc"));
+        w.press(top);
+        w.frames(30);
+        w.save(&shot("6-menu"));
+        w.click("Hear this jump");
+        until(&mut w, "the jump", |d| d.audio.longer.as_ref().is_some_and(|l| l.taken > 0)).await;
+        let moved = live_strip(&mut w, &shot("7-jumps"), rect(bar.left(), bar.top() - 24., bar.width().min(900.), 60.), 8).await;
+        assert!(moved > 3, "{tag}: a light goes along the arc, {moved}");
+        let at = w.desk().audio.position_ms as f64;
+        assert!((at - next.to).abs() < 1500., "{tag}: at {at}, not after {}", next.to);
+        // One that is left out is not taken any more, until all of them are back.
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        w.wait().await;
+        let next = w.desk().next_leaps()[0];
+        w.desk().v.stretch.show(1e9);
+        w.press(crate::stretch::on_arc(line, [x(next.from), x(next.to)], 0.5));
+        w.frames(30);
+        w.click("Leave out this jump");
+        until(&mut w, "another way", |d| d.is_stretched() && !d.next_leaps().contains(&next)).await;
+        assert!(w.desk().left_out_leaps(), "{tag}");
+        w.right_press(end);
+        w.frames(40);
+        w.save(&shot("8-lengths"));
+        w.click("Bring back all jumps");
+        w.wait().await;
+        assert!(!w.desk().left_out_leaps(), "{tag}");
+        w.right_press(end);
+        w.frames(40);
+        w.click("Endless");
+        until(&mut w, "no end", |d| d.length_label() == "∞").await;
+        w.wait().await;
+        w.save(&shot("9-endless"));
+        // The same menu by the keyboard.
+        let on = w.node("Song length").expect("the end of the bar").id;
+        w.host.ctx.focus_with_keys(on);
+        w.frames(2);
+        w.tap(Key::Enter);
+        w.frames(40);
+        assert!(matches!(w.desk().v.menu, Some(crate::menus::Menu::Length)), "{tag}: by the keyboard");
+        w.tap(Key::Escape);
+        w.wait().await;
+        w.right_press(end);
+        w.frames(40);
+        w.click("As recorded");
+        until(&mut w, "its own length", |d| !d.is_stretched()).await;
+        w.wait().await;
+        // The other way it gets shorter.
+        pull_end(&mut w, -90.);
+        w.frames(20);
+        w.save(&shot("a-pulled-in"));
+        w.events(&[E::PointerUp]);
+        until(&mut w, "a shorter song", |d| d.is_stretched()).await;
+        w.wait().await;
+        w.save(&shot("b-shorter"));
+        let total = w.desk().audio.longer.as_ref().unwrap().total_ms(80_000).unwrap();
+        assert!(total < 72_000, "{tag}: {total}");
+        // Nothing is painted for its own sake while nothing plays.
+        w.at(vec2(300., 300.));
+        w.wait().await;
+        w.host.settle(&mut w.app, 3.);
+        assert!(!w.host.ctx.wants_repaint(), "{tag}: it rests")
+    }
+}
+
+/// The same in a small window and in the bar below, with the keyboard, and with a song that has no such places.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_keeps_its_length_without_places() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(SMALL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("y10-{tag}-{s}");
+        play_verses(&mut w, true).await;
+        w.click("More controls");
+        w.wait().await;
+        w.click("Song length");
+        w.wait().await;
+        w.frames(40);
+        w.save(&shot("c-small-menu"));
+        w.click("Endless");
+        until(&mut w, "no end", |d| d.length_label() == "∞").await;
+        w.wait().await;
+        w.save(&shot("d-small-endless"));
+        w.desk().v.expanded = true;
+        w.wait().await;
+        w.save(&shot("e-small-player"));
+        // Another song has its own length again.
+        play_verses(&mut w, false).await;
+        assert!(!w.desk().is_stretched(), "{tag}");
+        w.desk().v.expanded = true;
+        w.wait().await;
+        pull_end(&mut w, 60.);
+        w.events(&[E::PointerUp]);
+        until(&mut w, "an answer", |d| d.keeps_its_length()).await;
+        w.frames(30);
+        w.save(&shot("f-none"));
+        assert!(!w.desk().is_stretched(), "{tag}");
+        let end = end_of_bar(&w);
+        w.right_press(end);
+        w.frames(40);
+        assert!(w.find("Endless").is_none() && w.find("As recorded").is_some(), "{tag}");
+        w.save(&shot("g-none-menu"))
+    }
 }

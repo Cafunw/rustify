@@ -62,6 +62,10 @@ pub enum Menu {
     Pace,
     /// The pictures of the visualizer.
     Pictures,
+    /// How long the song that plays is made.
+    Length,
+    /// One of the places where it jumps then.
+    Leap(rustify_player::Leap),
     /// An entry of the sidebar of the Apple Music version, with the menu it has elsewhere.
     Side(SideHidden, Option<Box<Menu>>),
     /// What is hidden in this part of the sidebar, to be shown again.
@@ -137,6 +141,8 @@ impl Menu {
             Controls => "controls".into(),
             Pace => "pace".into(),
             Pictures => "pictures".into(),
+            Length => "length".into(),
+            Leap(l) => format!("leap:{}:{}", l.from, l.to),
             Side(e, _) => format!("side:{}:{}", e.group, e.key),
             Hidden(group) => format!("hidden:{group}"),
             Profile { username, .. } => format!("profile:{username}"),
@@ -341,6 +347,11 @@ impl Part {
 enum Do {
     Pace(f32),
     Picture(visual::Pick),
+    /// How long the song gets. Nothing for the length it has by itself.
+    Length(Option<rustify_player::Length>),
+    HearLeap(rustify_player::Leap),
+    LeaveLeap(rustify_player::Leap),
+    AllLeaps,
     Visualizer,
     /// Hides this entry of the sidebar, or shows it again.
     Hide(SideHidden, bool),
@@ -1401,6 +1412,27 @@ impl Desk {
                 list.push(Entry::new(Icon::Forward, tr("Next picture"), Do::Picture(visual::Pick::Next)).hint("N").divider());
                 list.push(Entry::switch(Icon::Wave, tr("Change on the beat"), self.extra.visual.roams, Do::Picture(visual::Pick::Roam)))
             }
+            Length => {
+                let (lengths, why) = self.song_lengths();
+                list.push(Entry::heading(tr("Song length")));
+                for (label, length, hint, on) in lengths {
+                    list.push(Entry::mark(label, on, Do::Length(length)).hint(hint))
+                }
+                if let Some(why) = why {
+                    list.push(Entry::heading(why))
+                }
+                if self.left_out_leaps() {
+                    list.push(Entry::new(Icon::Undo, tr("Bring back all jumps"), Do::AllLeaps).divider())
+                }
+            }
+            Leap(leap) => {
+                list.push(Entry::heading(stretch::leap_name(leap)));
+                list.push(Entry::new(Icon::Play, tr("Hear this jump"), Do::HearLeap(*leap)));
+                list.push(Entry::new(Icon::Trash, tr("Leave out this jump"), Do::LeaveLeap(*leap)));
+                if self.left_out_leaps() {
+                    list.push(Entry::new(Icon::Undo, tr("Bring back all jumps"), Do::AllLeaps).divider())
+                }
+            }
             Controls => {
                 if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
                     list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions));
@@ -1410,6 +1442,9 @@ impl Desk {
                     let shift = self.extra.transpose.of(&t.uri);
                     let entry = Entry::new(Icon::Sliders, tr("Key"), Do::Key);
                     list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) });
+                    if self.can_stretch() {
+                        list.push(Entry::new(Icon::Journey, tr("Song length"), Do::Next(Length)).hint(self.length_label()))
+                    }
                     list.push(Entry::switch(Icon::Mic, tr("Sing along"), self.sings(), Do::Sing).hint(self.extra.shortcuts.label(shortcuts::Action::SingAlong)))
                 }
                 if self.signal_light().is_some() {
@@ -2347,6 +2382,10 @@ impl Desk {
                     self.save()
                 }
                 Do::Picture(pick) => self.pick_visual(ctx, pick),
+                Do::Length(length) => self.set_song_length(ctx, length),
+                Do::HearLeap(leap) => self.hear_leap(leap),
+                Do::LeaveLeap(leap) => self.leave_out_leap(ctx, leap),
+                Do::AllLeaps => self.bring_back_leaps(ctx),
                 Do::Visualizer => self.open_visual(ctx),
                 Do::Pace(pace) => {
                     self.extra.pace = (pace != 1.).then_some(pace);

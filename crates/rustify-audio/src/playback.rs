@@ -1,5 +1,7 @@
+use crate::alike::Leap;
 use crate::exclusive::{self, Exclusive};
 use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
+use crate::leap::Leaper;
 use crate::mix::{Blend, Blender, Phrase, Tempo};
 #[cfg(target_os = "linux")]
 use crate::pulse;
@@ -12,6 +14,7 @@ use crate::StreamDecoder;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(target_os = "linux")]
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -136,12 +139,14 @@ struct Heard {
     /// The song goes on from here after a seek, or begins here. What was before it is still heard for
     /// a moment and does not count.
     from: u64,
+    /// Before that time it is still at another place, which it jumped from.
+    before: Option<(f64, Instant)>,
     /// How much faster than the clock it goes on. 0 for a song, 1 for a podcast at twice its speed.
     faster: f64,
 }
 impl Heard {
     fn new(from: u64) -> Self {
-        Self { end: from, at: None, from, faster: 0. }
+        Self { end: from, from, ..Self::default() }
     }
     /// The output took `frames` at `now`, and the first of them is heard after `delay`.
     fn took(&mut self, end: u64, frames: usize, now: Instant, delay: Option<Duration>, rate: u32) {
@@ -151,7 +156,15 @@ impl Heard {
         self.end = end;
         self.at = delay.map(|d| now + d.min(Duration::from_secs(2)) + Duration::from_secs_f64(frames as f64 / rate.max(1) as f64));
     }
+    /// In what the output took last, `since` frames before its end, the song went on `by` frames further on.
+    fn leapt(&mut self, since: u64, by: f64, rate: u32) {
+        self.from = self.end.saturating_sub(since);
+        self.before = self.at.and_then(|at| at.checked_sub(Duration::from_secs_f64(since as f64 / rate.max(1) as f64))).map(|at| (self.from as f64 - by, at))
+    }
     fn frame(&self, now: Instant, rate: u32) -> u64 {
+        if let Some((place, at)) = self.before.filter(|b| now < b.1) {
+            return (place - at.duration_since(now).as_secs_f64() * rate as f64).max(0.) as u64;
+        }
         let left = self.at.map_or(0., |at| at.saturating_duration_since(now).as_secs_f64() * rate as f64);
         self.end.saturating_sub((left * (1. + self.faster)) as u64).max(self.from)
     }
@@ -249,6 +262,15 @@ struct Turn {
     voice: f32,
 }
 
+/// A jump that comes after so many frames, and goes so far.
+#[derive(Clone, Copy)]
+struct Ahead {
+    at: u64,
+    by: f64,
+    /// It is one of the plan, and not of another one that was replaced.
+    counts: bool,
+}
+
 struct StreamQueue {
     samples: SampleRing,
     eof: bool,
@@ -268,6 +290,13 @@ struct StreamQueue {
     /// While a seek for a live timing edit is decoding, keep the old audio audible.
     retiming: bool,
     joined: bool,
+    /// The jumps inside the song, and how many of them were played.
+    plan: Arc<Vec<Leap>>,
+    taken: usize,
+    /// Those that are in `samples` already.
+    ahead: VecDeque<Ahead>,
+    /// After how many frames there was one, and how far it went.
+    leapt: Option<(u64, f64)>,
     /// Dry audio from the start of the overlap. Owned by the outgoing song so
     /// its worker can rebuild it after a drag and release it after handover.
     phrase: Option<Phrase>,
@@ -283,9 +312,34 @@ impl StreamQueue {
         }
         self.tempo = tempo;
         self.played = 0;
+        (self.plan, self.taken, self.leapt) = (Arc::default(), 0, None);
+        self.ahead.clear();
         self.eof = false;
         self.error = None;
         self.generation = self.generation.wrapping_add(1);
+    }
+    /// Takes these jumps from here on, or adds them to the ones it has.
+    fn set_leaps(&mut self, leaps: &[Leap], more: bool) {
+        if more {
+            return Arc::make_mut(&mut self.plan).extend_from_slice(leaps);
+        }
+        if self.plan.is_empty() && leaps.is_empty() || self.eof && self.samples.is_empty() {
+            return;
+        }
+        (self.plan, self.taken) = (Arc::new(leaps.to_vec()), 0);
+        self.ahead.iter_mut().for_each(|a| a.counts = false);
+        self.retiming = !self.samples.is_empty();
+        self.eof = false;
+        self.error = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+    /// Moves on past the jumps that were played.
+    fn pass_leaps(&mut self) {
+        while let Some(a) = self.ahead.pop_front_if(|a| a.at <= self.played) {
+            self.tempo.moved += a.by;
+            self.taken += a.counts as usize;
+            self.leapt = Some((a.at, a.by))
+        }
     }
     /// Goes on in another key or without the voice from here. Until the decoder is there, the old sound is heard.
     fn retune(&mut self, turn: Turn) {
@@ -350,6 +404,10 @@ impl Song {
                 glide: 1. - (-1. / (0.25 * rate.max(1) as f32)).exp(),
                 retiming: false,
                 joined: false,
+                plan: Arc::default(),
+                taken: 0,
+                ahead: VecDeque::new(),
+                leapt: None,
                 phrase: None,
                 rebuild: None,
                 stop: false,
@@ -372,6 +430,7 @@ impl Song {
         let before = q.samples.len();
         let count = q.samples.take(out);
         q.played += (count / channels) as u64;
+        q.pass_leaps();
         if before > low && q.samples.len() <= low {
             self.wake.notify_one();
         }
@@ -429,6 +488,10 @@ impl Mix {
     }
     fn position(&self) -> u64 {
         self.shown().queue.lock().map_or(0, |q| q.tempo.position(q.played) as u64)
+    }
+    /// Whether the song jumped in the last `frames`: how many of them came after that, and how far it went.
+    fn leapt(&self, frames: u64) -> Option<(u64, f64)> {
+        self.shown().queue.lock().ok().and_then(|q| q.leapt.map(|(at, by)| (q.played - at, by)).filter(|l| l.0 < frames))
     }
     /// How much of the song goes by in a frame of the output.
     fn speed(&self) -> f64 {
@@ -595,10 +658,11 @@ struct Start {
     lead: u64,
 }
 impl Start {
-    fn new(reader: &mut StreamDecoder, from: u64, speed: f64, turn: Turn, rate: u32, channels: usize, sides: &Arc<Sides>) -> Self {
+    fn new(reader: &mut Leaper, from: u64, speed: f64, turn: Turn, rate: u32, channels: usize, sides: &Arc<Sides>) -> Self {
         let before = (from as f64 / speed) as u64;
         let pitch = if turn.shift == 0. { 0 } else { Pitch::lead(rate).min(before) };
-        let voice = if turn.voice == 0. { 0 } else { Voice::lead(rate).min(before - pitch) };
+        // Without two sides nothing takes these frames away again, and they would be heard.
+        let voice = if turn.voice == 0. || reader.channels != 2 || channels < 2 { 0 } else { Voice::lead(rate).min(before - pitch) };
         let lead = pitch + voice;
         let from = from - (lead as f64 * speed) as u64;
         Self { packet: reader.seek(from.saturating_mul(reader.rate as u64) / rate as u64), lead, ..Self::here(reader.channels, turn, rate, channels, [voice, pitch], sides) }
@@ -628,13 +692,14 @@ impl Start {
 }
 
 fn run_stream_producer(
-    mut reader: StreamDecoder,
+    reader: StreamDecoder,
     song: Arc<Song>,
     out_rate: u32,
     out_channels: u16,
 ) {
     #[cfg(all(target_os = "windows", not(test)))]
     mmcss::boost_stream_worker();
+    let mut reader = Leaper::new(reader);
     let src_rate = reader.rate as u64;
     let src_ch = reader.channels;
     let dst_ch = out_channels as usize;
@@ -651,6 +716,11 @@ fn run_stream_producer(
     let mut made = 0;
     let mut sent = 0;
     let mut phase = 0;
+    // Frames of the file that are no longer in `buf`, and the jumps among what was made of them.
+    let mut gone = 0;
+    let mut passed: VecDeque<Ahead> = VecDeque::new();
+    // The plan of the song, and how many of it were behind it when it went on from here.
+    let (mut plan, mut behind) = (Arc::<Vec<Leap>>::default(), 0);
     let mut buf = Vec::new();
     let mut chunk = Vec::with_capacity(max_chunk);
     let turn = song.queue.lock().unwrap().turn;
@@ -674,10 +744,19 @@ fn run_stream_producer(
         let rebuild = q.rebuild;
         let turn = q.turn;
         let played = q.played;
+        let planned = (current != generation || q.plan.len() != plan.len()).then(|| (q.plan.clone(), q.taken));
         let space = if retiming { max_chunk } else { (limit - q.samples.len()).min(max_chunk) };
         drop(q);
+        if let Some((new, taken)) = planned {
+            plan = new;
+            if current != generation {
+                behind = taken
+            }
+            reader.set_plan(plan.get(behind..).unwrap_or_default())
+        }
         if current != generation {
             generation = current;
+            (gone, passed) = (0, VecDeque::new());
             tempo = wanted;
             made = if rebuild.is_some() { 0 } else { played };
             sent = made;
@@ -700,8 +779,7 @@ fn run_stream_producer(
         // Carry the last source frame and fractional phase across packet boundaries.
         // Decode and resample outside the callback's queue lock.
         if hungry && matches!(start.packet, Ok(true)) && phase / one + 1 >= (buf.len() / src_ch) as u64 {
-            buf.extend_from_slice(reader.samples());
-            start.packet = reader.advance();
+            start.packet = reader.read(&mut buf);
         }
         let ready = matches!(start.packet, Ok(true));
         chunk.clear();
@@ -710,6 +788,9 @@ fn run_stream_producer(
             let i = (phase / one) as usize;
             if i >= frames || (ready && i + 1 == frames) {
                 break;
+            }
+            if let Some((_, by)) = reader.leaps.pop_front_if(|l| l.0 <= gone + i as u64) {
+                passed.push_back(Ahead { at: made, by: by as f64 * dst_rate as f64 / src_rate as f64, counts: true })
             }
             let frac = (phase % one) as f32 / one as f32;
             for c in 0..dst_ch {
@@ -727,6 +808,7 @@ fn run_stream_producer(
         }
         let used = (phase / one).min(frames as u64);
         phase -= used * one;
+        gone += used;
         buf.drain(..used as usize * src_ch);
         let mut ended = !ready && buf.is_empty();
         if let Some(voice) = &mut start.voice {
@@ -768,7 +850,7 @@ fn run_stream_producer(
             rebuilding = false;
             (made, sent) = (0, 0);
             buf.clear();
-            phase = 0;
+            (phase, gone) = (0, 0);
             start = Start::new(&mut reader, tempo.from, tempo.speed(0), turn, out_rate, dst_ch, &song.sides);
             continue;
         }
@@ -793,9 +875,14 @@ fn run_stream_producer(
                     }
                     q.retiming = false;
                     q.joined = true;
+                    // What was heard meanwhile may have gone another way.
+                    (q.tempo, q.taken) = (tempo, behind);
+                    q.ahead = std::mem::take(&mut passed);
+                    q.pass_leaps()
                 }
             } else {
                 q.samples.push(&chunk);
+                q.ahead.append(&mut passed)
             }
             if ended {
                 // Stay asleep at EOF so repeat-one can seek back to the start.
@@ -1358,7 +1445,10 @@ impl Player {
                 let end = mix.position();
                 if count > 0 || end != heard.end {
                     heard.took(end, count / out_ch, now, delay, out_rate);
-                    heard.faster = mix.speed() - 1.
+                    heard.faster = mix.speed() - 1.;
+                    if let Some((since, by)) = mix.leapt((count / out_ch) as u64) {
+                        heard.leapt(since, by, out_rate)
+                    }
                 }
                 if std::mem::replace(&mut handovers, mix.handovers) != mix.handovers {
                     heard.from = end
@@ -1561,6 +1651,29 @@ impl Player {
         }
     }
 
+    /// Goes on with these jumps inside the song that is heard, in their order. A seek forgets them.
+    pub fn set_leaps(&self, leaps: &[Leap]) {
+        self.leaps(leaps, false)
+    }
+    pub fn add_leaps(&self, leaps: &[Leap]) {
+        self.leaps(leaps, true)
+    }
+    fn leaps(&self, leaps: &[Leap], more: bool) {
+        let PlayerInner::Stream(s) = &self.inner else { return };
+        let Ok(mix) = s.shared.mix.lock() else { return };
+        // Two songs that sound together keep each other's time.
+        if mix.is_mixing() {
+            return;
+        }
+        let Ok(mut q) = mix.song.queue.lock() else { return };
+        q.set_leaps(leaps, more);
+        mix.song.wake.notify_one()
+    }
+    /// How many of them were played.
+    pub fn leaps_taken(&self) -> usize {
+        let PlayerInner::Stream(s) = &self.inner else { return 0 };
+        s.shared.mix.lock().map_or(0, |mix| mix.shown().queue.lock().map_or(0, |q| q.taken))
+    }
     /// Moves the song that is heard into another key, and the one that comes after it. The sound
     /// goes on where it is.
     pub fn transpose(&self, now: f32, next: f32) {
@@ -1802,7 +1915,7 @@ impl Player {
 }
 
 #[cfg(test)]
-mod clicks {
+pub(crate) mod clicks {
     use super::*;
     use std::collections::HashMap;
     use std::sync::mpsc;
@@ -2415,6 +2528,72 @@ mod blends {
         }
     }
 
+    /// A song in which every frame says where it is.
+    fn counted() -> StreamDecoder {
+        clicks::ints(1000, 1, (0..20_000i32).map(|n| n as i16))
+    }
+    #[test]
+    fn a_song_jumps_on_the_frame_and_its_position_goes_with_it() {
+        let song = Arc::new(Song::of(&counted(), 1000, 1, 20_000));
+        let (queue, producer) = (song.clone(), thread::spawn({ let song = song.clone(); move || run_stream_producer(counted(), song, 1000, 1) }));
+        let mut mix = Mix::new(song, 1);
+        let mut blender = Blender::new(1000, 1);
+        let mut play = |frames: usize| {
+            let mut out = Vec::new();
+            while out.len() < frames {
+                let mut part = vec![0.; (frames - out.len()).min(100)];
+                let count = mix.fill(&mut part, &mut blender);
+                out.extend_from_slice(&part[..count]);
+                if count == 0 {
+                    thread::sleep(Duration::from_millis(1))
+                }
+            }
+            let place = mix.position();
+            (out.into_iter().map(|x| (x * 32_768.).round() as u64).collect::<Vec<_>>(), place)
+        };
+        let set = |leaps: &[Leap], more: bool| {
+            queue.queue.lock().unwrap().set_leaps(leaps, more);
+            queue.wake.notify_one();
+            wait("the new way", || !queue.queue.lock().unwrap().retiming)
+        };
+        // Two seconds of it are decoded by then, and must not be heard.
+        let (_, at) = play(1000);
+        assert_eq!(at, 1000);
+        set(&[Leap { from: 1500., to: 500. }, Leap { from: 1200., to: 9000. }], false);
+        let (heard, at) = play(400);
+        assert!(heard.iter().enumerate().all(|(n, x)| *x == 1000 + n as u64) && at == 1400);
+        let (heard, at) = play(300);
+        assert_eq!((heard[99 - 14], heard[100], heard[299], at), (1485, 500, 699, 700));
+        assert_eq!(queue.queue.lock().unwrap().taken, 1);
+        // Another key makes it decode once more from here, and the next jump is still to come.
+        queue.queue.lock().unwrap().retune(Turn { voice: 0.001, ..Turn::default() });
+        queue.wake.notify_one();
+        wait("the other key", || !queue.queue.lock().unwrap().retiming);
+        let (heard, at) = play(1000);
+        assert_eq!((heard[0], heard[485], heard[500], at), (700, 1185, 9000, 9500));
+        assert_eq!(queue.queue.lock().unwrap().taken, 2);
+        // More of them can come, as long as they are further ahead than what is decoded, and all can be taken back.
+        set(&[Leap { from: 13_000., to: 3000. }], true);
+        let (heard, at) = play(4000);
+        assert_eq!((heard[0], heard[3485], heard[3500], at), (9500, 12_985, 3000, 3500));
+        set(&[Leap { from: 4000., to: 100. }], false);
+        set(&[], false);
+        let (heard, at) = play(1000);
+        assert_eq!((heard[0], heard[999], at), (3500, 4499, 4500));
+        queue.stop();
+        drop((queue, mix));
+        producer.join().unwrap();
+    }
+    #[test]
+    fn the_position_changes_when_the_jump_is_heard() {
+        let (now, half) = (Instant::now(), Duration::from_millis(500));
+        let mut h = Heard::new(4000);
+        // A second is given out, half a second before its turn. In its middle the song goes from 4500 back to 1000.
+        h.took(1500, 1000, now, Some(half), 1000);
+        h.leapt(500, -3500., 1000);
+        let at = |ms: u64| h.frame(now + Duration::from_millis(ms), 1000);
+        assert_eq!([at(500), at(900), at(1001), at(1200), at(1500)], [4000, 4400, 1001, 1200, 1500]);
+    }
     #[test]
     fn songs_are_evened_out_and_a_blend_goes_from_one_gain_to_the_other() {
         let flat = |x: f32, level: f32| wav(RATE, 1, (0..RATE * 4).map(move |_| x)).leveled(level);
