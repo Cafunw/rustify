@@ -32,10 +32,14 @@ pub enum Action {
     Undo,
     Find,
     SelectAll,
+    Copy,
+    Cut,
+    Paste,
     Remove,
     Like,
     AddToQueue,
     ShowPlaying,
+    SingAlong,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -48,7 +52,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 37] = [
+const ACTIONS: [(Action, &str, &str); 41] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -73,10 +77,14 @@ const ACTIONS: [(Action, &str, &str); 37] = [
     (Action::Undo, "Undo", "Ctrl+Z"),
     (Action::Find, "Find in playlist", "Ctrl+F"),
     (Action::SelectAll, "Select all songs", "Ctrl+A"),
+    (Action::Copy, "Copy songs", "Ctrl+C"),
+    (Action::Cut, "Cut songs", "Ctrl+X"),
+    (Action::Paste, "Paste songs", "Ctrl+V"),
     (Action::Remove, "Remove from playlist", "Delete"),
     (Action::Like, "Like this song", "Alt+Shift+B"),
     (Action::AddToQueue, "Add to queue", "Shift+Q"),
     (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
+    (Action::SingAlong, "Sing along", "Alt+Shift+V"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -113,7 +121,7 @@ impl Action {
     }
     /// Is about the player and not about pages, so it works in a window that has only that.
     fn of_player(self) -> bool {
-        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying)
+        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying | Self::SingAlong)
     }
     /// Goes on while its keys are held.
     pub fn repeats(self) -> bool {
@@ -386,10 +394,15 @@ impl Desk {
             Action::GlobalLike => self.like_playing(ctx, false),
             Action::AddToQueue if self.v.menu.is_some() => (),
             Action::AddToQueue => self.ask_rows(ctx, picking::RowsAct::Queue),
-            Action::SelectAll | Action::Remove if self.v.expanded || self.v.menu.is_some() => (),
+            Action::Copy if self.v.menu.is_some() => (),
+            Action::Copy => self.ask_rows(ctx, picking::RowsAct::Copy),
+            Action::SelectAll | Action::Remove | Action::Cut | Action::Paste if self.v.expanded || self.v.menu.is_some() => (),
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
+            Action::Cut => self.ask_rows(ctx, picking::RowsAct::Cut),
+            Action::Paste => self.paste_here(ctx),
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
             Action::ShowPlaying => self.show_playing(ctx),
+            Action::SingAlong => self.toggle_voice(),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.

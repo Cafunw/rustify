@@ -4,6 +4,7 @@
 
 mod ab_repeat;
 mod fresh;
+mod level;
 mod loader;
 mod preview;
 mod transpose;
@@ -15,7 +16,7 @@ use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
-pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Bands, Spectrum, BANDS};
+pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Refusal, Source, Spectrum, Unusable, BANDS, EXCLUSIVE};
 use rustify_core::catalog::{self, Track};
 use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
 
@@ -148,6 +149,14 @@ pub struct PlayerState {
     pub sample_rate: u32,
     /// What the last track was played through. Empty before the first one.
     pub audio_backend: &'static str,
+    /// Whether the output is ours alone, `None` where that was not asked for.
+    pub exclusive: Option<Exclusive>,
+    /// The voice is to be turned down, but the song is the same on both sides.
+    pub one_sided: bool,
+    /// What is in the file that is playing.
+    pub source: Option<Source>,
+    /// By how many dB the song is louder than its file, while all songs are played at the same loudness.
+    pub level: Option<f32>,
     pub dj_level: f32,
     pub upcoming: Arc<Vec<UpcomingItem>>,
     /// How many songs before the end of the context `upcoming` has no room for.
@@ -193,6 +202,10 @@ impl Default for PlayerState {
             stream_format: None,
             sample_rate: 0,
             audio_backend: "",
+            exclusive: None,
+            one_sided: false,
+            source: None,
+            level: None,
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
             upcoming_more: 0,
@@ -257,6 +270,10 @@ pub enum PlayerCommand {
     },
     /// Plays songs in other keys from here on.
     SetTranspose(Transpose),
+    /// How loud the voice of songs is, from 0, gone, to 1, as it was recorded.
+    SetVoice(f32),
+    /// Whether all songs are played at the same loudness.
+    EvenOut(bool),
     ToggleShuffle,
     SetShuffle(bool),
     /// How songs that were heard lately are treated. `anew` orders what is still to come again.
@@ -422,6 +439,10 @@ impl Player {
 
     pub fn set_transpose(&self, transpose: Transpose) {
         self.send(PlayerCommand::SetTranspose(transpose));
+    }
+
+    pub fn even_out(&self, on: bool) {
+        self.send(PlayerCommand::EvenOut(on));
     }
 
     pub fn equalizer(&self) -> &EqShared {
@@ -1229,7 +1250,7 @@ enum ComingStage {
     Fetching,
     Opening(Receiver<Result<(u32, StreamDecoder), String>>),
     /// The output has it. Holds the format label, format number and sample rate.
-    Ready(String, u32, u32),
+    Ready(String, u32, Source),
     /// The current song ends the normal way.
     Failed,
 }
@@ -1255,6 +1276,8 @@ struct Engine {
     autoplay_suppress: Option<(String, String)>,
     eq: Arc<EqShared>,
     transpose: Transpose,
+    voice: f32,
+    levels: level::Levels,
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
     auto_skips: u8,
@@ -1280,6 +1303,7 @@ impl Engine {
             auto_advance: true,
             ..Default::default()
         };
+        let levels = level::Levels::new(loader.loudness.clone());
         Self {
             output: None,
             shared,
@@ -1299,6 +1323,8 @@ impl Engine {
             autoplay_suppress: None,
             eq,
             transpose: Transpose::default(),
+            voice: 1.,
+            levels,
             pending_auto: false,
             auto_skips: 0,
             dj_levels: Vec::new(),
@@ -1419,6 +1445,7 @@ impl Engine {
         self.state.audio_loading = true;
         self.state.format_label = "Finding more music…".into();
         self.state.stream_format = None;
+        self.state.source = None;
         self.state.sample_rate = 0;
         self.publish();
         self.fade_player();
@@ -1445,6 +1472,7 @@ impl Engine {
         self.state.audio_loading = false;
         self.state.format_label.clear();
         self.state.stream_format = None;
+        self.state.source = None;
         self.state.sample_rate = 0;
         self.empty_next();
         true
@@ -1467,6 +1495,7 @@ impl Engine {
                         self.state.position_ms = 0;
                         self.state.format_label.clear();
                         self.state.stream_format = None;
+                        self.state.source = None;
                         self.state.sample_rate = 0;
                         self.autoplay = None;
                         self.publish();
@@ -1480,6 +1509,7 @@ impl Engine {
                             self.state.audio_loading = false;
                             self.state.format_label.clear();
                             self.state.stream_format = None;
+                            self.state.source = None;
                             self.state.sample_rate = 0;
                             return None;
                         }
@@ -1544,6 +1574,7 @@ impl Engine {
         if next.duration_ms > 10 * 60 * 1000 {
             return;
         }
+        self.ask_level(&next);
         self.prefetch_uri(&next.uri);
     }
 
@@ -1736,6 +1767,7 @@ impl Engine {
                 self.coming = Some(ComingSong { track, blend, stage: ComingStage::Fetching });
             }
         }
+        let level = self.coming.as_ref().map_or(1., |c| self.level(&c.track).0);
         let (Some(coming), Some(player)) = (&mut self.coming, &self.player) else { return };
         match &coming.stage {
             ComingStage::Fetching if coming.blend.leave_ms - pos <= BLEND_OPEN_MS => {
@@ -1759,11 +1791,11 @@ impl Engine {
             }
             ComingStage::Opening(rx) => match rx.try_recv() {
                 Ok(Ok((format, audio))) => {
-                    let rate = audio.sample_rate();
-                    let label = Self::audio_format_label(format, rate);
-                    let audio = audio.transposed(self.transpose.shift(&coming.track));
+                    let source = audio.source;
+                    let label = Self::audio_format_label(format, source.rate);
+                    let audio = audio.transposed(self.transpose.shift(&coming.track)).without_voice(transpose::voice_off(self.voice, &coming.track)).leveled(level);
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
-                        ComingStage::Ready(label, format, rate)
+                        ComingStage::Ready(label, format, source)
                     } else {
                         ComingStage::Failed
                     };
@@ -1794,7 +1826,7 @@ impl Engine {
         }
         self.state.mixing = mixing;
         let handed_over = coming.is_some();
-        if let Some(ComingSong { track, blend, stage: ComingStage::Ready(format_label, format, sample_rate) }) = coming {
+        if let Some(ComingSong { track, blend, stage: ComingStage::Ready(format_label, format, source) }) = coming {
             self.state.mixing_from = self.state.now_playing.as_ref().filter(|_| mixing).map(|a| (a.uri.clone(), blend));
             self.queue.advance_to(&track.uri);
             self.auto_skips = 0;
@@ -1808,12 +1840,14 @@ impl Engine {
             self.state.ab_repeat_available = self.state.ab_output_available(self.state.duration_ms);
             self.state.format_label = format_label;
             self.state.stream_format = Some(format);
-            self.state.sample_rate = sample_rate;
+            self.state.sample_rate = source.rate;
+            self.state.source = Some(source);
             self.state.error = None;
             self.sync_queue_state();
             changed = true;
             // It may have been changed while the output went over to this song.
             self.apply_transpose();
+            self.apply_levels();
         }
         if changed {
             self.publish();
@@ -1825,6 +1859,8 @@ impl Engine {
         let (Some(player), Some(now)) = (&self.player, &self.state.now_playing) else { return };
         let next = self.coming.as_ref().map_or(0., |c| self.transpose.shift(&c.track));
         player.transpose(self.transpose.shift(now), next);
+        let off = |track| transpose::voice_off(self.voice, track);
+        player.quiet_voice(off(now), self.coming.as_ref().map_or(0., |c| off(&c.track)))
     }
 
     fn fail(&mut self, message: String) {
@@ -1885,6 +1921,7 @@ impl Engine {
             if rustify_core::local_files::is_local_uri(&track.uri) {
                 self.state.format_label = "Decoding local file…".into();
                 self.state.stream_format = None;
+                self.state.source = None;
                 self.state.sample_rate = 0;
                 self.publish();
                 let decoded = match rustify_core::local_files::path_for_uri(&track.uri) {
@@ -2000,14 +2037,14 @@ impl Engine {
     }
 
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
-        let sample_rate = audio.sample_rate();
+        let source = audio.source;
         let output = AudioOutput::play_decoder(
-            audio.transposed(self.transpose.shift(&track)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)).without_voice(transpose::voice_off(self.voice, &track)).leveled(self.level(&track).0), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
-        self.start_output(output, track.duration_ms, format, sample_rate);
+        self.start_output(output, track.duration_ms, format, source);
     }
 
-    fn start_output(&mut self, output: Result<AudioOutput, String>, duration_ms: u64, format: u32, sample_rate: u32) {
+    fn start_output(&mut self, output: Result<AudioOutput, String>, duration_ms: u64, format: u32, source: Source) {
         let player = match output {
             Ok(p) => p,
             Err(e) => {
@@ -2036,10 +2073,14 @@ impl Engine {
         // Actual playable outputs share the existing seek API, regardless of source.
         // Spoken DJ transitions are not tracks, and unknown/short durations cannot form A/B.
         self.state.ab_repeat_available = self.state.ab_output_available(duration_ms);
-        self.state.format_label = Self::audio_format_label(format, sample_rate);
+        self.state.format_label = Self::audio_format_label(format, source.rate);
         self.state.stream_format = Some(format);
-        self.state.sample_rate = sample_rate;
+        self.state.sample_rate = source.rate;
+        self.state.source = Some(source);
         self.state.audio_backend = player.backend();
+        self.state.exclusive = player.exclusive();
+        self.state.one_sided = self.voice < 1. && player.is_one_sided();
+        self.state.level = self.shown_level();
         self.state.error = None;
         if let Some((at, base, uri)) = self.transfer_sync.take() {
             if self.state.now_playing.as_ref().is_some_and(|t| t.uri == uri)
@@ -2080,6 +2121,7 @@ impl Engine {
         self.state.error = None;
         self.state.format_label.clear();
         self.state.stream_format = None;
+        self.state.source = None;
         self.state.sample_rate = 0;
         self.stop_requested = false;
         self.publish();
@@ -2271,6 +2313,11 @@ impl Engine {
                 self.transpose = transpose;
                 self.apply_transpose();
             }
+            PlayerCommand::SetVoice(voice) => {
+                self.voice = if voice.is_finite() { voice.clamp(0., 1.) } else { 1. };
+                self.apply_transpose()
+            }
+            PlayerCommand::EvenOut(on) => self.even_out(on),
             PlayerCommand::ToggleShuffle => {
                 self.queue.toggle_shuffle();
                 self.sync_queue_state();
@@ -2325,6 +2372,9 @@ impl Engine {
             PlayerCommand::SetOutput(id) => {
                 if self.output == id { return false; }
                 self.output = id;
+                if self.state.exclusive.take().is_some() {
+                    self.publish()
+                }
                 if let Some(stream) = self.player.take() {
                     self.pending_seek = Some(stream.position_ms());
                     stream.fade_out(Duration::from_millis(120));
@@ -2477,6 +2527,7 @@ impl Engine {
                 self.state.error = None;
                 self.state.format_label.clear();
                 self.state.stream_format = None;
+                self.state.source = None;
                 self.state.sample_rate = 0;
                 self.apply_meta_command(PlayerCommand::Restore {
                     label, uri, tracks, index, position_ms, volume: self.state.volume,
@@ -2526,7 +2577,8 @@ impl Engine {
         level_narration(&mut audio.samples);
         let output = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels,
             self.output.as_deref(), Arc::new(EqShared::new()), self.state.volume, &stream_title(&track));
-        self.start_output(output, track.duration_ms, format, audio.sample_rate);
+        let source = Source { codec: "", rate: audio.sample_rate, channels: audio.channels as u32, ..Default::default() };
+        self.start_output(output, track.duration_ms, format, source);
     }
 
     fn run_active(&mut self, mut duration_ms: u64) {
@@ -2633,6 +2685,7 @@ impl Engine {
                         self.state.position_ms = 0;
                         self.state.format_label.clear();
                         self.state.stream_format = None;
+                        self.state.source = None;
                         self.state.sample_rate = 0;
                         self.state.ab_repeat_available = false;
                         self.state.ab_repeat.clear();
@@ -2738,6 +2791,13 @@ impl Engine {
                 return;
             }
             let finished = player.is_finished();
+            // The volume of the system is a part of it.
+            let (exclusive, one_sided) = (player.exclusive(), self.voice < 1. && player.is_one_sided());
+            if (self.state.exclusive, self.state.one_sided) != (exclusive, one_sided) {
+                (self.state.exclusive, self.state.one_sided) = (exclusive, one_sided);
+                self.publish()
+            }
+            let Some(player) = self.player.as_ref() else { return };
             if self.state.ab_repeat != AbRepeat::Off && player.stream_error().is_some() {
                 self.state.ab_repeat.clear();
                 self.state.ab_repeat_available = false;
@@ -2812,6 +2872,7 @@ impl Engine {
                     self.state.audio_loading = true;
                     self.state.format_label = "Finding more music…".into();
                     self.state.stream_format = None;
+                    self.state.source = None;
                     self.state.sample_rate = 0;
                     self.publish();
                     self.player = None;
@@ -2835,6 +2896,7 @@ impl Engine {
                     self.state.audio_loading = false;
                     self.state.format_label.clear();
                     self.state.stream_format = None;
+                    self.state.source = None;
                     self.state.sample_rate = 0;
                     self.publish();
                     return;
@@ -2871,6 +2933,7 @@ impl Engine {
             // cover slower links (especially Linux/WSL) before this one ends.
             // Its download comes first: two at a time are slower, and need more memory.
             let arrived = self.active.as_ref().is_none_or(|load| load.is_done());
+            self.follow_levels(arrived);
             if !warmed && self.state.playing && self.queue.auto_advance
                 && self.queue.repeat != RepeatMode::Track
                 && (pos >= 1500 && arrived || duration_ms.saturating_sub(pos) <= 12000) {
@@ -3847,6 +3910,37 @@ mod blends {
         player.next();
         let state = until(&player, "next", |s| title(s) == "d" && s.playing);
         assert!(!state.mixing && state.position_ms < 1500);
+    }
+
+    #[test]
+    fn a_song_goes_on_when_its_output_becomes_ours_alone() {
+        let (player, _) = play(0);
+        let state = until(&player, "half a second", |s| s.position_ms > 500);
+        assert_eq!(state.exclusive, None);
+        let (own, taken) = (exclusive_id(Some("Headphones")), exclusive_id(Some("Speakers")));
+        player.send(PlayerCommand::SetOutput(Some(own)));
+        let state = until(&player, "the output of its own", |s| s.exclusive.is_some() && !s.audio_loading);
+        assert!(matches!(state.exclusive, Some(Exclusive::Held { rate: 44_100, .. })), "{:?}", state.exclusive);
+        let state = until(&player, "the same place", |s| s.playing && s.position_ms > 0);
+        assert!(title(&state) == "a" && state.position_ms > 400, "{} at {}", title(&state), state.position_ms);
+        // Another program was there first, and the music plays all the same.
+        player.send(PlayerCommand::SetOutput(Some(taken)));
+        until(&player, "a no", |s| s.exclusive == Some(Exclusive::Refused(Refusal::InUse)) && s.playing && s.position_ms > 600);
+        player.send(PlayerCommand::SetOutput(None));
+        until(&player, "the shared one", |s| s.exclusive.is_none() && s.playing);
+    }
+
+    #[test]
+    fn a_song_goes_on_when_its_voice_is_turned_down() {
+        let (player, _) = play(0);
+        until(&player, "half a second", |s| s.position_ms > 500);
+        player.send(PlayerCommand::SetVoice(0.));
+        let state = until(&player, "word that there is only a middle", |s| s.one_sided && s.position_ms > 900);
+        assert!(title(&state) == "a" && state.playing);
+        assert_eq!(player.equalizer().live().voice, 0., "so nothing is taken away");
+        player.send(PlayerCommand::SetVoice(f32::NAN));
+        let state = until(&player, "the next song", |s| title(s) == "b" && s.playing);
+        assert!(state.error.is_none());
     }
 
     #[test]

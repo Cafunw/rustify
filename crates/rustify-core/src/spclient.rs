@@ -169,6 +169,8 @@ pub struct SpClient {
     pub(crate) api: ApiClient,
     /// Overrides the global streaming quality for this client (downloads).
     quality: Option<AudioQuality>,
+    /// Takes what Spotify tells about the loudness of songs.
+    loudness: Option<Arc<crate::loudness::Store>>,
 }
 
 const MEMORY_CACHE_ENTRIES: usize = 3;
@@ -342,7 +344,13 @@ fn shared_playplay() -> &'static Mutex<()> {
 
 impl SpClient {
     pub fn new(api: ApiClient) -> Self {
-        Self { api, quality: None }
+        Self { api, quality: None, loudness: None }
+    }
+
+    /// Remembers there how loud the songs are whose files are asked for.
+    pub fn with_loudness(mut self, store: Arc<crate::loudness::Store>) -> Self {
+        self.loudness = Some(store);
+        self
     }
 
     /// Uses an explicit quality tier instead of the listener's streaming setting.
@@ -421,6 +429,24 @@ impl SpClient {
         let encoded = encode_segment(username);
         let url = format!("{SPCLIENT_BASE}{PATH_ROOTLIST_V2}{encoded}/rootlist?format=json");
         self.api.get_json(&url).await
+    }
+
+    /// The playlists that belong to `username`, also those in folders, and which version each of them has. One
+    /// request tells that about a hundred of them. Not documented, so what does not look as expected is left out.
+    pub async fn own_playlists(&self, username: &str) -> Result<Vec<OwnPlaylist>, SpotifyError> {
+        let encoded = encode_segment(username);
+        let mut out = Vec::new();
+        let mut from = 0;
+        for _ in 0..40 {
+            let url = format!("{SPCLIENT_BASE}{PATH_ROOTLIST_V2}{encoded}/rootlist?format=json&decorate=revision%2Clength%2Cattributes%2Cowner&from={from}&length=100");
+            let v: Value = self.api.get_json(&url).await?;
+            let there = own_playlists_in(&v, username, &mut out);
+            from += there;
+            if there == 0 || v.pointer("/contents/truncated").and_then(Value::as_bool) != Some(true) {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// `[verified]` POST /playlist/v2/user/{username}/rootlist/changes
@@ -875,7 +901,11 @@ impl SpClient {
     ) -> Result<Vec<AudioFileEntry>, SpotifyError> {
         // Audio files = extension kind 5 (verified against live backend).
         let raw = self.extended_metadata(&[track_uri], 5).await?;
-        let value_fields = parse_fields(extension_value(&raw)?)?;
+        let answer = extension_value(&raw)?;
+        let value_fields = parse_fields(answer)?;
+        if let Some(store) = &self.loudness {
+            store.add(track_uri, crate::loudness::told(answer));
+        }
 
         let mut out = Vec::new();
         for field in value_fields {
@@ -1178,6 +1208,10 @@ impl SpClient {
             self.client_token_cached()
         );
         let files = files?;
+        // The player knows the song by the address that was asked for.
+        if let Some((store, known)) = self.loudness.as_ref().and_then(|s| Some((s, s.get(track_uri)?))) {
+            store.add(cache_uri, known);
+        }
         let mut token = token?;
         let candidates = shared_format_access()
             .lock()
@@ -1329,6 +1363,29 @@ impl SpClient {
         let v = self.api.get_json(&url).await.ok()?;
         playback_audio_uri(&v, uri)
     }
+}
+
+/// One of the playlists of a listener, as the list of all of them tells about it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnPlaylist {
+    pub uri: String,
+    pub name: String,
+    /// It is another one after every edit.
+    pub revision: String,
+}
+/// Takes those of `username` out of a part of the list, and returns how many entries it has.
+fn own_playlists_in(v: &Value, username: &str, out: &mut Vec<OwnPlaylist>) -> usize {
+    let part = |name: &str| v.pointer(&format!("/contents/{name}")).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let items = part("items");
+    for (item, about) in items.iter().zip(part("metaItems")) {
+        let word = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        let list = OwnPlaylist { uri: word(&item["uri"]), name: word(&about["attributes"]["name"]), revision: word(&about["revision"]) };
+        let owner = about["ownerUsername"].as_str().or(about["owner"].as_str()).unwrap_or_default();
+        if list.uri.starts_with("spotify:playlist:") && !list.revision.is_empty() && owner.eq_ignore_ascii_case(username) {
+            out.push(list)
+        }
+    }
+    items.len()
 }
 
 fn is_forbidden(e: &SpotifyError) -> bool {
@@ -1523,6 +1580,29 @@ fn encode_segment(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn own_playlists_are_told_apart_from_followed_ones() {
+        let list = |id: &str| json!({ "uri": format!("spotify:playlist:{id}") });
+        let v = json!({ "contents": { "truncated": false,
+            "items": [list("a"), { "uri": "spotify:start-group:1:Trips" }, list("b"), list("c"), { "uri": "spotify:end-group:1" }, list("d")],
+            "metaItems": [
+                { "revision": "AAAB", "ownerUsername": "Mira", "attributes": { "name": "Road" }, "length": 3 },
+                {},
+                { "revision": "AAAC", "ownerUsername": "somebody", "attributes": { "name": "Theirs" } },
+                { "revision": "AAAD", "ownerUsername": "mira" },
+                {},
+                { "ownerUsername": "mira", "attributes": { "name": "Without a revision" } },
+            ] } });
+        let mut out = Vec::new();
+        assert_eq!(own_playlists_in(&v, "mira", &mut out), 6);
+        let own = |id: &str, name: &str, revision: &str| OwnPlaylist { uri: format!("spotify:playlist:{id}"), name: name.into(), revision: revision.into() };
+        assert_eq!(out, [own("a", "Road", "AAAB"), own("c", "", "AAAD")]);
+        // As it is without what was asked for.
+        let mut none = Vec::new();
+        assert_eq!(own_playlists_in(&json!({ "contents": { "items": [list("a")] } }), "mira", &mut none), 1);
+        assert_eq!(own_playlists_in(&json!({}), "mira", &mut none), 0);
+        assert!(none.is_empty());
+    }
     #[test]
     fn what_can_be_done_with_a_listener() {
         assert_eq!(blocking_url("me", "a b/c"), format!("{SPCLIENT_BASE}/socialgraph/v4/me/is-blocking/{}", encode_segment("a b/c")));

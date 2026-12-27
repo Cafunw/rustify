@@ -32,8 +32,9 @@ const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
 const WIDE: (u32, u32) = (1904, 1026);
 
-/// The app, its glow, and the most zoom its window has room for.
-struct Demo(Desk, ImageId, f32);
+/// The app, its glow, and the most zoom its window has room for. It is boxed, as a test with several windows would
+/// have all of them on its stack.
+struct Demo(Box<Desk>, ImageId, f32);
 impl App for Demo {
     fn zoom(&self) -> f32 {
         zoom(self.0.extra.zoom).min(self.2)
@@ -100,7 +101,7 @@ impl Walk {
         load_fonts(&mut host.ctx);
         fonts(&mut host.ctx, Skin::Glass);
         host.ctx.set_accessibility(true);
-        let mut desk = Desk::new(AuthSession::from_default().await.expect("fixture session"));
+        let mut desk = Box::new(Desk::new(AuthSession::from_default().await.expect("fixture session")));
         desk.v.restore = None;
         desk.news = None;
         desk.player.set_volume(0.);
@@ -7072,16 +7073,23 @@ async fn every_monitor() {
 /// Plays noise and a few tones under the cover of an album: the songs of the fixture are silent,
 /// and nothing but sound moves the bars.
 async fn play_sound(w: &mut Walk, album: &str) {
+    play_on_sides(w, album, 1).await
+}
+/// The same with one channel, or with two that differ in their high tones.
+async fn play_on_sides(w: &mut Walk, album: &str, sides: u16) {
     let uri = "spotify:local:sound";
     let path = local_files::registry_path().with_file_name("sound.wav");
     let (rate, len) = (44_100u32, 44_100 * 300u32);
     let mut wav = Vec::with_capacity(len as usize * 2 + 44);
     wav.extend_from_slice(b"RIFF");
-    wav.extend((len * 2 + 36).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
-    wav.extend_from_slice(b"\x02\0\x10\0data");
-    wav.extend((len * 2).to_le_bytes());
+    let frame = sides as u32 * 2;
+    wav.extend((len * frame + 36).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0");
+    wav.extend(sides.to_le_bytes());
+    wav.extend([rate, rate * frame].map(u32::to_le_bytes).concat());
+    wav.extend([frame as u16, 16].map(u16::to_le_bytes).concat());
+    wav.extend_from_slice(b"data");
+    wav.extend((len * frame).to_le_bytes());
     let (mut seed, mut low) = (1u32, 0f32);
     for n in 0..len {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -7089,7 +7097,10 @@ async fn play_sound(w: &mut Walk, album: &str) {
         low = low * 0.985 + noise * 0.05;
         let t = n as f64 / rate as f64;
         let tones: f64 = [(55., 0.2), (110., 0.12), (330., 0.05), (880., 0.03), (2_640., 0.012)].map(|(hz, k)| k * (t * hz * std::f64::consts::TAU).sin()).iter().sum();
-        wav.extend((((low + noise * 0.03 + tones as f32) * 24_000.) as i16).to_le_bytes());
+        for side in 0..sides {
+            let own = side as f64 * 0.06 * (t * 1_320. * std::f64::consts::TAU).sin();
+            wav.extend((((low + noise * 0.03 + (tones + own) as f32) * 24_000.) as i16).to_le_bytes())
+        }
     }
     std::fs::write(&path, wav).expect("a profile to write to");
     let r = Route::item(&format!("spotify:album:{album}"));
@@ -7107,7 +7118,7 @@ async fn play_sound(w: &mut Walk, album: &str) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn player_bar_columns() {
-    struct Bar(Desk, ImageId, f32);
+    struct Bar(Box<Desk>, ImageId, f32);
     impl App for Bar {
         fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
             background(ctx, self.1, 0x8056fa);

@@ -2536,7 +2536,7 @@ impl Desk {
     pub fn over(&self, ui: &Ui, a: Rect) -> bool {
         let above = |p| {
             self.v.menu.is_some() && !self.menu_leaves()
-                || [Self::sort_id(), Self::more_id(), Self::key_menu_id()].iter().any(|id| ui.ctx.popup_open(*id))
+                || Self::small_popups().iter().any(|id| ui.ctx.popup_open(*id))
                 || self.v.search_history_open
                 || self.v.suggest_open
                 || self.floats(p)

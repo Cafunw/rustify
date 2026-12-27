@@ -14,6 +14,7 @@ pub mod error;
 pub mod feed;
 pub mod local_files;
 pub mod login;
+pub mod loudness;
 pub mod lyrics;
 mod lyrics_timing;
 pub mod mix;

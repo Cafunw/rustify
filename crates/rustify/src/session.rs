@@ -204,6 +204,7 @@ impl Starts {
             duration_ms: self.track.duration_ms,
             format_label: String::new(),
             stream_format: None,
+            source: None,
             sample_rate: 0,
             error: None,
             ..now.clone()
@@ -375,12 +376,13 @@ impl Desk {
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
-        player.equalizer().configure(extra.eq_config());
-        player.send(PlayerCommand::SetOutput(extra.output.clone()));
+        extra.tune(player.equalizer());
+        player.send(PlayerCommand::SetOutput(extra.output_id()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
+        player.even_out(extra.even_out);
         player.set_shuffle(prefs.shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
@@ -2001,6 +2003,7 @@ impl Desk {
         match ctx.take_toast_action() {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
+            Some(tables::SHOW) => self.show_tables(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2020,11 +2023,14 @@ impl Desk {
         self.remember_heard();
         self.count_listening();
         self.tell_song();
+        self.tell_refusal(ctx);
         self.follow_heard();
         self.follow_queue(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);
+        self.pasted(ctx);
+        self.keep_lists(ctx);
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
         } else {
@@ -2036,6 +2042,8 @@ impl Desk {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
+                Event::DeviceFormat(output, format) => self.took_device_format(output, format),
+                Event::Headphones(news) => self.headphone_news(ctx, news),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
                     self.v.market = market;
@@ -2178,6 +2186,7 @@ impl Desk {
                             // A search shows folders too, so any of them can change it.
                             let (library, any) = (r == Route::library(), matches!(r, Route::Library(_)));
                             self.learn_heard(&p);
+                            self.keep_page(&p, None);
                             // The way back to the shelf that it was opened from.
                             let from = match self.pages.get(&r).map(|p| &**p) {
                                 Some(Page::Cards(c)) => c.from.clone(),
@@ -2414,6 +2423,7 @@ impl Desk {
                 }
                 Event::BackupTo(folder) => self.save_backup(folder),
                 Event::Backup(news) => self.backup_news(ctx, news),
+                Event::Care(news) => self.care_news(ctx, news),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }

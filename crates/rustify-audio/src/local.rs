@@ -2,6 +2,8 @@
 //! using Symphonia. Used for local-files playback and scanning.
 
 use crate::growing::{GrowingAudio, GrowingReader};
+use crate::chain::Source;
+use crate::loudness::Loudness;
 use crate::ogg::DecodedAudio;
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
@@ -228,12 +230,27 @@ pub struct StreamDecoder {
     growing: Option<(Arc<GrowingAudio>, bool)>,
     /// How many semitones higher it is played.
     pub(crate) shift: f32,
+    /// How much of the voice is taken away, up to 1.
+    pub(crate) voice: f32,
+    /// What its samples are multiplied by, so that it is as loud as other songs.
+    pub(crate) level: f32,
+    pub source: Source,
 }
 
 impl StreamDecoder {
     /// Plays in another key, as fast as before.
     pub fn transposed(mut self, semitones: f32) -> Self {
         self.shift = if semitones.is_finite() { semitones.clamp(-MAX_SHIFT, MAX_SHIFT) } else { 0. };
+        self
+    }
+    /// Plays with so much of the voice taken away: 0 nothing, 1 all that is found of it.
+    pub fn without_voice(mut self, amount: f32) -> Self {
+        self.voice = if amount.is_finite() { amount.clamp(0., 1.) } else { 0. };
+        self
+    }
+    /// Plays louder or quieter from the first moment on.
+    pub fn leveled(mut self, level: f32) -> Self {
+        self.level = if level.is_finite() { level.clamp(0., 8.) } else { 1. };
         self
     }
 
@@ -353,10 +370,14 @@ impl StreamDecoder {
             duration_ms: 0,
             growing: None,
             shift: 0.,
+            voice: 0.,
+            level: 1.,
+            source: Source::default(),
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());
         }
+        stream.source = Source::new(&codec_params, stream.rate, stream.channels);
         stream.duration_ms =
             codec_params.n_frames.unwrap_or(0).saturating_mul(1000) / stream.rate as u64;
         Ok(stream)
@@ -561,6 +582,41 @@ fn probe_source(source: Box<dyn MediaSource>, ext: &str) -> Option<AudioInfo> {
         info.duration_ms = cp.n_frames.unwrap_or(0).saturating_mul(1000).checked_div(rate).unwrap_or(0);
     }
     Some(info)
+}
+
+/// The loudness of the song and of its album in ReplayGain tags, which count from -18 LUFS.
+pub(crate) fn tagged_loudness(path: &Path) -> Option<[Option<Loudness>; 2]> {
+    guarded(|| {
+        let file = File::open(path).map_err(|e| e.to_string())?;
+        let mut hint = Hint::new();
+        hint.with_extension(&extension_of(path));
+        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let mut probed = formats().format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default()).map_err(|e| e.to_string())?;
+        let mut out = [None; 2];
+        let mut fill = |rev: &MetadataRevision| {
+            // Written in small or capital letters, and after the name of a program in some kinds of files.
+            let number = |key: &str| {
+                let tag = rev.tags().iter().find(|t| t.key.rsplit(':').next().is_some_and(|k| k.eq_ignore_ascii_case(key)))?;
+                let text = tag.value.to_string();
+                text.trim().trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == ' ').parse::<f32>().ok()
+            };
+            for (n, (gain, peak)) in [
+                ("replaygain_track_gain", "replaygain_track_peak"),
+                ("replaygain_album_gain", "replaygain_album_peak"),
+            ].into_iter().enumerate() {
+                let peak = number(peak).filter(|p| *p > 0.).map_or(0., |p| 20. * p.log10());
+                out[n] = out[n].or(number(gain).and_then(|gain| Loudness::new(-18. - gain, peak)))
+            }
+        };
+        if let Some(rev) = probed.format.metadata().skip_to_latest() {
+            fill(rev)
+        }
+        if let Some(rev) = probed.metadata.get().as_mut().and_then(|m| m.skip_to_latest()) {
+            fill(rev)
+        }
+        Ok(out)
+    })
+    .ok()
 }
 
 impl AudioInfo {
@@ -778,6 +834,23 @@ mod tests {
         assert_eq!((cyrillic.title.as_str(), cyrillic.artist.as_str(), cyrillic.album.as_str()), ("Группа крови", "Кино", ""));
     }
 
+    #[test]
+    fn replay_gain_is_read_from_the_tags() {
+        let path = std::env::temp_dir().join(format!("rustify-gain-{}.mp3", std::process::id()));
+        let read = |frames: &[&[u8]]| {
+            let frames: Vec<(&[u8; 4], &[u8])> = frames.iter().map(|f| (b"TXXX", *f)).collect();
+            std::fs::write(&path, tagged(&frames)).unwrap();
+            crate::loudness::tagged(&path)
+        };
+        let [song, album] = read(&[b"REPLAYGAIN_TRACK_GAIN\0-7.50 dB", b"REPLAYGAIN_TRACK_PEAK\x000.5", b"replaygain_album_gain\0-6.00 dB"]);
+        let song = song.unwrap();
+        assert!((song.lufs + 10.5).abs() < 0.01 && (song.peak + 6.02).abs() < 0.01, "{song:?}");
+        assert_eq!(album.map(|a| a.lufs), Some(-12.));
+        assert_eq!(read(&[b"REPLAYGAIN_TRACK_GAIN\0loud"]), [None, None]);
+        assert_eq!(read(&[]), [None, None]);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(crate::loudness::tagged(&path), [None, None]);
+    }
     #[test]
     fn artwork_lexical_checks_reject_remote_and_device_paths_without_io() {
         for text in [

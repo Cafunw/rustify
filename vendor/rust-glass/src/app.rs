@@ -1038,6 +1038,14 @@ impl<A: App> Host<A> {
                         cb.set_text(s);
                     }
                 }
+                HostCommand::Paste => {
+                    if self.clipboard.is_none() {
+                        self.clipboard = Clipboard::new(el);
+                    }
+                    let text = self.clipboard.as_mut().and_then(Clipboard::text).unwrap_or_default();
+                    self.events.push(Event::Paste(text));
+                    self.redraw = true;
+                }
                 HostCommand::OpenUrl(u) => open_url(&u),
                 HostCommand::Close => if self.app.close_requested(&mut self.ctx) {
                     self.hide(el);
@@ -1192,9 +1200,8 @@ fn take_input(ev: WindowEvent, ppp: f32, events: &mut Vec<Event>, held: Modifier
                     if let Some(t) = paste() {
                         events.push(Event::Paste(t));
                     }
-                } else {
-                    events.push(if event.repeat { Event::Repeat(k) } else { Event::Key(k) });
                 }
+                events.push(if event.repeat { Event::Repeat(k) } else { Event::Key(k) });
             }
             if !m.command
                 && let Some(t) = &event.text

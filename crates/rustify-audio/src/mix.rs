@@ -386,7 +386,8 @@ impl Phrase {
         self.samples[offset..offset + count].copy_from_slice(&samples[..count]);
     }
 
-    pub(crate) fn apply(&mut self, blend: &Blend, at: u64, length: u64, frame: &mut [f32]) {
+    /// Whether `frame` now comes from the loop.
+    pub(crate) fn apply(&mut self, blend: &Blend, at: u64, length: u64, frame: &mut [f32]) -> bool {
         let channels = frame.len();
         let capacity = self.frames(channels);
         if at < capacity {
@@ -394,11 +395,11 @@ impl Phrase {
         }
         let period = (u64::from(blend.loop_ms) * self.rate + 500) / 1000;
         if period == 0 || period >= length || period > capacity {
-            return;
+            return false;
         }
         let pos = blend.loop_position(at, period, length);
         if pos == at {
-            return;
+            return false;
         }
         let start = pos as usize * channels;
         frame.copy_from_slice(&self.samples[start..start + channels]);
@@ -410,6 +411,7 @@ impl Phrase {
                 *sample = self.samples[last + i] * (1. - weight) + *sample * weight;
             }
         }
+        true
     }
 }
 

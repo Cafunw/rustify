@@ -34,6 +34,8 @@ pub enum ExportOutcome {
 
 pub enum Event {
     Outputs(Vec<(String, String)>),
+    DeviceFormat(Option<String>, Option<signal::DeviceFormat>),
+    Headphones(headphones::News),
     Account(String, String),
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
@@ -87,6 +89,7 @@ pub enum Event {
     /// The folder that the settings are saved to, and how that and loading them went.
     BackupTo(String),
     Backup(backup::News),
+    Care(care::News),
 }
 #[derive(Clone)]
 pub struct Jobs {
@@ -261,6 +264,14 @@ impl Jobs {
         }
     }
 
+    /// The same, but never the copy of a download, which may be older.
+    pub(crate) async fn fetch_fresh(&self, r: &Route) -> Result<Page, SpotifyError> {
+        #[cfg(feature = "lab")]
+        if let Some(page) = lab::fixture::page(r).await {
+            return page;
+        }
+        self.fetch_online(r).await
+    }
     async fn fetch_online(&self, r: &Route) -> Result<Page, SpotifyError> {
         let api = &self.api;
         let pf = Pathfinder::new(api.clone());
@@ -481,6 +492,14 @@ impl Jobs {
     pub fn outputs(&self) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Outputs(Player::outputs())));
+    }
+    /// Asks what the system plays to an output.
+    pub fn device_format(&self, output: Option<String>) {
+        let j = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let format = signal::device_format(output.as_deref());
+            j.send(Event::DeviceFormat(output, format))
+        });
     }
     pub fn scan(&self, dirs: Vec<String>) {
         let j = self.clone();

@@ -22,6 +22,8 @@ pub enum Column {
     Mine,
     Tempo,
     Key,
+    /// The listener's other playlists that have it.
+    Lists,
 }
 use Column as C;
 impl Column {
@@ -35,6 +37,7 @@ impl Column {
             C::Mine => PlaylistSort::Mine,
             C::Tempo => PlaylistSort::Tempo,
             C::Key => PlaylistSort::Key,
+            C::Lists => PlaylistSort::Lists,
         }
     }
     pub fn label(self) -> &'static str {
@@ -380,10 +383,11 @@ impl Desk {
             PlaylistSort::Released => self.v.facts.days.get(&mark(&t.uri)).map(|d| (*d - 16_000_000.min(*d)) as f32),
             PlaylistSort::Tempo => tempo(t).map(|t| t.bpm),
             PlaylistSort::Key => tempo(t).and_then(|t| wheel(&t.key)),
+            PlaylistSort::Lists => Some(self.labels(&t.uri).0).filter(|n| *n > 0).map(|n| n as f32),
             _ => None,
         };
         match sort.key {
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key => ordered(&tracks.iter().map(value).collect::<Vec<_>>(), sort.desc),
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => ordered(&tracks.iter().map(value).collect::<Vec<_>>(), sort.desc),
             _ => playlist_sort_order(tracks, sort),
         }
     }
@@ -415,6 +419,7 @@ impl Desk {
             // Tempo and key take the place of how often a song was played.
             (C::Plays, some(&|t| t.playcount.is_some()), !mix && (record || !apple)),
             (C::Mine, lasts, false),
+            (C::Lists, songs && self.has_labels(), false),
             (C::Added, dated, liked || flat || apple),
         ]
         .into_iter()
@@ -464,6 +469,7 @@ impl Desk {
             C::Mine => (name + 20.).clamp(92., 140.),
             C::Tempo => 76.,
             C::Key => name.clamp(74., 110.),
+            C::Lists => 158.,
         }
     }
     /// Lays out the columns between the title, which begins `text_x` from the left, and `end`.
@@ -712,6 +718,15 @@ impl Desk {
                         "–".to_owned()
                     } else {
                         format_count(n as u64)
+                    }
+                }
+                C::Lists => {
+                    let (n, names) = self.labels(&t.uri);
+                    if n == 0 {
+                        ui.opacity *= 0.5;
+                        "–".to_owned()
+                    } else {
+                        names
                     }
                 }
                 C::Released => {

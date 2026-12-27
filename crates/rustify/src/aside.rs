@@ -93,6 +93,8 @@ own! {
     key_from: Option<rust_glass::widgets::popup::PopupFrom>,
     key_from_more: bool,
     key_at: Option<f32>,
+    signal: signal::Shown,
+    away: distance::Away,
     player_bar: Rect,
     player_art: Rect,
     queue_tab: u8,
@@ -198,8 +200,8 @@ impl Desk {
     }
 
     /// What of it belongs into the main window: a page, and what lies over pages.
-    fn elsewhere(&self) -> (Route, u64, [bool; 5]) {
-        let over = [self.v.credits.is_some(), self.v.artist_modal.is_some(), self.v.cover_view.is_some(), self.v.feed.is_some(), self.dj.open];
+    fn elsewhere(&self) -> (Route, u64, [bool; 6]) {
+        let over = [self.v.sheet.is_some(), self.v.credits.is_some(), self.v.artist_modal.is_some(), self.v.cover_view.is_some(), self.v.feed.is_some(), self.dj.open];
         (self.route.clone(), self.v.radio_seq as u64, over)
     }
     pub fn draw_aside(&mut self, ctx: &mut Context, info: &WindowInfo<'_>, glow: ImageId) {
@@ -219,6 +221,8 @@ impl Desk {
         if css::apple() { self.aside_apple(ctx) } else { self.aside_plain(ctx, glow) }
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.signal_path(ctx);
+        self.away_room(ctx);
         self.menu(ctx);
         self.drag_preview(ctx);
         // Whatever opens a page closes the big player.

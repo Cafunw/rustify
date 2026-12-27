@@ -36,6 +36,11 @@ impl Transpose {
     }
 }
 
+/// How much of its voice a song misses when voices are to be this loud. Nobody wants a podcast without one.
+pub(crate) fn voice_off(voice: f32, track: &Track) -> f32 {
+    if Transpose::moves(&track.uri) && track.narration.is_none() { 1. - voice } else { 0. }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,5 +60,6 @@ mod tests {
         let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
         assert_eq!(t.shift(&track("spotify:episode:e")), 0.);
         assert_eq!(t.shift(&track("spotify:track:c")), 12.);
+        assert_eq!((voice_off(0.25, &track("spotify:track:c")), voice_off(0., &track("spotify:episode:e"))), (0.75, 0.));
     }
 }

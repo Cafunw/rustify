@@ -650,7 +650,7 @@ impl Desk {
         if ui.ctx.take_drop::<Carried>(seen).is_some() {
             self.lands_in(a, "plus");
             self.drop_selection(&songs);
-            self.new_list_of(ui.ctx, songs.tracks)
+            self.new_list_of(ui.ctx, songs.tracks, String::new())
         }
     }
     /// Songs that were dragged together are not selected any more, unless they have to wait for another edit.
@@ -1632,6 +1632,7 @@ impl Desk {
             let b = sub(area, 0., place.y + aside, w, if flat { h } else { h - 2. });
             self.lifted_row(ui, id.with("lifted"), b, if flat { 4. } else { h * 0.24 }, place.lift);
             self.jump_light(ui, i, t, b, if flat { 4. } else { h * 0.24 });
+            self.clip_light(ui, t, b, if flat { 4. } else { h * 0.24 });
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
@@ -2065,6 +2066,11 @@ impl Desk {
                 self.jobs.outputs()
             }
         }
+        // It is below the outputs, but found from here too.
+        let alone = self.extra.is_exclusive();
+        if searching && exclusive::offered() && self.setting_switch(ui, tr("Exclusive mode"), alone) {
+            self.set_exclusive(!alone)
+        }
         let labels: Vec<&str> = AudioQuality::ALL.iter().map(|q| tr(q.label())).collect();
         if let Some(b) = self.setting(ui, tr("Streaming quality")) {
             let mut quality = self.extra.audio_quality.index();
@@ -2140,11 +2146,15 @@ impl Desk {
                     }
                 }
             };
+            if self.v.stream_note.is_some() {
+                self.signal_button(ui, a)
+            }
             if self.v.stream_note_at > 0. && t < 1. {
                 draw_note(ui, &self.v.stream_note_prev, 1. - ease);
             }
             draw_note(ui, &self.v.stream_note, if self.v.stream_note_at > 0. { ease } else { 1. });
         }
+        self.level_setting(ui);
         self.transpose_settings(ui);
         if !searching { group(ui, tr("Downloads")); }
         if let Some(b) = self.setting(ui, tr("Download quality")) {
@@ -2197,7 +2207,7 @@ impl Desk {
                 ui.ctx.request_repaint_after(Duration::from_millis(33));
             }
         }
-        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ"]) {
+        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ", "Crossfeed", "Balance", "Headphones", "Headphone correction"]) {
             if searching {
                 settings_mark();
             }
@@ -2568,6 +2578,8 @@ impl Desk {
         self.shortcut_settings(ui, &q);
         if !searching { group(ui, tr("Other programs")); }
         self.control_settings(ui, &q);
+        if !searching { group(ui, tr(tables::GROUP)); }
+        self.table_settings(ui, &q);
         if !searching { group(ui, tr("Move to another computer")); }
         self.backup_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }
