@@ -2956,7 +2956,7 @@ impl Desk {
         if let Some(kind) = h.saves {
             let saved = self.saved(uri);
             let label = match (matches!(kind, LibraryKind::Artist | LibraryKind::Show), saved) {
-                (true, true) => tr("Following"),
+                (true, true) => tr("Following|done"),
                 (true, false) => tr("Follow"),
                 (false, true) => tr("Saved"),
                 (false, false) => tr("Save"),
@@ -3101,7 +3101,7 @@ impl Desk {
             self.open_artist_modal(&a.uri, ui.ctx.time)
         }
         let saved = self.saved(&a.uri);
-        if round(ui, "save", vec2(mid + 84., y), 48., if saved { Icon::Heart } else { Icon::HeartOutline }, if saved { tr("Following") } else { tr("Follow") }, saved) {
+        if round(ui, "save", vec2(mid + 84., y), 48., if saved { Icon::Heart } else { Icon::HeartOutline }, if saved { tr("Following|done") } else { tr("Follow") }, saved) {
             let item = LibraryItem { name: a.name.clone(), uri: a.uri.clone(), kind: LibraryKind::Artist, art: a.art.clone(), ..Default::default() };
             self.change(ui.ctx, Change::Save(item, !saved))
         }

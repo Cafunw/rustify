@@ -132,7 +132,7 @@ impl Feed {
 
 /// The capsule for an artist, which begins at `x`. Returns whether it was pressed.
 fn follow(ui: &mut Ui, x: f32, mid: f32, on: bool) -> bool {
-    let label = if on { tr("Following") } else { tr("Follow") };
+    let label = if on { tr("Following|done") } else { tr("Follow") };
     let w = ui.ctx.measure(label, 12.5, Weight::Semibold).x + 26.;
     let a = rect(x, mid - 14., w, 28.);
     let (r, h) = hit(ui, "follow", a, label);
