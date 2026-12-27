@@ -2051,6 +2051,8 @@ impl Desk {
         self.art.begin();
         self.toast_pressed(ctx);
         self.themes_tick(ctx);
+        self.suggest_tick(ctx);
+        self.prompt_tick(ctx);
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
         if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {

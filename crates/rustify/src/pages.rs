@@ -448,7 +448,8 @@ impl Desk {
             // Rows of this playlist can be taken to where only scrolling shows it.
             let sorts = ui.ctx.dragged::<library::Carried>().is_some_and(|s| s.rows_of(&route.uri()));
             if sorts && ui.ctx.input.pointer.is_some_and(|p| !self.floats(p)) {
-                scroll = scroll.drag_scroll(true)
+                // Below them are others that they cannot go to.
+                scroll = scroll.drag_scroll(true).drag_end(self.v.suggest.begins(ui.ctx))
             }
             if css::apple() {
                 // At the edge of the window, not on the covers.
@@ -590,9 +591,15 @@ impl Desk {
                     self.v.focus_search = true;
                     self.go(Route::Search(String::new()))
                 }
+                if let (Page::List(l), true) = (p, own) {
+                    self.suggestions(ui, l)
+                }
             }
             Page::Track(t) => self.song(ui, t, h.rows),
             Page::List(l) => {
+                if own {
+                    self.prompt_line(ui, l)
+                }
                 let above = self.mix_beside(ui, l);
                 let picked = if css::apple() {
                     // The button next to the search field has the orders there.
@@ -627,7 +634,10 @@ impl Desk {
                 }
                 let found = self.found_in_page(ui.ctx, &l.tracks, order.as_deref());
                 self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
-                self.nothing_found(ui, found.as_deref(), &l.tracks)
+                self.nothing_found(ui, found.as_deref(), &l.tracks);
+                if own && !liked_list && found.is_none() {
+                    self.suggestions(ui, l)
+                }
             }
             _ => {
                 let art = h.rows.art && ui.available_width() >= TIGHT;

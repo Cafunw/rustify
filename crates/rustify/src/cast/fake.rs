@@ -101,9 +101,6 @@ impl Fake {
         find::ONLY.lock().unwrap().push((find::Kind::Upnp, me.ssdp));
         me
     }
-    pub fn at(&self) -> String {
-        format!("http://{}/device.xml", self.http)
-    }
     pub fn room(&self) -> MutexGuard<'_, Room> {
         self.room.lock().unwrap()
     }

@@ -370,7 +370,8 @@ impl Change {
                 if l.uids.len() != l.tracks.len() {
                     return Err(SpotifyError::Status { status: 0, body: format!("the rows of {u} have no ids") });
                 }
-                for step in self.steps(&l) {
+                let steps = if let Put(_, ts, _) = &self { versions::sent_to(&l, ts) } else { self.steps(&l) };
+                for step in steps {
                     step.send(a, u).await?
                 }
             }
@@ -461,6 +462,7 @@ impl Change {
                         l.title = n.clone();
                         l.description = d.clone()
                     }
+                    Put(_, ts, _) => versions::show_as(l, ts),
                     _ => self.steps(l).into_iter().for_each(|step| step.show(l)),
                 }
                 l.total_tracks = l.tracks.len() as u64;
@@ -487,7 +489,7 @@ impl Desk {
     /// Takes back the edit with this number, or the last one, or what was played instead of it. One that is still being saved is taken back
     /// when it is.
     pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
-        if self.undo_filter(ctx, number) || self.undo_smart(ctx, number) || self.undo_stars(ctx, number) || self.undo_clear(ctx, number) || self.undo_play(ctx, number) {
+        if self.undo_filter(ctx, number) || self.undo_smart(ctx, number) || self.undo_stars(ctx, number) || self.undo_note(ctx, number) || self.undo_forget(ctx, number) || self.undo_clear(ctx, number) || self.undo_play(ctx, number) {
             return;
         }
         if self.pending.is_some() {
@@ -626,6 +628,7 @@ impl Desk {
                 }
                 let said = self.smart_saved(&undo.what).unwrap_or_else(|| undo.message.to_owned());
                 self.open_brought(&undo.what);
+                self.prompt_made(&undo.what);
                 self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
                     let n = self.v.undo_number;

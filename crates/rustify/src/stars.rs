@@ -142,6 +142,10 @@ impl Stars {
     pub fn is_empty(&self) -> bool {
         self.songs.is_empty()
     }
+    /// The number that takes the last change back.
+    pub fn given(&self) -> Option<u64> {
+        self.back.as_ref().map(|b| b.0)
+    }
     /// Whether the file was read.
     pub fn ready(&self) -> bool {
         self.file.is_none() || self.asks.is_some() && self.coming.is_none()
@@ -282,7 +286,7 @@ impl Desk {
     /// Takes the last change back if that is what `number` stands for, or, without one, if it was the last thing done.
     pub fn undo_stars(&mut self, ctx: &mut Context, number: Option<u64>) -> bool {
         let Some(n) = self.v.stars.back.as_ref().map(|b| b.0) else { return false };
-        let last = self.pending.is_none() && self.v.undos.last().is_none_or(|u| u.0 < n) && self.v.queue_cleared.is_none_or(|c| c.0 < n);
+        let last = self.pending.is_none() && self.last_deed() == Some(n);
         if !number.map_or(last, |x| x == n) {
             return false;
         }

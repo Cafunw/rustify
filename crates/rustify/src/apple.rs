@@ -2830,7 +2830,8 @@ impl Desk {
         let random = count > 1 && !uri.starts_with("spotify:show:");
         let more = !self.more_on_top(uri);
         let mixes = !raw.is_empty() && self.pages.get(&self.route).is_some_and(|p| matches!(&**p, Page::List(_)));
-        let rounds = [random, h.saves.is_some(), h.download.is_some(), more].into_iter().filter(|there| *there).count();
+        let sorts = mixes && h.own && self.mixes(uri);
+        let rounds = [random, h.saves.is_some(), h.download.is_some(), more, sorts].into_iter().filter(|there| *there).count();
         let word = ui.ctx.measure(label, 14.5, Weight::Semibold).x;
         // At the other end, in line with the songs, where it has room for its name.
         let mix_w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
@@ -2882,6 +2883,10 @@ impl Desk {
             if round(ui, "more", vec2(x, mid), 36., Icon::Ellipsis, tr("More options"), false) {
                 self.popup(ui.ctx, Menu::Details(uri.into(), name.into(), h.own))
             }
+            x += step
+        }
+        self.order_beside(ui, Rect::from_center_size(vec2(x, mid), Vec2::splat(36.)), uri, name, sorts);
+        if sorts {
             x += step
         }
         if mixes {
@@ -3554,7 +3559,7 @@ impl Desk {
             // Each disc counts its songs from one.
             let before = discs.partition_point(|at| *at <= i);
             let number = i + 1 - discs[..before].last().copied().unwrap_or(0);
-            let aside = if live { self.row_aside(ui, id, i, slot) } else { 0. };
+            let aside = if live { self.row_aside(ui, id, i, slot, false) } else { 0. };
             let b = sub(area, 0., way.y + disc_room(before) + aside, w, h);
             if !even && !b.intersects(&ui.clip) {
                 continue;
@@ -3626,7 +3631,9 @@ impl Desk {
             let below = !t.artist_names.is_empty() && (list.art || shown < 0.5 && (!record || t.artist_names != usual));
             // Where the artist has a column the sign of a download stands there alone.
             let kept = self.kept(&t.uri) != offline::Kept::No;
-            let marks = if t.explicit { 18. } else { 0. };
+            let noted = self.note_on(&list, src).is_some();
+            let comes = self.note_comes(ui, id, noted);
+            let marks = if t.explicit { 18. } else { 0. } + 22. * comes.min(1.);
             let wide = ui.ctx.measure(name, 13., Weight::Medium).x.min(title_w - marks);
             let count = t.playcount.map(format_count).filter(|_| plays && !named);
             let lines = if below || kept { 1. } else if count.is_some() { down } else { 0. };
@@ -3634,6 +3641,10 @@ impl Desk {
             text(ui, top, name, 13., Weight::Medium, if t.is_playable() || !record { WHITE } else { FAINT });
             if t.explicit {
                 explicit(ui, top.right(), top.center().y);
+            }
+            if comes > 0.01 {
+                let color = if blue { Color::WHITE } else { MUTED };
+                self.note_mark(ui, id, vec2(top.right() + marks - 22. * comes.min(1.) + 3., top.center().y), comes, &list, src, color);
             }
             let kept = if kept { self.kept_mark(ui, &t.uri, b.left() + lead, mid + 9.5) } else { 0. };
             let (mut on_artist, mut on_name) = (false, false);

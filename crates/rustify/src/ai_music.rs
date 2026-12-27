@@ -99,6 +99,10 @@ impl Desk {
     pub fn hides_ai(&self, artist: &str) -> bool {
         self.extra.hide_ai && self.v.ai.listed.contains(artist) && !self.v.ai.spared.contains(artist)
     }
+    /// The same for the first artist of a song that nobody asked for by name.
+    pub fn is_ai_song(&self, t: &Track) -> bool {
+        t.artists.first().is_some_and(|a| self.hides_ai(&a.uri))
+    }
     /// The artists on the list and those of them that are spared, for the player.
     pub fn ai_rules(&self) -> (Arc<HashSet<String>>, Arc<HashSet<String>>) {
         if self.extra.hide_ai { (self.v.ai.listed.clone(), self.v.ai.spared.clone()) } else { Default::default() }

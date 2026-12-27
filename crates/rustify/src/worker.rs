@@ -479,6 +479,7 @@ impl Jobs {
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
                 let _ = tx.send(mixer::Loaded::Tempos(Some(lab::fixture::tempos(&uris))));
+                let _ = tx.send(mixer::Loaded::Asked);
                 return;
             }
             // What has arrived stays, also when a later request of a long list fails.
@@ -490,6 +491,7 @@ impl Jobs {
                     break;
                 }
             }
+            let _ = tx.send(mixer::Loaded::Asked);
         });
     }
     pub fn grid(&self, uri: String, tx: mpsc::Sender<mixer::Loaded>) {

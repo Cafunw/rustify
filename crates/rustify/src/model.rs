@@ -916,6 +916,12 @@ pub struct Extras {
     /// Playlists that fill themselves.
     #[serde(default, deserialize_with = "rules::known")]
     pub smart: Vec<smart::Smart>,
+    /// The listener's notes on single songs, by the address of the playlist.
+    pub row_notes: HashMap<String, Vec<notes::Note>>,
+    /// What DJ was asked for, by the address of the playlist that was made of it.
+    pub prompts: HashMap<String, prompted::Prompted>,
+    /// Nothing is recommended below the listener's playlists.
+    pub no_suggestions: bool,
     /// A song that was paused for long goes on where it was, not from the start of its line.
     pub goes_on_exactly: bool,
     /// A song that is asked for does not wait for the next bar.
@@ -1176,6 +1182,11 @@ pub struct View {
     pub queue_top: f32,
     /// When rows were last apart for something that is dragged between them.
     pub rows_part: f64,
+    pub suggest: suggest::Suggest,
+    pub note_gone: Option<notes::Gone>,
+    pub prompts: prompted::Prompts,
+    /// The gap between two rows that songs are held over, where it can tell how they would sound there.
+    pub magnet: Option<magnet::Magnet>,
     /// The plate with what is dragged as it was drawn last, and what that would lie on where it was taken from.
     pub plate: Option<landing::Plate>,
     pub drag_home: Option<(u64, Rect)>,
