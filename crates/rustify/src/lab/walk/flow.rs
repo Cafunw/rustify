@@ -244,6 +244,31 @@ async fn a_replaced_queue_comes_back() {
         undo(&mut w);
         until(&mut w, "the place is back", |d| (20_000..30_000).contains(&d.local.position_ms)).await;
         assert_eq!(w.desk().local.context_uri, "spotify:playlist:m_road", "{tag}: only the jump");
+
+        // The key is for edits first. Another song of the same list is nothing to take back, and no jump comes before
+        // an edit that was just made.
+        w.go(list("m_kitchen")).await;
+        let (uri, uid) = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => (l.uri.clone(), l.uids[2].clone()),
+            _ => panic!("no list"),
+        };
+        w.app.0.change(&mut w.host.ctx, changes::Change::Remove(uri, vec![uid]));
+        until(&mut w, "the song is gone", |d| d.v.undos.len() == 1).await;
+        a_while().await;
+        let before = w.desk().local.now_playing.clone();
+        play_row(&mut w, "m_road", 3).await;
+        until(&mut w, "another song plays", |d| d.local.is_playing() && d.local.now_playing.as_ref().map(|t| &t.uri) != before.as_ref().map(|t| &t.uri)).await;
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        w.desk().player.seek_ms(120_000);
+        until(&mut w, "it is there", |d| d.local.position_ms >= 120_000).await;
+        w.frames(4);
+        undo(&mut w);
+        until(&mut w, "the edit is taken back", |d| d.v.undos.is_empty() && d.pending.is_none()).await;
+        assert_eq!(titles(&mut w, "m_kitchen"), songs, "{tag}");
+        assert!(w.desk().local.position_ms >= 120_000, "{tag}: the song goes on");
+        // Now the jump is the last thing.
+        undo(&mut w);
+        until(&mut w, "the place is back", |d| d.local.position_ms < 60_000).await
     }
     css::set_skin(Skin::Glass);
 }
