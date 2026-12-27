@@ -30,6 +30,9 @@ async fn headphones_leave_and_come_back() {
         w.desk().player.set_volume(0.9);
         w.wait().await;
         assert!(w.desk().audio.is_playing(), "{tag}");
+        let correction = rustify_player::Correction::parse("Preamp: -1 dB\nFilter 1: ON PK Fc 100 Hz Gain 1 dB Q 1").unwrap();
+        w.desk().change_profile(|e| e.eq_headphones = Some(headphones::Headphones { name: "Studio".into(), correction, ..Default::default() }));
+        let corrected = |w: &mut Walk| w.desk().player.equalizer().live().filters > 0;
         let shot = |n: &str| format!("unplugged-{tag}-{n}");
 
         pretend::unplug("Headphones");
@@ -55,6 +58,7 @@ async fn headphones_leave_and_come_back() {
         w.wait().await;
         assert!(w.node("Play here").is_none(), "{tag}");
         assert_eq!(w.desk().audio.volume, 0.9, "{tag}");
+        assert!(corrected(&mut w), "{tag}");
 
         // Gone again, and on the loudspeakers it is not as loud as on the head.
         pretend::unplug("Headphones");
@@ -65,6 +69,7 @@ async fn headphones_leave_and_come_back() {
         w.wait().await;
         assert!(w.desk().audio.volume <= 0.4, "{tag}: {}", w.desk().audio.volume);
         assert!(w.node("Play here").is_none(), "{tag}");
+        assert!(!corrected(&mut w) && w.desk().extra.eq_headphones.is_none(), "{tag}: made for the head");
 
         // Lost with the wish to go on in any case.
         pretend::plug("Headphones", true);
