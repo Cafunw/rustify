@@ -184,6 +184,7 @@ async fn a_replaced_queue_comes_back() {
         assert!(coming(w.desk_ref()) != before && w.node("Earlier queues").is_some(), "{tag}");
         a_while().await;
         w.click("Back: Playing something else now");
+        let since = Instant::now();
         until(&mut w, "the album is back", |d| d.local.context_uri == "spotify:album:water").await;
         let s = w.host.ctx.screen;
         let at = if css::apple() { rect(s.right() - 420., 0., 420., 480.) } else { rect(s.right() - 760., 0., 760., 480.) };
@@ -191,7 +192,8 @@ async fn a_replaced_queue_comes_back() {
         until(&mut w, "it plays", |d| d.local.is_playing()).await;
         assert_eq!(coming(w.desk_ref()), before, "{tag}: in the same order, with the own songs");
         let now = w.desk().local.position_ms;
-        assert!(w.desk().local.shuffle && (left..left + 2500).contains(&now), "{tag}: {now} after {left}");
+        let most = left + 1500 + since.elapsed().as_millis() as u64;
+        assert!(w.desk().local.shuffle && (left..most).contains(&now), "{tag}: {now} after {left}");
         w.wait().await;
         w.save(&shot("back"));
 
