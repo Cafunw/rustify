@@ -369,7 +369,7 @@ impl Song<'_> {
 }
 /// How fast the second song has to play for its beats to fall on those of the first. Twice or half
 /// the tempo falls on them too. `None` when they are too far apart to hide it.
-fn matched(a: f32, b: f32) -> Option<f32> {
+pub fn matched(a: f32, b: f32) -> Option<f32> {
     let ratio = if a > 0. && b > 0. { a / b } else { return None };
     [1., 2., 0.5].into_iter().map(|k| ratio * k).find(|r| (0.92..=1.08).contains(r))
 }
@@ -455,6 +455,7 @@ pub fn plan(a: &Song, b: &Song, chosen: Option<&Transition>) -> Option<Blend> {
         echo_amount,
         echo_feedback,
         echo_cut,
+        tail: false,
         reverb_amount,
         reverb_cut,
         reverb_centre,

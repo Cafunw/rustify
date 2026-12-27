@@ -552,6 +552,9 @@ impl Desk {
         let Some(t) = self.audio.now_playing.clone() else {
             return self.cover(ui, a, &ImageSet::default(), false, Icon::Heart);
         };
+        if t.narration.is_none() && self.joining_cover(ui, a, &t) {
+            return;
+        }
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
@@ -764,7 +767,11 @@ impl Desk {
                 Icon::Forward if flat => Icon::SkipForward,
                 i => i,
             };
-            if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
+            let at = mid + vec2(dx * k, 0.);
+            if let Some(ring) = self.next_ring(ui.ctx).filter(|_| i == Icon::Forward) {
+                ring.draw(ui, at, 38. * k)
+            }
+            if shown && icon(ui, dx as i32, Rect::from_center_size(at, Vec2::splat(38. * k)), drawn, label, on) {
                 match i {
                     Icon::Shuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
@@ -873,6 +880,9 @@ impl Desk {
         }
         if play(ui, "play", Rect::from_center_size(mid, vec2(38., 38.)), self.audio.is_playing(), busy) {
             self.toggle()
+        }
+        if let Some(ring) = self.next_ring(ui.ctx) {
+            ring.draw(ui, mid + vec2(40., 0.), 34.)
         }
         if icon(ui, "next", Rect::from_center_size(mid + vec2(40., 0.), vec2(34., 34.)), Icon::Forward, tr("Next"), false) {
             self.skip(1)

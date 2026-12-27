@@ -441,3 +441,184 @@ async fn until_dropped() {
         tokio::time::sleep(Duration::from_millis(20)).await
     }
 }
+
+/// Plays on until the player can wait for a bar, which is not too near, and nobody skips a second time.
+async fn ready_to_join(w: &mut Walk) {
+    tokio::time::sleep(Duration::from_millis(1_600)).await;
+    w.frames(1);
+    until(w, "a bar", |d| {
+        let grid = d.local.now_playing.as_ref().and_then(|t| d.mixer.grids.get(&t.uri)?.clone());
+        let near = |b: &(u32, bool)| b.1 && (780..930).contains(&(b.0 as i64 - d.local.position_ms as i64));
+        d.local.is_playing() && !d.local.mixing && d.may_wait() && grid.is_some_and(|g| g.beats.iter().any(near))
+    })
+    .await
+}
+/// Like `Walk::strip`, for as long as this takes in the real time of the player.
+async fn live_strip(w: &mut Walk, name: &str, at: Rect, ms: u64) -> usize {
+    let (start, frame) = (Instant::now(), Duration::from_millis(16));
+    let (mut all, mut shown) = (Vec::new(), Duration::ZERO);
+    while shown < Duration::from_millis(ms) {
+        if shown < start.elapsed() {
+            w.frames(1);
+            shown += frame;
+            if shown.as_millis() / 48 > all.len() as u128 {
+                all.push(w.part(at))
+            }
+        }
+        tokio::time::sleep(frame.saturating_sub(start.elapsed().saturating_sub(shown)) / 4).await
+    }
+    w.save_strip(name, &all)
+}
+fn joins(d: &Desk) -> bool {
+    d.audio.joining.is_some()
+}
+
+/// Next waits for the bar with a ring around it, and a second press does not.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_next_song_comes_in_on_the_beat() {
+    for (skin, tag) in skins() {
+        for (size, name) in [(NORMAL, ""), (SMALL, "-small")] {
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.go(list("m_road")).await;
+            w.play("water", 1, 30_000, false).await;
+            w.at(Vec2::ZERO);
+            w.wait().await;
+            let shot = |n: &str| format!("beat-{tag}{name}-{n}");
+            // The covers first.
+            let cover = w.desk().v.player_art.expand(14.);
+            ready_to_join(&mut w).await;
+            let old = w.desk().audio.now_playing.clone().unwrap();
+            w.desk().skip(1);
+            until(&mut w, "it waits", joins).await;
+            let j = w.desk().audio.joining.clone().unwrap();
+            assert!(j.until - j.since <= Duration::from_millis(1_160), "{tag}: {:?}", j.until - j.since);
+            assert_eq!(w.desk().audio.now_playing.as_ref().unwrap().uri, old.uri, "{tag}: the old one plays on");
+            assert_eq!(w.desk().audio.upcoming[0].track.uri, j.track.uri, "{tag}");
+            assert!(live_strip(&mut w, &shot("covers"), cover, 1_700).await > 4, "{tag}: the cover just jumps");
+            until(&mut w, "it is there", |d| d.audio.context_index == 2 && !joins(d)).await;
+            assert_eq!(w.desk().audio.now_playing.as_ref().unwrap().uri, j.track.uri, "{tag}");
+            w.frames(60);
+
+            // The ring, with a press on the button.
+            let ring = w.node("Next").expect("a button").rect.expand(12.);
+            ready_to_join(&mut w).await;
+            w.click("Next");
+            until(&mut w, "it waits", joins).await;
+            w.at(Vec2::ZERO);
+            assert!(live_strip(&mut w, &shot("ring"), ring, 1_700).await > 8, "{tag}: no ring");
+            until(&mut w, "it is there", |d| d.audio.context_index == 3).await;
+            w.frames(60);
+
+            // A second press skips at once.
+            ready_to_join(&mut w).await;
+            w.desk().skip(1);
+            until(&mut w, "it waits", joins).await;
+            w.save(&shot("waits"));
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            w.desk().skip(1);
+            until(&mut w, "the second press", |d| !joins(d) && d.audio.context_index == 4).await;
+
+            // Previous calls it off.
+            ready_to_join(&mut w).await;
+            let song = w.desk().audio.now_playing.clone().unwrap();
+            w.desk().skip(1);
+            until(&mut w, "it waits", joins).await;
+            w.desk().skip(-1);
+            until(&mut w, "it is called off", |d| !joins(d)).await;
+            live_strip(&mut w, &shot("off"), if name.is_empty() { cover } else { ring }, 1_150).await;
+            w.wait().await;
+            assert_eq!(w.desk().audio.now_playing.as_ref().unwrap().uri, song.uri, "{tag}");
+
+            // In a pause there is no beat to wait for.
+            ready_to_join(&mut w).await;
+            w.tap(Key::Space);
+            until(&mut w, "a pause", |d| d.audio.paused).await;
+            w.desk().skip(1);
+            until(&mut w, "it is there", |d| d.audio.context_index == 5).await;
+            assert!(!joins(w.desk()), "{tag}");
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// A double click and a song that is dropped on the player come in at the next bar too, and only if the listener
+/// wants that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_that_is_picked_comes_in_on_the_beat() {
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, false).await;
+        w.play("water", 1, 30_000, false).await;
+        let shot = |n: &str| format!("beat-{tag}-{n}");
+        let start = w.desk().audio.now_playing.clone().unwrap().title;
+        let mut others = songs.into_iter().filter(|s| *s != start).take(6);
+        // On a busy computer the bar can be there before the second press.
+        let (playing, picked) = loop {
+            ready_to_join(&mut w).await;
+            let playing = w.desk().audio.now_playing.clone().unwrap().title;
+            let title = others.next().expect("never: it waits");
+            // Between its name and the link to its record.
+            let row = song_row(&w, &title);
+            let at = vec2(row.left() + row.width() * 0.4, row.center().y);
+            w.press(at);
+            w.press(at);
+            until(&mut w, "it is asked for", |d| joins(d) || d.audio.now_playing.as_ref().is_some_and(|t| t.title == title)).await;
+            if joins(w.desk()) {
+                break (playing, title);
+            }
+        };
+        assert_eq!(w.desk().audio.now_playing.as_ref().unwrap().title, playing, "{tag}: the old one plays on");
+        assert!(w.desk().audio.is_playing(), "{tag}");
+        w.save(&shot("double-click"));
+        until(&mut w, "the song of the row", |d| d.audio.now_playing.as_ref().is_some_and(|t| t.title == picked) && d.audio.is_playing()).await;
+
+        let title = others.next().unwrap();
+        let from = w.top(&title);
+        let bar = w.desk().v.player_bar;
+        carry(&mut w, from, bar.center());
+        ready_to_join(&mut w).await;
+        w.events(&[E::PointerUp]);
+        until(&mut w, "it waits", joins).await;
+        w.save(&shot("dropped"));
+        until(&mut w, "the song that was dropped", |d| d.audio.now_playing.as_ref().is_some_and(|t| t.title == title) && d.audio.is_playing()).await;
+
+        // The whole window, where the background goes along.
+        ready_to_join(&mut w).await;
+        w.desk().v.expanded = true;
+        w.frames(90);
+        w.wait().await;
+        w.desk().skip(1);
+        until(&mut w, "it waits", joins).await;
+        let s = w.host.ctx.screen;
+        live_strip(&mut w, &shot("large"), s, 1_700).await;
+        until(&mut w, "it is there", |d| !joins(d)).await;
+        w.desk().v.expanded = false;
+        w.frames(90);
+
+        w.go(Route::Settings).await;
+        w.desk().v.settings_query = "on the beat".into();
+        w.wait().await;
+        w.save(&shot("setting"));
+        w.click("Change songs on the beat");
+        assert!(w.desk().extra.skips_at_once, "{tag}");
+        until(&mut w, "no beats", |d| !d.may_wait()).await;
+        // With the keyboard, where it stands among the others.
+        w.desk().v.settings_query.clear();
+        w.wait().await;
+        let id = w.host.ctx.access_nodes().iter().find(|n| n.label == "Change songs on the beat").expect("a switch").id;
+        w.host.ctx.set_focus(Some(id));
+        w.wait().await;
+        w.save(&shot("setting-off"));
+        tokio::time::sleep(Duration::from_millis(1_600)).await;
+        let index = w.desk().audio.context_index;
+        w.desk().skip(1);
+        let start = Instant::now();
+        until(&mut w, "it changes as before", |d| d.audio.context_index != index).await;
+        assert!(start.elapsed() < Duration::from_millis(900), "{tag}: {:?}", start.elapsed());
+        w.tap(Key::Enter);
+        assert!(!w.desk().extra.skips_at_once, "{tag}: with the keyboard");
+    }
+    css::set_skin(Skin::Glass);
+}

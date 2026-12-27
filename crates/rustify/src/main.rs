@@ -58,6 +58,7 @@ mod motion;
 mod native;
 mod notices;
 mod offline;
+mod on_beat;
 mod orders;
 mod past;
 mod pace;
@@ -553,6 +554,7 @@ impl App for Rustify {
             d.local = a.clone();
             d.mix_tick();
             d.follow_rest();
+            d.follow_beats();
             if let Some(media) = &mut d.media {
                 d.v.media_error = media.sync(&a).is_err();
             }
@@ -628,7 +630,8 @@ impl App for Rustify {
             d.count_listening();
             d.tell_song();
             d.mix_tick();
-            d.follow_rest()
+            d.follow_rest();
+            d.follow_beats()
         }
     }
     fn closed(&mut self) {

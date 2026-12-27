@@ -178,6 +178,8 @@ pub struct Starts {
     at: Instant,
     /// Where in the song it begins.
     ms: u64,
+    /// It may wait for the next bar of what plays, which is on until then.
+    may_wait: bool,
 }
 impl Starts {
     /// After this the player is believed, whatever it says.
@@ -188,7 +190,8 @@ impl Starts {
         let begun = now.playback_generation != self.generation
             && now.context_uri == self.uri
             && now.now_playing.as_ref().is_some_and(|t| t.uri == self.track.uri);
-        begun || now.error_serial != self.errors || waited > Self::LIMIT
+        let waits = now.joining.as_ref().is_some_and(|j| j.track.uri == self.track.uri);
+        begun || waits || now.error_serial != self.errors || waited > Self::LIMIT
     }
     /// `now` with it on.
     fn over(&self, now: &PlayerState) -> PlayerState {
@@ -214,7 +217,7 @@ impl Starts {
 #[test]
 fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
     let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
-    let starts = Starts { track: track("b"), label: "List".into(), uri: "list".into(), generation: 4, errors: 1, at: Instant::now(), ms: 0 };
+    let starts = Starts { track: track("b"), label: "List".into(), uri: "list".into(), generation: 4, errors: 1, at: Instant::now(), ms: 0, may_wait: false };
     let old = PlayerState { now_playing: Some(track("a")), paused: true, playback_generation: 4, error_serial: 1, ..Default::default() };
     let soon = Duration::from_millis(100);
     assert!(!old.is_on() && !starts.is_over(&old, soon));
@@ -1641,7 +1644,8 @@ impl Desk {
     }
     /// `state`, or what it will be as soon as the player begins with what was asked for.
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
-        self.v.starts.as_ref().map_or(state.clone(), |s| Arc::new(s.over(&state)))
+        let starts = self.v.starts.as_ref().filter(|s| !s.may_wait || s.at.elapsed() > on_beat::ANSWERS);
+        starts.map_or(state.clone(), |s| Arc::new(s.over(&state)))
     }
     pub fn expect_start(&mut self, label: &str, uri: &str, track: &Track, ms: u64) {
         let now = self.player.snapshot();
@@ -1653,6 +1657,7 @@ impl Desk {
             errors: now.error_serial,
             at: Instant::now(),
             ms,
+            may_wait: ms == 0 && self.may_wait(),
         })
     }
     pub fn start(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize) {
@@ -1970,6 +1975,7 @@ impl Desk {
         self.local = local.clone();
         self.mix_tick();
         self.follow_rest();
+        self.follow_beats();
         if self.v.starts.as_ref().is_some_and(|s| s.is_over(&local, s.at.elapsed())) {
             self.v.starts = None
         }
@@ -2031,6 +2037,7 @@ impl Desk {
         self.follow_queue(ctx);
         self.follow_past(ctx);
         self.follow_again(ctx);
+        self.follow_joining(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);

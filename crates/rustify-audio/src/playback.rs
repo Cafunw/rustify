@@ -385,6 +385,8 @@ struct Next {
     wait_for_input: bool,
     /// Keep both clocks advancing while "No transition" is still a draft.
     bypassed: bool,
+    /// The echo already keeps what comes before.
+    heard: bool,
 }
 
 /// What the callback plays.
@@ -455,7 +457,7 @@ impl Mix {
                 // After a seek to somewhere behind it, the chance is gone.
                 if next.at > 0 || (0. ..2.).contains(&past) && n.is_ready() {
                     if next.at == 0 {
-                        blender.begin();
+                        blender.begin(next.heard);
                     }
                     let before = next.at;
                     for frame in out.chunks_exact_mut(channels).take((next.length - before) as usize) {
@@ -508,6 +510,9 @@ impl Mix {
                 break;
             }
             q.even_out(&mut out[..got], channels);
+            if let Some(next) = self.next.as_mut().filter(|next| next.blend.tail) {
+                blender.hear(&out[..got], channels, !std::mem::replace(&mut next.heard, true))
+            }
             done += got;
         }
         done
@@ -1383,7 +1388,7 @@ impl Player {
         // slow tempos can be requested later without reserving 35s for every pair.
         let reserve = (u64::from(s.out_rate) * 16).max(frames(u64::from(blend.loop_ms)) + 1);
         let phrase = Phrase::new(s.out_rate, channels, length.min(reserve));
-        let next = Next { song: song.clone(), blend, leave: frames(blend.leave_ms), length, at: 0, wait_for_input: false, bypassed: false };
+        let next = Next { song: song.clone(), blend, leave: frames(blend.leave_ms), length, at: 0, wait_for_input: false, bypassed: false, heard: false };
         let Ok(mut mix) = s.shared.mix.lock() else { return false };
         if mix.is_mixing() {
             return false;
@@ -2292,7 +2297,7 @@ mod blends {
         out
     }
     fn next(song: Arc<Song>, blend: Blend) -> Next {
-        Next { song, blend, leave: 44_100, length: 22_050, at: 0, wait_for_input: false, bypassed: false }
+        Next { song, blend, leave: 44_100, length: 22_050, at: 0, wait_for_input: false, bypassed: false, heard: false }
     }
 
     #[test]
@@ -2325,6 +2330,26 @@ mod blends {
             assert!(mix.position().abs_diff(22_050 + played + RATE as u64 * 225 / 1000) <= 1);
             wait("the old song to be freed", || old.strong_count() == 0);
         }
+    }
+
+    #[test]
+    fn of_a_song_that_is_cut_off_only_the_echo_of_its_last_beat_rings_out() {
+        // The last fifth of a second is loud, and the song would go on.
+        let first = start(wav(RATE, 1, (0..RATE * 3).map(|n| if n >= 35_280 { 0.4 } else { 0.1 })), None);
+        let second = start(wav(RATE, 1, (0..RATE * 3).map(|_| 0.)), Some(Tempo::normal(0)));
+        let mut mix = Mix::new(first, 1);
+        let mut blender = Blender::new(RATE, 1);
+        // Of an echo that sounded before nothing is left.
+        blender.hear(&[1.; 30_000], 1, true);
+        let tail = Blend { tail: true, echo_ms: 400, echo_amount: 0.5, echo_feedback: 0.5, ..blend(VolumeBlend::Smooth) };
+        mix.next = Some(Next { length: 66_150, ..next(second, tail) });
+        let out = play(&mut mix, &mut blender, 44_100 + 66_150);
+        let at = |ms: usize| out[44_100 + ms * 441 / 10];
+        assert!((out[44_099] - 0.4).abs() < 1e-3 && mix.handovers == 1);
+        for (ms, level) in [(100, 0.05), (300, 0.2), (500, 0.025), (700, 0.1), (900, 0.0125), (1100, 0.05)] {
+            assert!((at(ms) - level).abs() < 1e-3, "{} after {ms} ms", at(ms))
+        }
+        assert!(at(1499).abs() < 1e-3, "and it is gone at the end");
     }
 
     #[test]

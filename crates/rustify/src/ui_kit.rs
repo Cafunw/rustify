@@ -1646,7 +1646,7 @@ fn swap_fade(age: f64) -> (f32, f32) {
     (((1.5 - t) * 2.).clamp(0., 1.) as f32, t.clamp(0., 1.) as f32)
 }
 /// The part of a picture that fills a cover.
-fn fill_uv(aspect: f32, a: Rect) -> Rect {
+pub fn fill_uv(aspect: f32, a: Rect) -> Rect {
     let (aspect, target) = (aspect.max(0.01), (a.width() / a.height().max(1.)).max(0.01));
     if aspect > target {
         let w = target / aspect;

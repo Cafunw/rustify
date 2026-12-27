@@ -2071,6 +2071,7 @@ impl Desk {
         }
         self.unplugged_setting(ui);
         self.line_start_setting(ui);
+        self.on_beat_setting(ui);
         self.awake_setting(ui);
         let labels: Vec<&str> = AudioQuality::ALL.iter().map(|q| tr(q.label())).collect();
         if let Some(b) = self.setting(ui, tr("Streaming quality")) {

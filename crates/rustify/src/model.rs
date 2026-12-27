@@ -874,6 +874,8 @@ pub struct Extras {
     pub no_places: bool,
     /// A song that was paused for long goes on where it was, not from the start of its line.
     pub goes_on_exactly: bool,
+    /// A song that is asked for does not wait for the next bar.
+    pub skips_at_once: bool,
     /// The computer may go to sleep while music plays.
     pub may_sleep: bool,
     /// What moves with the music.
@@ -1204,6 +1206,7 @@ pub struct View {
     /// Queues that played before this one.
     pub earlier: past::Earlier,
     pub line_start: line_start::LineStart,
+    pub on_beat: on_beat::OnBeat,
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,

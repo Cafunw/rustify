@@ -1907,6 +1907,9 @@ impl Desk {
                 self.toggle()
             }
         }
+        if let Some(ring) = self.next_ring(ui.ctx).filter(|_| !speech) {
+            ring.draw(ui, at[3], sizes[1] + 12.)
+        }
         if !speech && glyph(ui, "next", at[3], sizes[1], Icon::Forward, tr("Next"), rest, false).clicked() {
             self.skip(1)
         }
@@ -2455,7 +2458,10 @@ impl Desk {
         let face = Rect { min: vec2(far.left(), if t < 1. { s.top() } else { far.top() }), max: far.max };
         ctx.painter(layer, far).gradient(face, 0., color.lerp(Color::BLACK, 0.3), color.lerp(Color::BLACK, 0.72), vec2(0.3, 1.));
         if let Some(song) = &song {
-            self.haze_on(ctx, layer, face, &song.art, 1., self.audio.is_playing())
+            self.haze_on(ctx, layer, face, &song.art, 1., self.audio.is_playing());
+            if let Some((next, there)) = self.dissolves(ctx) {
+                self.haze_on(ctx, layer, face, &next.art, there, false)
+            }
         }
         Ui::new(ctx, layer, id, s).in_rect("all", s, |ui| {
             let a = ui.available();

@@ -265,16 +265,24 @@ impl Walk {
     /// What is seen in this place, in every `step`th of so many frames, one next to the other. Returns
     /// how many of the pictures differ from the one before.
     fn strip(&mut self, name: &str, at: Rect, frames: usize, step: usize) -> usize {
-        let k = self.size.0 as f32 / self.host.ctx.screen.width();
-        let (x, y, w, h) = ((at.left() * k) as u32, (at.top() * k) as u32, (at.width() * k) as u32, (at.height() * k) as u32);
         let mut all: Vec<image::RgbaImage> = Vec::new();
         for n in 0..frames {
             self.frames(1);
             if n % step == 0 {
-                let image = image::RgbaImage::from_raw(self.size.0, self.size.1, self.host.pixels()).expect("a full frame");
-                all.push(image::imageops::crop_imm(&image, x, y, w, h).to_image());
+                all.push(self.part(at))
             }
         }
+        self.save_strip(name, &all)
+    }
+    fn part(&mut self, at: Rect) -> image::RgbaImage {
+        let k = self.size.0 as f32 / self.host.ctx.screen.width();
+        let (x, y, w, h) = ((at.left() * k) as u32, (at.top() * k) as u32, (at.width() * k) as u32, (at.height() * k) as u32);
+        let image = image::RgbaImage::from_raw(self.size.0, self.size.1, self.host.pixels()).expect("a full frame");
+        image::imageops::crop_imm(&image, x, y, w, h).to_image()
+    }
+    /// The pictures of one place side by side. Returns how many of them are different from the one before.
+    fn save_strip(&self, name: &str, all: &[image::RgbaImage]) -> usize {
+        let (w, h) = all[0].dimensions();
         let row = 12;
         let mut out = image::RgbaImage::new((w + 4) * row, (h + 4) * (all.len() as u32).div_ceil(row));
         for (n, i) in all.iter().enumerate() {
