@@ -401,6 +401,10 @@ fn iso(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
     format!("{y:04}-{m:02}-{d:02}")
 }
+/// The day of today where the listener is.
+pub fn today() -> String {
+    iso(day_of(session::now_ms() / 1000))
+}
 /// The surface of a part of the page.
 fn card(ui: &mut Ui, a: Rect) {
     let (color, round) = match css::skin() {

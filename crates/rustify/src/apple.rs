@@ -2363,6 +2363,7 @@ impl Desk {
         let Some(t) = self.audio.now_playing.clone() else { return };
         let head = row(ui, 32.);
         text(ui, sub(head, 4., 2., head.width() - 8., 26.), tr("Now playing"), 13., Weight::Semibold, MUTED);
+        self.queue_tools(ui, sub(head, 0., 0., head.width() - 4., 28.));
         let b = row(ui, 48.);
         ui.space(8.);
         let (r, h) = hit(ui, LIST, b, item_title(&t.uri, &t.title));

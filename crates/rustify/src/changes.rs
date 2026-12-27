@@ -547,10 +547,14 @@ impl Desk {
         let j = self.jobs.clone();
         #[cfg(feature = "lab")]
         if self.v.edits_are_saved {
-            return j.send(Event::Changed(Ok(None)));
+            // A new playlist has an address only where something is done with it.
+            let new = self.v.create_add_track.is_some().then(|| "spotify:playlist:saved".to_owned());
+            return j.send(Event::Changed(Ok(new.filter(|_| matches!(c, Create(_, false))))));
         }
+        // Many songs are sent in many requests.
+        let patience = 40 + if let Add(_, ts) = &c { ts.len() as u64 / 50 } else { 0 };
         tokio::spawn(async move {
-            let result = match tokio::time::timeout(Duration::from_secs(40), c.apply(&j)).await {
+            let result = match tokio::time::timeout(Duration::from_secs(patience), c.apply(&j)).await {
                 Ok(Ok(new)) => Ok(new),
                 _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
             };

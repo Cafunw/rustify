@@ -1144,6 +1144,8 @@ pub struct View {
     pub local_filter: String,
     pub meter: stats::Meter,
     pub fresh: fresh::Record,
+    /// The queue that becomes a playlist.
+    pub queue_saving: Option<queue::Saving>,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

@@ -51,6 +51,7 @@ mod pages;
 mod picking;
 mod playback;
 mod proxy;
+mod queue;
 mod repeats;
 mod session;
 mod shows;

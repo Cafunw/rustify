@@ -128,3 +128,64 @@ async fn songs_of_the_last_days_are_avoided() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// A song that lies on this computer.
+fn from_disk() -> Track {
+    Track { uri: "spotify:local:Nobody::From+a+disc:180".into(), title: "From a disc".into(), artist_names: "Nobody".into(), duration_ms: 180_000, playable: true, ..Default::default() }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_queue_becomes_a_playlist() {
+    const SAVE: &str = "Save queue as a playlist";
+    for (skin, tag) in skins() {
+        for (size, name) in [(NORMAL, "wide"), (SMALL, "small")] {
+            let (mut w, _) = kitchen(skin, size, true).await;
+            let shot = |s: &str| format!("92-save-{tag}-{name}-{s}");
+            // Without a queue there is nothing to save.
+            let one = w.desk().audio.now_playing.clone().expect("a song");
+            w.desk().player.set_autoplay(false);
+            w.desk().v.pane = Pane::Queue;
+            w.wait().await;
+            w.save(&shot("queue"));
+            // More than the panel shows, and a file among them that Spotify does not have.
+            let road = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+                Some(Page::List(l)) => l.tracks.clone(),
+                _ => panic!("no list"),
+            };
+            for t in road.iter().cycle().take(80) {
+                w.desk().player.add_to_queue(t.clone())
+            }
+            w.desk().player.play_next(from_disk());
+            w.wait().await;
+            w.click(SAVE);
+            for _ in 0..30 {
+                w.frames(1);
+                if w.desk().v.menu.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            w.frames(3);
+            w.save(&shot("opens"));
+            w.wait().await;
+            w.save(&shot("name"));
+            let songs = w.desk().v.create_add_track.clone().expect("songs");
+            assert_eq!(songs[0].uri, one.uri, "{tag}: the song that plays is the first");
+            assert_eq!(songs[1].uri, road[0].uri, "{tag}");
+            assert!(songs.len() > 80 && songs.iter().all(|t| t.uri != from_disk().uri), "{tag}: {}", songs.len());
+            // The first letter takes the place of the name that was suggested.
+            w.text("Evening");
+            w.frames(2);
+            assert!(matches!(&w.desk().v.menu, Some(menus::Menu::Edit { name, .. }) if name == "Evening"), "{tag}: {:?}", w.host.ctx.access_nodes().iter().map(|n| n.label.clone()).collect::<Vec<_>>());
+            w.click("Create");
+            w.frames(20);
+            w.save(&shot("saved"));
+            assert!(w.desk().v.create_add_track.is_none() && w.desk().v.menu.is_none(), "{tag}");
+            assert!(undo_button(&w).is_some(), "{tag}: the songs are in it");
+            // What plays goes on as it was.
+            assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.uri.clone()), Some(one.uri));
+        }
+    }
+    css::set_skin(Skin::Glass);
+}

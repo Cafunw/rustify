@@ -141,6 +141,9 @@ pub struct PlayerState {
     pub audio_backend: &'static str,
     pub dj_level: f32,
     pub upcoming: Arc<Vec<UpcomingItem>>,
+    /// How long everything lasts that comes after this song, in ms. `None` where there is no end, or where
+    /// the length of a song is not known.
+    pub upcoming_ms: Option<u64>,
 }
 
 impl Default for PlayerState {
@@ -180,6 +183,7 @@ impl Default for PlayerState {
             audio_backend: "",
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
+            upcoming_ms: None,
         }
     }
 }
@@ -277,6 +281,8 @@ pub enum PlayerCommand {
     PlayUpcoming(usize),
     /// Moves a track within the user queue, context order or autoplay tail.
     MoveUpcoming { from: usize, to: usize },
+    /// Asks for the song that plays and all that come after it, also those that the snapshot has no room for.
+    WholeQueue(Sender<Vec<Track>>),
     /// Puts tracks in front of the item at this index of the `upcoming` snapshot.
     InsertUpcoming { at: usize, tracks: Vec<Track> },
     AppendDj { revision: u64, tracks: Vec<Track> },
@@ -893,6 +899,49 @@ impl QueueModel {
         self.up_next.insert(0, track);
     }
 
+    /// The places of the context that did not have their turn yet, in the order they are played in.
+    fn rest_of_round(&self) -> impl Iterator<Item = usize> + '_ {
+        let len = self.context_tracks.len();
+        let shuffled = self.shuffle && self.shuffle_order.len() == len;
+        let order = if shuffled { &self.shuffle_order[(self.shuffle_pos + 1).min(len)..] } else { &[] };
+        let list = if shuffled { 0..0 } else { (self.context_index + 1).min(len)..len };
+        order.iter().copied().chain(list).filter(move |i| *i < len)
+    }
+
+    /// Everything that comes, once: a context that repeats has its songs in here only as far as this round goes.
+    fn to_come(&self) -> impl Iterator<Item = &Track> + '_ {
+        let context = self.rest_of_round().map(|i| &self.context_tracks[i]);
+        let similar = self.autoplay_tracks.iter().skip(self.autoplay_next);
+        let all = self.up_next.iter().chain(context).chain(similar);
+        all.filter(|t| !self.is_blocked(t) && !(self.skip_dj_speech && t.narration.is_some()))
+    }
+
+    /// How long that lasts after the song that plays, which is `now`. A podcast goes at `pace`.
+    fn length(&self, now: Option<&Track>, pace: f32) -> Option<u64> {
+        if self.repeat != RepeatMode::Off || self.before_dj.is_some() {
+            return None;
+        }
+        let mixes = self.auto_advance && !self.blends.is_empty() && self.context_uri == self.mix_context;
+        let mut sum = 0u64;
+        // The length of the song that plays is cut where the next one takes over. That is known for it already.
+        let mut last = now.map(|t| (&t.uri, 0u64));
+        for t in self.to_come().filter(|t| t.is_playable()) {
+            if t.duration_ms == 0 {
+                return None;
+            }
+            let mut ms = t.duration_ms;
+            if let Some((uri, full)) = last.filter(|_| mixes) {
+                if let Some(blend) = self.blends.get(&(uri.clone(), t.uri.clone())) {
+                    sum = sum.saturating_sub(full.saturating_sub(blend.leave_ms));
+                    ms = ms.saturating_sub(blend.enter_ms)
+                }
+            }
+            sum += if is_speech(t) { (ms as f64 / pace as f64) as u64 } else { ms };
+            last = Some((&t.uri, t.duration_ms))
+        }
+        Some(sum)
+    }
+
     /// Upcoming list: user queue first, then context order (respecting shuffle
     /// and repeat-context wrapping).
     pub fn upcoming(&self, limit: usize) -> Vec<UpcomingItem> {
@@ -1504,6 +1553,7 @@ impl Engine {
         self.state.repeat = self.queue.repeat;
         self.state.auto_advance = self.queue.auto_advance;
         self.state.upcoming = Arc::new(self.queue.upcoming(64));
+        self.state.upcoming_ms = self.queue.length(self.state.now_playing.as_ref(), self.state.pace);
         self.refresh_duration();
     }
 
@@ -2246,6 +2296,7 @@ impl Engine {
                 if let Some(player) = self.player.as_ref().filter(|_| self.state.now_playing.as_ref().is_some_and(is_speech)) {
                     player.set_pace(self.state.pace);
                 }
+                self.sync_queue_state();
                 self.publish();
             }
             PlayerCommand::SetOutput(id) => {
@@ -2266,14 +2317,15 @@ impl Engine {
                 blends.values_mut().filter(|b| b.speed.is_nan()).for_each(|b| b.speed = 1.);
                 self.queue.mix_context = context_uri;
                 self.queue.blends = blends;
-                if self.refresh_duration() {
+                let left = self.queue.length(self.state.now_playing.as_ref(), self.state.pace);
+                let other = std::mem::replace(&mut self.state.upcoming_ms, left) != left;
+                if self.refresh_duration() | other {
                     self.publish();
                 }
             }
             PlayerCommand::SetAutoAdvance(on) => {
                 self.queue.auto_advance = on;
-                self.state.auto_advance = on;
-                self.refresh_duration();
+                self.sync_queue_state();
                 self.publish();
             }
             PlayerCommand::SetAutoplay(on) => {
@@ -2358,6 +2410,10 @@ impl Engine {
                     self.sync_queue_state();
                     self.publish();
                 }
+            }
+            PlayerCommand::WholeQueue(reply) => {
+                let now = self.state.now_playing.iter().chain(self.queue.to_come());
+                _ = reply.send(now.filter(|t| t.narration.is_none()).cloned().collect())
             }
             PlayerCommand::InsertUpcoming { at, tracks } => {
                 if self.queue.insert_upcoming(at, tracks) {

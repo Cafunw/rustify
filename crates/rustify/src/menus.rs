@@ -1738,6 +1738,10 @@ impl Desk {
                         if self.v.menu_focus {
                             ui.ctx.set_focus(Some(r.id));
                             self.v.menu_focus = false;
+                            // A name that was made up goes away with the first letter of a better one.
+                            if create && !name.is_empty() {
+                                rust_glass::widgets::text_edit::select_all(ui.ctx, r.id)
+                            }
                         }
                         if !*folder && !create {
                             ui.add(
