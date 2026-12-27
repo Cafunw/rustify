@@ -60,7 +60,7 @@ impl Desk {
     }
     /// What the music sounds like elsewhere is not up to this program.
     pub fn can_go_away(&self) -> bool {
-        self.remote_target().is_none()
+        !self.plays_elsewhere()
     }
     /// The name of the place, once it is not here.
     pub fn away_place(&self) -> Option<&'static str> {

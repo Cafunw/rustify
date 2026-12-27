@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
 /// What DeepL takes at once: this many texts, and a body of 128 KiB.
@@ -181,11 +181,16 @@ fn client() -> Result<reqwest::Client, Trouble> {
     crate::proxy::client_builder().user_agent(concat!("Rustify/", env!("CARGO_PKG_VERSION"))).build().map_err(|_| Trouble::Other)
 }
 
-async fn from_deepl(server: &str, key: &str, lines: &[&str], language: &str) -> Result<Translation, Trouble> {
+/// What came of a song before something went wrong, by its file. Its letters are counted, so nobody asks for it again.
+static HALF: Mutex<Option<(PathBuf, Told)>> = Mutex::new(None);
+/// By the line. One that needs no translation has an empty one.
+type Told = HashMap<String, String>;
+
+async fn from_deepl(server: &str, key: &str, lines: &[&str], language: &str, told: &mut Told) -> Result<Translation, Trouble> {
     let client = client()?;
     let song = lines.join("\n");
-    let mut told: HashMap<&str, String> = HashMap::new();
-    for part in parts(lines) {
+    let left: Vec<&str> = lines.iter().copied().filter(|l| !told.contains_key(l.trim())).collect();
+    for part in parts(&left) {
         let body = json!({"text": part, "target_lang": target(language), "context": beginning(&song, CONTEXT), "split_sentences": "0"});
         let answer = ask(&client, server, key, "/v2/translate", Some(&body)).await?;
         let texts = answer["translations"].as_array().filter(|t| t.len() == part.len()).ok_or(Trouble::Other)?;
@@ -193,9 +198,8 @@ async fn from_deepl(server: &str, key: &str, lines: &[&str], language: &str) -> 
             let from = t["detected_source_language"].as_str().unwrap_or_default();
             let text = t["text"].as_str().ok_or(Trouble::Other)?.trim();
             // Nobody needs "La la la" twice, or a line that was in this language already.
-            if !same_language(from, language) && plain(text) != plain(line) {
-                told.insert(line, text.to_owned());
-            }
+            let new = !same_language(from, language) && plain(text) != plain(line);
+            told.insert(line.to_owned(), if new { text.to_owned() } else { String::new() });
         }
     }
     let lines = lines.iter().map(|l| told.get(l.trim()).cloned().unwrap_or_default()).collect();
@@ -254,9 +258,15 @@ pub async fn translate(lines: &[&str], language: &str) -> Result<Translation, Tr
     if key.is_empty() {
         return Err(Trouble::Key);
     }
-    let t = from_deepl(server(&key), &key, lines, language).await?;
-    keep(&path, &t);
-    Ok(t)
+    let half = || HALF.lock().unwrap_or_else(|e| e.into_inner());
+    let mut told = half().take_if(|h| h.0 == path).map(|h| h.1).unwrap_or_default();
+    let t = from_deepl(server(&key), &key, lines, language, &mut told).await;
+    match &t {
+        Ok(t) => keep(&path, t),
+        Err(_) if !told.is_empty() => *half() = Some((path, told)),
+        Err(_) => (),
+    }
+    t
 }
 
 pub fn clear() -> std::io::Result<()> {
@@ -317,7 +327,7 @@ mod tests {
     async fn every_text_is_sent_once_and_comes_back_to_all_of_its_lines() {
         let (url, served) = deepl(vec![(429, String::new()), (200, said(&[("EN", "Su yolu uzun"), ("EN", "La, la la!"), ("TR", "Merhaba")]))]);
         let lines = ["A long way down", "", "La la la", " A long way down ", "♪", "Merhaba"];
-        let t = from_deepl(&url, "secret:fx", &lines, "tr").await.unwrap();
+        let t = from_deepl(&url, "secret:fx", &lines, "tr", &mut Told::new()).await.unwrap();
         assert_eq!(t.lines, ["Su yolu uzun", "", "", "Su yolu uzun", "", ""], "nothing for what stays the same or is Turkish already");
         assert_eq!(t.language, "tr");
         let asked = served.join().unwrap();
@@ -328,13 +338,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_was_translated_is_not_asked_for_again() {
+        let lines: Vec<String> = (0..60).map(|n| format!("Line {n}")).collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let back = |n: std::ops::Range<usize>| (200, said(&n.map(|_| ("EN", "Zeile")).collect::<Vec<_>>()));
+        let (url, served) = deepl(vec![back(0..50), (500, String::new()), back(50..60)]);
+        let mut told = Told::new();
+        assert_eq!(from_deepl(&url, "key", &lines, "de", &mut told).await.err(), Some(Trouble::Other));
+        assert_eq!(told.len(), 50);
+        let t = from_deepl(&url, "key", &lines, "de", &mut told).await.unwrap();
+        assert!(t.lines.len() == 60 && t.lines.iter().all(|l| l == "Zeile"));
+        let last: Value = serde_json::from_str(served.join().unwrap()[2].split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!((last["text"].as_array().unwrap().len(), last["text"][0].as_str()), (10, Some("Line 50")));
+    }
+
+    #[tokio::test]
     async fn what_goes_wrong_has_a_name() {
         for (status, body, wrong) in [(403, "", Trouble::Key), (456, "", Trouble::Spent), (400, "", Trouble::Language), (500, "", Trouble::Other), (200, "no json", Trouble::Other), (200, "{\"translations\":[]}", Trouble::Other)] {
             let (url, _served) = deepl(vec![(status, body.into())]);
-            assert_eq!(from_deepl(&url, "key", &["One"], "de").await.err(), Some(wrong), "{status}");
+            assert_eq!(from_deepl(&url, "key", &["One"], "de", &mut Told::new()).await.err(), Some(wrong), "{status}");
         }
-        assert_eq!(from_deepl("http://127.0.0.1:9", "key", &["One"], "de").await.err(), Some(Trouble::Other), "offline");
-        assert_eq!(from_deepl("http://127.0.0.1:9", "key", &["", "♪"], "de").await.unwrap().lines, ["", ""], "nothing to ask for");
+        assert_eq!(from_deepl("http://127.0.0.1:9", "key", &["One"], "de", &mut Told::new()).await.err(), Some(Trouble::Other), "offline");
+        assert_eq!(from_deepl("http://127.0.0.1:9", "key", &["", "♪"], "de", &mut Told::new()).await.unwrap().lines, ["", ""], "nothing to ask for");
         let (url, served) = deepl(vec![(200, "{\"character_count\":1200,\"character_limit\":500000}".into())]);
         assert_eq!(usage_at(&url, "key").await, Ok(Usage { used: 1200, most: 500_000 }));
         assert!(served.join().unwrap()[0].starts_with("GET /v2/usage "));

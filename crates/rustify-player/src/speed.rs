@@ -31,6 +31,8 @@ impl Engine {
     fn pace_of(&self, track: &Track) -> (f32, Way) {
         let Speed { speed, keep } = self.state.song_speed;
         match () {
+            // A speaker in the network has the whole file, and plays it as it is.
+            _ if self.is_away() => (1., Way::Record),
             _ if is_speech(track) => (self.state.pace, Way::Speech),
             _ if track.narration.is_some() => (1., Way::Record),
             _ => (speed, if keep { Way::Music } else { Way::Record }),
@@ -59,7 +61,7 @@ impl Engine {
             return;
         }
         self.state.song_speed = to;
-        self.queue.speed = to.speed;
+        self.queue.speed = if self.is_away() { 1. } else { to.speed };
         if to.speed != 1. {
             // What waits for its bar would come in at its own speed.
             self.join_at_once();

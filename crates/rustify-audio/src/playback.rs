@@ -1842,23 +1842,25 @@ impl Player {
         }
     }
 
-    /// Goes on with these jumps inside the song that is heard, in their order. A seek forgets them.
-    pub fn set_leaps(&self, leaps: &[Leap]) {
+    /// Goes on with these jumps inside the song that is heard, in their order. A seek forgets them. `false` while
+    /// two songs sound together, which keep each other's time.
+    pub fn set_leaps(&self, leaps: &[Leap]) -> bool {
         self.leaps(leaps, false)
     }
-    pub fn add_leaps(&self, leaps: &[Leap]) {
+    pub fn add_leaps(&self, leaps: &[Leap]) -> bool {
         self.leaps(leaps, true)
     }
-    fn leaps(&self, leaps: &[Leap], more: bool) {
-        let PlayerInner::Stream(s) = &self.inner else { return };
-        let Ok(mix) = s.shared.mix.lock() else { return };
-        // Two songs that sound together keep each other's time.
+    fn leaps(&self, leaps: &[Leap], more: bool) -> bool {
+        let PlayerInner::Stream(s) = &self.inner else { return true };
+        let Ok(mix) = s.shared.mix.lock() else { return true };
         if mix.is_mixing() {
-            return;
+            return false;
         }
-        let Ok(mut q) = mix.song.queue.lock() else { return };
-        q.set_leaps(leaps, more);
-        mix.song.wake.notify_one()
+        if let Ok(mut q) = mix.song.queue.lock() {
+            q.set_leaps(leaps, more);
+            mix.song.wake.notify_one()
+        }
+        true
     }
     /// How many of them were played.
     pub fn leaps_taken(&self) -> usize {

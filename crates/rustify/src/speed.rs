@@ -98,7 +98,7 @@ impl Desk {
     }
     /// A song plays on this computer. Podcasts have a speed of their own, and another device has its own as well.
     pub fn has_speed(&self) -> bool {
-        self.remote_target().is_none() && self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none() && !rustify_player::is_speech(t))
+        !self.plays_elsewhere() && self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none() && !rustify_player::is_speech(t))
     }
     /// How fast songs go, if that is not as they were recorded.
     pub fn other_speed(&self) -> Option<f32> {
@@ -123,7 +123,7 @@ impl Desk {
         if self.has_speed() {
             self.v.pace.to = stepped(self.v.pace.to, by);
             self.send_speed(false);
-        } else if self.remote_target().is_none() && self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
+        } else if !self.plays_elsewhere() && self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
             let pace = ((self.audio.pace * 10.).round() + by as f32).clamp(5., 30.) / 10.;
             self.extra.pace = (pace != 1.).then_some(pace);
             self.save();

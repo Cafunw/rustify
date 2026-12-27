@@ -162,8 +162,8 @@ pub struct EqShared {
     channels: AtomicU32,
     version: AtomicU64,
     pub(crate) tap: Tap,
-    place: Place,
-    correction: Wanted,
+    place: Arc<Place>,
+    correction: Arc<Wanted>,
     ask: Ask,
     aside: Aside,
     report: Report,
@@ -181,12 +181,17 @@ impl EqShared {
             channels: AtomicU32::new(2),
             version: AtomicU64::new(1),
             tap: Tap::default(),
-            place: Place::default(),
-            correction: Wanted::default(),
+            place: Default::default(),
+            correction: Default::default(),
             ask: Ask::default(),
             aside: Aside::default(),
             report: Report::default(),
         }
+    }
+    /// For a voice between the songs. It is as far away as they are and suits the same ears and headphones, also when
+    /// that changes. The equalizer and the effects are for music.
+    pub fn for_speech(&self) -> Self {
+        Self { place: self.place.clone(), correction: self.correction.clone(), ..Self::new() }
     }
     pub fn set(&self, enabled: bool, gains: &[f32; EQ_BANDS]) {
         self.configure(EqConfig::basic(enabled, *gains))
@@ -1036,6 +1041,37 @@ mod tests {
                 assert!(diff > 0.5, "{effect:?} diff={diff}");
             }
         }
+    }
+
+    #[test]
+    fn a_voice_between_the_songs_is_as_far_away_as_they_are() {
+        // How much of a high tone is left after two seconds.
+        let loud = |rt: &mut EqRuntime| {
+            let mut sum = 0f64;
+            for n in 0..96_000 {
+                if n % 480 == 0 {
+                    rt.begin_buffer()
+                }
+                let mut frame = [(n as f32 * 0.65).sin() * 0.25; 2];
+                rt.frame(&mut frame, 1.);
+                if n >= 72_000 {
+                    sum += (frame[0] as f64).powi(2)
+                }
+            }
+            (sum / 24_000.).sqrt() as f32
+        };
+        let music = EqShared::new();
+        music.configure(EqConfig::basic(true, [6.; 6]));
+        let speech = || EqRuntime::new(Arc::new(music.for_speech()), 48000., 2);
+        let mut voice = speech();
+        let close = loud(&mut voice);
+        assert!((close - 0.25 / std::f32::consts::SQRT_2).abs() < 0.004, "the curve is for music: {close}");
+        music.set_distance(1.);
+        let far = loud(&mut speech());
+        assert!(far < close * 0.5, "{far} of {close}");
+        // Somebody who moves while it speaks hears that too.
+        let moved = loud(&mut voice);
+        assert!((moved - far).abs() < close * 0.1, "{moved}, not {far}");
     }
 
     #[test]

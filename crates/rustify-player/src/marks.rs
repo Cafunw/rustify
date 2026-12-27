@@ -104,7 +104,8 @@ impl Engine {
     }
     /// Has the output play the part over and over that was chosen. One that cannot do that is sent back by hand.
     pub(super) fn go_around(&mut self) {
-        let part = self.state.ab_repeat.bounds();
+        // Neither can a speaker in the network.
+        let part = self.state.ab_repeat.bounds().filter(|_| !self.is_away());
         let Some(player) = self.player.as_ref().filter(|_| part != self.ends.around) else { return };
         player.go_around(part);
         self.ends.around = part

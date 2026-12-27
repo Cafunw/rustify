@@ -44,7 +44,7 @@ pub use away::{is_away, AWAY, CLOCK};
 pub use bands::{Bands, BANDS};
 pub use compare::Listen;
 pub use correct::{Correction, Filter, Shape, Unusable};
-pub use outputs::Sink;
+pub use outputs::{system_volume, Sink};
 pub use quiet::silences;
 pub use scope::{Scope, Tones, TONES};
 pub use space::Crossfeed;

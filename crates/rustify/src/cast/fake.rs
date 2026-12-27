@@ -29,6 +29,9 @@ pub struct Room {
     pub picky: bool,
     /// It plays something of somebody else.
     pub taken: bool,
+    /// How long it thinks about how loud it is, and how often it was asked.
+    pub thinks: Duration,
+    pub asked: usize,
 }
 impl Room {
     /// Until it has filled its buffer.
@@ -143,7 +146,17 @@ fn answer(guest: TcpStream, about: &str, room: &Arc<Mutex<Room>>) -> Option<()> 
     let out = match path.as_str() {
         "/device.xml" => Some(about.to_owned()),
         "/rc.xml" => Some("<scpd><serviceStateTable><stateVariable><name>Volume</name><allowedValueRange><minimum>0</minimum><maximum>60</maximum></allowedValueRange></stateVariable></serviceStateTable></scpd>".to_owned()),
-        "/av" | "/rc" | "/cm" => order(&action, &body, room).map(|values| format!("<s:Envelope xmlns:s=\"x\"><s:Body><u:{action}Response xmlns:u=\"y\">{values}</u:{action}Response></s:Body></s:Envelope>")),
+        "/av" | "/rc" | "/cm" => {
+            if action == "GetVolume" {
+                let thinks = {
+                    let mut room = room.lock().unwrap();
+                    room.asked += 1;
+                    room.thinks
+                };
+                std::thread::sleep(thinks)
+            }
+            order(&action, &body, room).map(|values| format!("<s:Envelope xmlns:s=\"x\"><s:Body><u:{action}Response xmlns:u=\"y\">{values}</u:{action}Response></s:Body></s:Envelope>"))
+        }
         _ => None,
     };
     let mut guest = guest;
