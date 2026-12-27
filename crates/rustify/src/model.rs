@@ -879,6 +879,13 @@ pub struct Extras {
     pub skip_dj_speech: bool,
     /// Shuffle is plain chance, and does not go by what was heard lately.
     pub plain_shuffle: bool,
+    /// The button for shuffle also has Smart Shuffle, and that is on.
+    pub smart_shuffle: bool,
+    pub smart_on: bool,
+    /// Who slips in songs, and how often.
+    pub guests: wander::Choice,
+    /// Genres that are left out of similar songs and radio.
+    pub tuned_out: Vec<String>,
     /// Songs heard within this many days come last, or not at all. 0 for all of them.
     pub spare_days: u32,
     /// The kinds of songs that are passed over, as [`rustify_player::Kinds`], and whether also in the listener's
@@ -1289,6 +1296,8 @@ pub struct View {
     pub feel: beat::Feel,
     pub visual: visual::Visual,
     pub journey: journey::Journey,
+    pub wander: wander::State,
+    pub tune: tune::State,
     pub stretch: stretch::Stretch,
     pub fresh: fresh::Record,
     /// Which songs the player passes over.
