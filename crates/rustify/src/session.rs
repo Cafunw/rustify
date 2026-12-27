@@ -389,6 +389,8 @@ impl Desk {
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
+        player.send(PlayerCommand::SetMarks(extra.marks.clone()));
+        player.send(PlayerCommand::SkipQuiet(extra.skip_quiet));
         player.even_out(extra.even_out);
         player.set_shuffle(prefs.shuffle);
         if prefs.shuffle && extra.smart_shuffle && extra.smart_on {
@@ -1199,6 +1201,7 @@ impl Desk {
                 self.connect.seek(&id, ms);
             }
         } else {
+            self.v.worn.jumped(self.audio.position_ms, ms, Instant::now());
             self.player.seek_ms(ms);
         }
     }
@@ -2050,6 +2053,8 @@ impl Desk {
             Some(smart::SHOW) => self.show_smart(ctx),
             Some(cast::HERE) => self.cast_home(),
             Some(own_files::FILES) => self.go(Route::Files),
+            Some(part::UNDO) => self.part_back(),
+            Some(worn::BEGIN) => self.begin_there(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2073,6 +2078,8 @@ impl Desk {
         self.look_back();
         self.taste_tick(ctx);
         self.wave_tick(ctx);
+        self.groove_tick(ctx);
+        self.worn_tick(ctx);
         self.tell_song();
         self.tell_refusal(ctx);
         self.cast_tick();

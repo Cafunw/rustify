@@ -358,6 +358,8 @@ enum Do {
     LeaveLeap(rustify_player::Leap),
     AllLeaps,
     Visualizer,
+    Speed,
+    Part,
     /// Hides this entry of the sidebar, or shows it again.
     Hide(SideHidden, bool),
     Open(Route),
@@ -1502,6 +1504,18 @@ impl Desk {
                     if self.can_stretch() {
                         list.push(Entry::new(Icon::Journey, tr("Song length"), Do::Next(Length)).hint(self.length_label()))
                     }
+                }
+                if self.has_speed() {
+                    let entry = Entry::new(Icon::Clock, tr("Playback speed"), Do::Speed);
+                    list.push(match self.other_speed() {
+                        Some(speed) => entry.hint(speed::label(speed)),
+                        None => entry,
+                    })
+                }
+                if self.has_part() {
+                    list.push(Entry::new(Icon::Ends, tr("Start and end"), Do::Part).hint(self.part_label().unwrap_or_default()))
+                }
+                if self.movable().is_some() {
                     list.push(Entry::switch(Icon::Mic, tr("Sing along"), self.sings(), Do::Sing).hint(self.extra.shortcuts.label(shortcuts::Action::SingAlong)))
                 }
                 if self.signal_light().is_some() {
@@ -2042,6 +2056,7 @@ impl Desk {
                                 Block(u, n) => selected = Some(Do::Person(u.clone(), n.clone(), PersonChange::Block(true))),
                                 ClearStats => {
                                     if self.v.meter.clear() {
+                                        self.v.worn.clear();
                                         self.forget_heard();
                                         self.past_changed()
                                     }
@@ -2460,6 +2475,8 @@ impl Desk {
                 Do::LeaveLeap(leap) => self.leave_out_leap(ctx, leap),
                 Do::AllLeaps => self.bring_back_leaps(ctx),
                 Do::Visualizer => self.open_visual(ctx),
+                Do::Speed => self.open_speed(ctx),
+                Do::Part => self.open_part(ctx),
                 Do::Pace(pace) => {
                     self.extra.pace = (pace != 1.).then_some(pace);
                     self.save();

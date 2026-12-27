@@ -65,7 +65,7 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out", "loud_for",
+                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out", "loud_for", "skip_quiet",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
@@ -74,7 +74,7 @@ impl Part {
             ],
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_headphones", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
-            Mixes => &["mixes", "transpose", "mix_effects"],
+            Mixes => &["mixes", "transpose", "mix_effects", "marks"],
             Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "ai_allowed", "places", "filters", "smart", "row_notes", "prompts"],
             Stats | Stars => &[],
         }
@@ -484,6 +484,7 @@ impl Desk {
                     self.player.set_auto_advance(self.prefs.auto_advance);
                     self.player.set_autoplay(self.prefs.autoplay);
                     self.player.even_out(e.even_out);
+                    self.player.send(PlayerCommand::SkipQuiet(e.skip_quiet));
                     if e.audio_quality != quality {
                         rustify_core::spclient::set_audio_quality(e.audio_quality);
                         self.player.reload_audio()
@@ -495,7 +496,10 @@ impl Desk {
                     css::set_backdrop(e.theme_background, false)
                 }
                 Equalizer => e.tune(self.player.equalizer()),
-                Mixes => self.player.set_transpose(e.transpose.clone()),
+                Mixes => {
+                    self.player.set_transpose(e.transpose.clone());
+                    self.player.send(PlayerCommand::SetMarks(e.marks.clone()))
+                }
                 Library => {
                     *self.jobs.show_sort.lock().unwrap_or_else(|e| e.into_inner()) = e.show_sort.clone();
                     self.player.set_blocked_artists(e.blocked_artists.clone())

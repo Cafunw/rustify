@@ -256,8 +256,8 @@ impl Desk {
         Id::new("signal-path")
     }
     /// Those that open from the bar. While one is, a press beside it only closes it.
-    pub fn small_popups() -> [Id; 6] {
-        [Self::sort_id(), Self::more_id(), Self::key_menu_id(), Self::signal_id(), Self::away_popup(), Self::reasons_id()]
+    pub fn small_popups() -> [Id; 8] {
+        [Self::sort_id(), Self::more_id(), Self::key_menu_id(), Self::signal_id(), Self::away_popup(), Self::reasons_id(), Self::speed_id(), Self::part_id()]
     }
     fn signal(&self) -> Vec<Step> {
         // What plays elsewhere takes another way, and nobody tells which.

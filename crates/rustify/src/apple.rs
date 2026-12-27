@@ -794,7 +794,16 @@ fn slim_in(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, label: &str, line: 
     let mut bare = 1.;
     if let Some((wave, high)) = wave {
         wave.paint(ui, high(h), value, [Color::white(0.7 + 0.3 * h), Color::white(0.27)], (h, 0.));
-        bare -= wave.shown()
+        bare -= wave.shown();
+        let colors = [Color::white(0.62 + 0.38 * h), Color::white(0.2)].map(|c| c.fade(bare));
+        wave.groove.line(ui, line, 0., value, colors);
+        wave.groove.ends(ui, line, 0., lerp(line.height() + 5., high(h).height(), wave.shown()));
+        let tall = lerp(line.height(), high(h).height(), wave.shown());
+        wave.groove.glow(ui, Rect::from_center_size(line.center(), vec2(line.width(), tall)), 0., value, h, wave.shown());
+        if r.hovered && !r.held {
+            wave.groove.tell(ui, id, line, 0.)
+        }
+        bare *= 1. - wave.groove.shown()
     }
     ui.painter().fill(line, Corner::Capsule, Color::white(0.2 * bare));
     // As a part of the whole bar, so that both ends keep its shape.
@@ -987,6 +996,8 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.speed_menu(ctx);
+        self.part_menu(ctx);
         self.signal_path(ctx);
         self.reasons_popup(ctx);
         self.headphones_menu(ctx);
@@ -1935,6 +1946,7 @@ impl Desk {
     pub fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
         let now = self.seek_at(ui.ctx);
         let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"), &self.v.wave);
+        self.part_from_bar(ui, a);
         self.seek_to(to, done, now)
     }
     fn seek_at(&self, ctx: &Context) -> f32 {
@@ -2105,7 +2117,10 @@ impl Desk {
             self.song_menu(ui.ctx)
         }
         self.reason_dot(ui, vec2(art.right() - 1., art.top() + 1.), "bar");
-        let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40., 34.);
+        // The mark of another speed stands before the dots.
+        let there = self.speed_mark_there(ui);
+        let mark = speed::MARK * there.min(1.);
+        let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40. - mark, 34.);
         if was < 0.5 {
             self.v.right_targets.push((words, Menu::track(t.clone(), None)))
         }
@@ -2113,6 +2128,7 @@ impl Desk {
         // The dots leave nothing behind.
         ui.opacity = opacity * (1. - was);
         self.more_button(ui, rect(a.left() + right - 32., mid - 13., 26., 26.), true);
+        self.speed_mark(ui, rect(words.right() - speed::MARK + mark, mid - 16., speed::MARK, 32.), there);
         (ui.opacity, ui.enabled) = (opacity, enabled);
         if was > 0.01 {
             let soft = 6.;
@@ -2130,6 +2146,7 @@ impl Desk {
             let high = |h| rect(x, a.top() + lerp(43., 35.5, h), wide, lerp(8., 15., h));
             let (to, done, h) = slim_in(ui, "seek", zone, now, tr("Seek"), line, Some((&self.v.wave, &high)));
             ui.ctx.set(id, h);
+            self.part_from_bar(ui, zone);
             let past = (self.audio.duration_ms as f32 * self.seek_to(to, done, now)) as u64;
             if h > 0.01 {
                 let line = rect(x, a.top() + 18., wide, 18.);
@@ -2751,7 +2768,9 @@ impl Desk {
             let line = Rect::from_center_size(vec2(a.center().x, a.top() + 62.), vec2(w, lerp(5., 10., self.v.wave.shown())));
             let seen = self.stretch_bar(ui, line, line.right());
             let left = self.left_label(past);
-            right(ui, sub(a, w - 80., 72., 80., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, MUTED.fade(seen))
+            right(ui, sub(a, w - 80., 72., 80., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, MUTED.fade(seen));
+            let there = self.speed_mark_there(ui);
+            self.speed_mark(ui, sub(a, (w - speed::MARK) * 0.5, 66., speed::MARK, 28.), there)
         }
         let m = vec2(a.center().x, a.top() + 116.);
         let far = (w * 0.5 - 12.).min(176.);

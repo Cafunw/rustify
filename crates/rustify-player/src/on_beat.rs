@@ -106,7 +106,7 @@ impl Engine {
         let skims = self.on_beat.asked.replace(Instant::now()).is_some_and(|at| at.elapsed() < SKIMS);
         let (Some(track), Some(now), Some(player)) = (&self.pending, &self.state.now_playing, &self.player) else { return false };
         if skims || !self.state.is_playing() || self.state.mixing || self.state.ab_repeat != AbRepeat::Off || self.pending_seek.is_some()
-            || track.uri == now.uri || track.narration.is_some() || is_speech(track) || self.preview.is_some() || player.is_lost()
+            || self.queue.speed != 1. || track.uri == now.uri || track.narration.is_some() || is_speech(track) || self.preview.is_some() || player.is_lost()
             || self.jumps_within(player.position_ms(), LONGEST_WAIT + LATE + LEAD)
         {
             return false;
@@ -115,7 +115,7 @@ impl Engine {
         let at = self.beats_of(&now.uri).and_then(|grid| next_beat(&grid.beats, pos, pos + LONGEST_WAIT));
         // One that was to be mixed in here has no place any more.
         let Some(at) = at.filter(|_| player.drop_next()) else { return false };
-        let blend = self.join_at(at, &now.uri, &track.uri);
+        let blend = self.join_at(at, &now.uri, track);
         let track = self.pending.take().unwrap();
         self.ask_level(&track);
         let load = (!rustify_core::local_files::is_local_uri(&track.uri) && self.cache.open(&track.uri).is_none())
@@ -130,9 +130,17 @@ impl Engine {
         self.publish();
         true
     }
-    fn join_at(&self, at: u64, from: &str, to: &str) -> Blend {
+    fn join_at(&self, at: u64, from: &str, to: &Track) -> Blend {
         let none = Arc::new(Grid::default());
-        join(self.beats_of(from).unwrap_or(&none), at, self.beats_of(to).map(|g| &**g))
+        let beats = self.beats_of(&to.uri);
+        let mut blend = join(self.beats_of(from).unwrap_or(&none), at, beats.map(|g| &**g));
+        // One that begins later than it was recorded does so on a beat of its own.
+        if let Some(start) = self.start_of(to).filter(|start| *start > blend.enter_ms) {
+            let after = beats.map_or(&[][..], |g| &g.beats[g.beats.partition_point(|b| (b.0 as u64) < start)..]);
+            let soon = after.iter().take_while(|b| b.0 as u64 <= start + PICKUP);
+            blend.enter_ms = soon.clone().find(|b| b.1).or(soon.clone().next()).map_or(start, |b| b.0 as u64)
+        }
+        blend
     }
     /// Whether a song waits for its bar.
     pub(super) fn joins(&self) -> bool {
@@ -220,7 +228,7 @@ impl Engine {
             return;
         };
         let ready = matches!(coming.stage, ComingStage::Ready(..));
-        let (mut at, uri) = (turn.at_ms, turn.track.uri.clone());
+        let (mut at, song) = (turn.at_ms, turn.track.clone());
         let Some(now) = self.state.now_playing.as_ref().map(|t| t.uri.clone()) else { return };
         if matches!(coming.stage, ComingStage::Failed) || player.is_finished() || player.is_lost() {
             self.join_at_once();
@@ -236,7 +244,7 @@ impl Engine {
             at = next
         }
         // The beats of the song may be known only now.
-        let blend = self.join_at(at, &now, &uri);
+        let blend = self.join_at(at, &now, &song);
         let (Some(turn), Some(coming), Some(player)) = (&mut self.on_beat.turn, &mut self.coming, &self.player) else { return };
         if coming.blend != blend && (!ready || at != turn.at_ms || pos + LEAD < at) {
             if ready && !player.update_blend(blend, false) {
@@ -325,6 +333,28 @@ mod tests {
         assert_eq!((title(&came), came.context_index, came.mixing, came.finished_serial), ("b", 1, true, waits.finished_serial));
         assert!(came.mixing_from.is_none() && came.playback_generation != waits.playback_generation);
         until(&player, "the end of the blend", |s| !s.mixing && title(s) == "b");
+    }
+
+    #[test]
+    fn a_song_with_a_start_of_its_own_comes_in_on_a_beat_after_it() {
+        let (player, tracks) = play(0);
+        player.send(PlayerCommand::SetGrids(tracks.iter().map(|t| (t.uri.clone(), grid(150., 200, 7))).collect()));
+        let mut marks = Marks::default();
+        marks.set(&tracks[1].uri, Mark { from: 700, to: 0 });
+        player.send(PlayerCommand::SetMarks(marks));
+        until(&player, "a second", |s| s.position_ms > 1_000);
+        player.next();
+        let came = until(&player, "the change", |s| title(s) == "b");
+        assert!(came.mixing && (1_000..1_300).contains(&came.position_ms), "{}", came.position_ms);
+        // At another speed no song waits for a beat.
+        until(&player, "the end of the blend", |s| !s.mixing);
+        player.send(PlayerCommand::SetSpeed(Speed::new(1.25, true)));
+        std::thread::sleep(SKIMS);
+        player.next();
+        until(&player, "the one after that", |s| {
+            assert!(s.joining.is_none());
+            title(s) != "b"
+        });
     }
 
     #[test]

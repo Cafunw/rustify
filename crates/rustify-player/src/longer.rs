@@ -91,6 +91,8 @@ impl Engine {
         if length.is_some() && self.state.ab_repeat != AbRepeat::Off {
             self.state.ab_repeat.clear();
             self.refresh_duration();
+            // The output takes no jumps while a part goes around.
+            self.go_around()
         }
         self.plan_length(None);
         self.publish()
@@ -116,7 +118,8 @@ impl Engine {
         let (Some(longer), Some(places)) = (&mut self.state.longer, &self.lengthening.places) else {
             return player.set_leaps(&[]);
         };
-        let at = first.map_or((player.position_ms() + AHEAD_MS) as f64, |l| l.to);
+        let ahead = AHEAD_MS as f64 * self.state.song_speed.speed.max(1.) as f64;
+        let at = first.map_or(player.position_ms() as f64 + ahead, |l| l.to);
         let mut plan = Vec::from_iter(first);
         plan.extend(match longer.length {
             Length::Ms(ms) => {
@@ -273,6 +276,20 @@ pub(super) mod tests {
         until(&player, "the plan from there", |s| s.longer.as_ref().is_some_and(|l| l.plan[0].from > 9_000.));
         set(None, Vec::new());
         until(&player, "its own length", |s| s.longer.is_none());
+        // At another speed it goes on with its jumps, and a part that went around gives them their way.
+        set(Some(Length::Ms(60_000)), Vec::new());
+        until(&player, "a plan again", |s| s.longer.as_ref().is_some_and(|l| l.length != Length::Endless));
+        player.send(PlayerCommand::SetSpeed(Speed::new(1.5, true)));
+        player.send(PlayerCommand::SetAbRepeat { generation, action: AbRepeatAction::Span { start_ms: 8_000, end_ms: 9_000 } });
+        until(&player, "a part of it", |s| s.longer.is_none() && s.ab_repeat.bounds().is_some() && s.position_ms < 9_200);
+        set(Some(Length::Ms(60_000)), Vec::new());
+        until(&player, "the plan after the part", |s| s.longer.is_some() && s.ab_repeat.bounds().is_none());
+        player.send(PlayerCommand::SetSpeed(Speed::new(1.25, true)));
+        let leap = until(&player, "the plan at that speed", |s| s.speed() == 1.25 && s.longer.is_some()).longer.as_ref().unwrap().plan[0];
+        player.send(PlayerCommand::HearLeap { generation, leap });
+        until(&player, "a jump at that speed", |s| s.longer.as_ref().is_some_and(|l| l.taken == 1));
+        until(&player, "the place after it", |s| s.position_ms.abs_diff(leap.to as u64 + 200) < 500);
+        player.send(PlayerCommand::SetSpeed(Speed::default()));
         // Another song does not get longer.
         set(Some(Length::Endless), Vec::new());
         until(&player, "no end again", |s| s.longer.is_some());

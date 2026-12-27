@@ -2201,6 +2201,7 @@ impl Desk {
             draw_note(ui, &self.v.stream_note, if self.v.stream_note_at > 0. { ease } else { 1. });
         }
         self.level_setting(ui);
+        self.quiet_setting(ui);
         self.transpose_settings(ui);
         if !searching { group(ui, tr("Downloads")); }
         if let Some(b) = self.setting(ui, tr("Download quality")) {
@@ -2299,6 +2300,7 @@ impl Desk {
         note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
         self.taste_settings(ui);
         self.wave_settings(ui);
+        self.worn_settings(ui);
         self.past_settings(ui);
         if self.setting_switch(ui, tr("Recommended songs below my playlists"), !self.extra.no_suggestions) {
             self.extra.no_suggestions ^= true;
