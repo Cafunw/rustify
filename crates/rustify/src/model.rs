@@ -817,6 +817,8 @@ pub struct Extras {
     pub song_notes: bool,
     pub plain: bool,
     pub output: Option<String>,
+    /// The outputs that Rustify has for itself while it plays, with an empty one for that of the system.
+    pub exclusive_outputs: std::collections::BTreeSet<String>,
     pub audio_quality: AudioQuality,
     pub download_quality: AudioQuality,
     pub quality_split: bool,
@@ -1278,6 +1280,8 @@ pub struct View {
     pub restore: Option<Route>,
     pub started: bool,
     pub outputs: Option<Vec<(String, String)>>,
+    /// Why an output is shared that was wanted alone, once it was said.
+    pub refused: Option<rustify_player::Refusal>,
     pub fullscreen: bool,
     /// Whether the window has the whole screen already. It gets there after `fullscreen` was asked for.
     pub whole_screen: bool,

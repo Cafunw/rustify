@@ -1,9 +1,12 @@
+use crate::exclusive::{self, Exclusive};
 use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
 use crate::mix::{Blend, Blender, Phrase, Tempo};
 #[cfg(target_os = "linux")]
 use crate::pulse;
 use crate::pitch::Pitch;
 use crate::speech::Stretch;
+#[cfg(windows)]
+use crate::wasapi;
 use crate::StreamDecoder;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(target_os = "linux")]
@@ -18,7 +21,7 @@ const FADE_SECS: f32 = 0.12;
 /// On Windows cpal starts the output thread at normal priority unless its `realtime` feature is
 /// on. Register it with MMCSS so heavy CPU or disk load cannot starve the callback.
 #[cfg(target_os = "windows")]
-mod mmcss {
+pub(crate) mod mmcss {
     use std::ffi::c_void;
 
     #[link(name = "avrt")]
@@ -156,6 +159,7 @@ impl Heard {
 pub struct Player {
     inner: PlayerInner,
     lost: Arc<AtomicBool>,
+    exclusive: Option<Exclusive>,
 }
 
 enum PlayerInner {
@@ -802,6 +806,8 @@ enum Output {
     Silent,
     #[cfg(target_os = "linux")]
     Server(pulseaudio::Client, Option<String>),
+    #[cfg(windows)]
+    Alone(Arc<exclusive::Hub>),
     Device(cpal::Device, cpal::StreamConfig),
 }
 
@@ -811,6 +817,8 @@ enum Stream {
     Silent { _stream: Arc<()> },
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
+    #[cfg(windows)]
+    Alone(exclusive::Stream),
     Device {
         _stream: cpal::Stream,
         _device: cpal::Device,
@@ -820,11 +828,34 @@ enum Stream {
 // Only a sound server resamples for us and wants to know what plays.
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 impl Output {
-    fn find(id: Option<&str>) -> Result<Self, String> {
+    /// The output for music of `rate`, and whether it is ours alone where that was asked for. If it cannot be, it is
+    /// shared with other programs like any other.
+    fn find(id: Option<&str>, rate: u32) -> Result<(Self, Option<Exclusive>), String> {
+        let (alone, id) = exclusive::split(id);
         #[cfg(any(test, feature = "lab"))]
         if silent() {
-            return Ok(Self::Silent);
+            let state = match id {
+                Some("Speakers") => Exclusive::Refused(exclusive::Refusal::InUse),
+                _ => Exclusive::Held { rate: rate.max(44_100), bits: 24, volume: 1. },
+            };
+            return Ok((Self::Silent, alone.then_some(state)));
         }
+        #[cfg(windows)]
+        if alone {
+            match exclusive::hold(id, rate, || wasapi::start(id, rate)) {
+                Ok(hub) => {
+                    let state = hub.state();
+                    return Ok((Self::Alone(hub), Some(state)));
+                }
+                Err(no) => return Ok((Self::share(id)?, Some(Exclusive::Refused(no)))),
+            }
+        }
+        #[cfg(windows)]
+        exclusive::let_go();
+        Ok((Self::share(id)?, None))
+    }
+
+    fn share(id: Option<&str>) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         if id.is_none_or(|id| id.starts_with(pulse::SCHEME)) {
             if let Some(server) = pulse::connect() {
@@ -860,17 +891,20 @@ impl Output {
             // The equalizer is made for 44.1 kHz and more.
             #[cfg(target_os = "linux")]
             Self::Server(..) => (rate.max(44_100), pulse::CHANNELS),
+            #[cfg(windows)]
+            Self::Alone(hub) => (hub.format.rate, hub.format.channels),
             Self::Device(_, config) => (config.sample_rate, config.channels),
         }
     }
 
+    /// `fill` writes what comes next, and tells whether there is anything to hear.
     fn play(
         self,
         rate: u32,
         title: &str,
         lost: Arc<AtomicBool>,
         #[allow(unused_mut)]
-        mut fill: impl FnMut(&mut [f32], Option<Duration>) + Send + 'static,
+        mut fill: impl FnMut(&mut [f32], Option<Duration>) -> bool + Send + 'static,
     ) -> Result<Stream, String> {
         match self {
             #[cfg(any(test, feature = "lab"))]
@@ -897,10 +931,12 @@ impl Output {
                 // It asks for as much as is missing from its buffer.
                 let fill = move |output: &mut [f32]| {
                     let asked = Duration::from_secs_f64((output.len() / pulse::CHANNELS as usize) as f64 / rate.max(1) as f64);
-                    fill(output, Some(pulse::BUFFER.saturating_sub(asked)))
+                    fill(output, Some(pulse::BUFFER.saturating_sub(asked)));
                 };
                 pulse::play(&server, sink.as_deref(), rate, title, fill).map(Stream::Server)
             }
+            #[cfg(windows)]
+            Self::Alone(hub) => hub.play(Box::new(fill), lost).map(Stream::Alone),
             Self::Device(device, config) => {
                 let fill = Arc::new(Mutex::new(fill));
                 let build = |config: cpal::StreamConfig| {
@@ -1043,9 +1079,9 @@ impl Player {
         initial_volume: f32,
         title: &str,
     ) -> Result<Self, String> {
-        let output = Output::find(id)?;
         let src_channels = channels.max(1) as usize;
         let src_rate = sample_rate.max(1);
+        let (output, exclusive) = Output::find(id, src_rate)?;
         let (out_rate, out_channels) = output.format(src_rate);
         let src_frames = (source.len() / src_channels) as u64;
         let lost = Arc::new(AtomicBool::new(false));
@@ -1081,7 +1117,7 @@ impl Player {
                 gain_state.store(0f32.to_bits(), Ordering::Relaxed);
                 level = volume;
                 splice.silence(output);
-                return;
+                return false;
             }
             let target = if playing_now { 1.0 } else { 0.0 };
             let mut frame = pos.load(Ordering::Relaxed);
@@ -1131,6 +1167,7 @@ impl Player {
                 heard.took(frame, played, now, delay, out_rate)
             }
             gain_state.store(fade.to_bits(), Ordering::Relaxed);
+            true
         })?;
         Ok(Self {
             inner: PlayerInner::Full(FullInner {
@@ -1147,6 +1184,7 @@ impl Player {
                 eq,
             }),
             lost,
+            exclusive,
         })
     }
 
@@ -1216,7 +1254,7 @@ impl Player {
         } else {
             duration_ms
         };
-        let output = Output::find(id)?;
+        let (output, exclusive) = Output::find(id, reader.rate)?;
         let (out_rate, out_channels) = output.format(reader.rate);
         let out_ch = out_channels.max(1) as usize;
         let song = Arc::new(Song::of(&reader, out_rate, out_ch, duration_ms));
@@ -1257,7 +1295,7 @@ impl Player {
                 sh.gain.store(0f32.to_bits(), Ordering::Relaxed);
                 level = volume;
                 splice.silence(output);
-                return;
+                return false;
             }
             let target = if playing_now { 1.0 } else { 0.0 };
             let wanted = if playing_now {
@@ -1267,7 +1305,7 @@ impl Player {
             };
             let Ok(mut mix) = sh.mix.lock() else {
                 output.fill(0.);
-                return;
+                return false;
             };
             if std::mem::replace(&mut cuts, mix.cuts) != mix.cuts {
                 splice.cut();
@@ -1312,6 +1350,7 @@ impl Player {
                 splice.silence(&mut output[count..]);
             }
             sh.gain.store(fade.to_bits(), Ordering::Relaxed);
+            true
         })?;
         thread::spawn(move || run_stream_producer(reader, song, out_rate, out_channels));
         Ok(Self {
@@ -1322,6 +1361,7 @@ impl Player {
                 seen_handovers: AtomicU64::new(0),
             }),
             lost,
+            exclusive,
         })
     }
 
@@ -1541,8 +1581,19 @@ impl Player {
             Stream::Silent { .. } => "silent lab output",
             #[cfg(target_os = "linux")]
             Stream::Server(_) => "PulseAudio protocol",
+            #[cfg(windows)]
+            Stream::Alone(_) => "WASAPI exclusive",
             Stream::Device { .. } => cpal::default_host().id().name(),
         }
+    }
+
+    /// What became of the wish to have the output alone. `None` if there was none.
+    pub fn exclusive(&self) -> Option<Exclusive> {
+        #[cfg(windows)]
+        if let PlayerInner::Full(FullInner { stream: Stream::Alone(stream), .. }) | PlayerInner::Stream(StreamInner { stream: Stream::Alone(stream), .. }) = &self.inner {
+            return Some(stream.state());
+        }
+        self.exclusive
     }
 
     pub fn set_volume(&self, value: f32) {
@@ -1604,6 +1655,8 @@ impl Player {
             Stream::Silent { .. } => false,
             #[cfg(target_os = "linux")]
             Stream::Server(stream) => stream.is_lost(),
+            #[cfg(windows)]
+            Stream::Alone(stream) => self.lost.load(Ordering::Relaxed) || stream.moved(wasapi::usual),
             Stream::Device { .. } => self.lost.load(Ordering::Relaxed),
         }
     }
@@ -1765,7 +1818,10 @@ mod clicks {
     }
 
     pub fn wav(rate: u32, channels: u16, samples: impl Iterator<Item = f32>) -> StreamDecoder {
-        let samples: Vec<u8> = samples.flat_map(|x| ((x * 32_767.) as i16).to_le_bytes()).collect();
+        ints(rate, channels, samples.map(|x| (x * 32_767.) as i16))
+    }
+    pub fn ints(rate: u32, channels: u16, samples: impl Iterator<Item = i16>) -> StreamDecoder {
+        let samples: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
         let mut wav = b"RIFF".to_vec();
         wav.extend((samples.len() as u32 + 36).to_le_bytes());
         wav.extend(b"WAVEfmt \x10\0\0\0\x01\0");
@@ -1802,6 +1858,34 @@ mod clicks {
     #[test]
     fn nothing_a_listener_does_to_a_song_clicks() {
         listen(Player::play_decoder(wav(RATE, 1, tone()), 0, None, Default::default(), 1., "song").unwrap(), "song")
+    }
+    #[test]
+    fn a_song_nobody_touches_arrives_bit_by_bit() {
+        let title = "bits";
+        let mut noise = 1u32;
+        let song: Vec<i16> = (0..RATE)
+            .map(|_| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (noise >> 16) as i16
+            })
+            .collect();
+        TAPES.lock().unwrap().entry(title.to_owned()).or_default().patient = true;
+        let out = Player::play_decoder(ints(RATE, 1, song.iter().copied()), 0, Some(&crate::exclusive_id(None)), Default::default(), 1., title).unwrap();
+        assert_eq!(out.exclusive(), Some(Exclusive::Held { rate: RATE, bits: 24, volume: 1. }));
+        after(title, 900, || {});
+        let device = exclusive::Format { rate: RATE, channels: 1, room: 16, bits: 16, plain: false };
+        // It fades in, so that nothing clicks when it goes on in the middle.
+        let part = (FADE_SECS * RATE as f32) as usize + 10..RATE as usize * 8 / 10;
+        let mut bytes = Vec::new();
+        exclusive::Encoder::new().write(&heard(title)[part.clone()], &device, &mut bytes);
+        let heard: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert!(heard == song[part]);
+    }
+    #[test]
+    fn an_output_that_is_taken_is_shared_and_says_so() {
+        let play = |id: Option<&str>| Player::play_decoder(wav(RATE, 1, tone()), 0, id, Default::default(), 1., "taken").unwrap().exclusive();
+        assert_eq!(play(Some(&crate::exclusive_id(Some("Speakers")))), Some(Exclusive::Refused(exclusive::Refusal::InUse)));
+        assert_eq!(play(Some("Speakers")), None);
     }
     #[test]
     fn nor_to_the_voice_of_the_dj() {

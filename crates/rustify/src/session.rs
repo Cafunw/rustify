@@ -377,7 +377,7 @@ impl Desk {
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
         extra.tune(player.equalizer());
-        player.send(PlayerCommand::SetOutput(extra.output.clone()));
+        player.send(PlayerCommand::SetOutput(extra.output_id()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
@@ -2011,6 +2011,7 @@ impl Desk {
         self.remember_heard();
         self.count_listening();
         self.tell_song();
+        self.tell_refusal(ctx);
         self.follow_heard();
         self.follow_queue(ctx);
         self.dj_tick(ctx);

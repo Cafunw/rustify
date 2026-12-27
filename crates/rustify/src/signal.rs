@@ -2,7 +2,7 @@
 //! a small light that tells at a glance what is left of the recording, and the list of steps behind it.
 use super::*;
 use rust_glass::widgets::popup::{popup, popup_shown, PopupFrom};
-use rustify_player::{Crossfeed, EqEffect, Live};
+use rustify_player::{Crossfeed, EqEffect, Exclusive, Live};
 
 const WIDTH: f32 = 330.;
 const ROW: f32 = 30.;
@@ -63,6 +63,7 @@ enum Part {
     Balance,
     Volume,
     Limiter,
+    System,
     Output,
 }
 impl Part {
@@ -87,6 +88,11 @@ struct Step {
 pub struct DeviceFormat {
     pub rate: u32,
     pub bits: u32,
+}
+impl DeviceFormat {
+    pub fn words(self) -> String {
+        format!("{}, {}", khz(self.rate), tf("{bits}-bit", &[("bits", &self.bits.to_string())]))
+    }
 }
 
 #[derive(Default)]
@@ -171,7 +177,14 @@ fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<Devic
     let works = live.limiter < -0.05;
     let value = if works { format!("{} dB", equalizer::signed(live.limiter)) } else { tr("At rest").to_owned() };
     add(Part::Limiter, tr("Limiter"), value, if works { Change::Needed } else { Change::None });
-    let to = device.map_or(khz(out.0), |d| format!("{}, {}", khz(d.rate), bits(d.bits)));
+    let mut to = device.map_or(khz(out.0), DeviceFormat::words);
+    if let Some(Exclusive::Held { volume, .. }) = audio.exclusive {
+        // Without the mixer of the system the player does it.
+        if volume != 1. {
+            add(Part::System, tr("Volume of Windows"), decibels(volume), Change::Needed)
+        }
+        to = format!("{to}, {}", tr("exclusive"))
+    }
     // A float sample has more room than any of these files needs.
     let worse = device.is_some_and(|d| d.rate != out.0 || d.bits < source.bits);
     add(Part::Output, names.output, to, if worse { Change::Needed } else { Change::None });
@@ -252,7 +265,7 @@ impl Desk {
             place: distance::name(eq.live().distance),
             balance: ears::side(self.extra.eq_balance),
         };
-        steps(&self.audio, &eq.live(), (eq.sample_rate(), eq.channels()), self.v.signal.device, names)
+        steps(&self.audio, &eq.live(), (eq.sample_rate(), eq.channels()), self.exclusive_format().or(self.v.signal.device), names)
     }
     /// The light for what plays here now.
     pub fn signal_light(&self) -> Option<Light> {
@@ -531,6 +544,10 @@ mod tests {
         assert_eq!((value(Output), value(Equalizer), value(Limiter)), ("48 kHz, 24-bit", "Flat, −3 dB", "−1.5 dB"));
         let said = verdict(light.unwrap(), &steps);
         assert!(said.contains("Key, Speed, Sample rate") && !said.contains("Limiter") && said.ends_with("Volume.") && !said.contains("Speakers"), "{said}");
+        audio.exclusive = Some(Exclusive::Held { rate: 48_000, bits: 24, volume: 0.5 });
+        let steps = way(&audio, Live::default(), (48_000, 2), Some(DeviceFormat { rate: 48_000, bits: 24 })).1;
+        let end: Vec<_> = steps[steps.len() - 2..].iter().map(|s| (s.part, s.value.as_str())).collect();
+        assert_eq!(end, [(System, "−6 dB"), (Output, "48 kHz, 24-bit, exclusive")]);
         // One ear cannot hear two sides.
         assert!(way(&audio, live, (48_000, 1), None).1.iter().all(|s| s.part != Crossfeed && s.part != Balance));
         let ogg = way(&song("Ogg Vorbis", false, 0, 44_100), Live::default(), (44_100, 2), None).1;

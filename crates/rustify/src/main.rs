@@ -22,6 +22,7 @@ mod distance;
 mod dj;
 mod ears;
 mod equalizer;
+mod exclusive;
 mod feed;
 mod find;
 mod folders;

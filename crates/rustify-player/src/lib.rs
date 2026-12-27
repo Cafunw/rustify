@@ -16,7 +16,7 @@ use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
-pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Bands, Crossfeed, Listen, Live, Source, Spectrum, BANDS};
+pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Crossfeed, Exclusive, Listen, Live, Refusal, Source, Spectrum, BANDS, EXCLUSIVE};
 use rustify_core::catalog::{self, Track};
 use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
 
@@ -149,6 +149,8 @@ pub struct PlayerState {
     pub sample_rate: u32,
     /// What the last track was played through. Empty before the first one.
     pub audio_backend: &'static str,
+    /// Whether the output is ours alone, `None` where that was not asked for.
+    pub exclusive: Option<Exclusive>,
     /// What is in the file that is playing.
     pub source: Option<Source>,
     /// By how many dB the song is louder than its file, while all songs are played at the same loudness.
@@ -198,6 +200,7 @@ impl Default for PlayerState {
             stream_format: None,
             sample_rate: 0,
             audio_backend: "",
+            exclusive: None,
             source: None,
             level: None,
             dj_level: 0.,
@@ -2066,6 +2069,7 @@ impl Engine {
         self.state.sample_rate = source.rate;
         self.state.source = Some(source);
         self.state.audio_backend = player.backend();
+        self.state.exclusive = player.exclusive();
         self.state.level = self.shown_level();
         self.state.error = None;
         if let Some((at, base, uri)) = self.transfer_sync.take() {
@@ -2354,6 +2358,9 @@ impl Engine {
             PlayerCommand::SetOutput(id) => {
                 if self.output == id { return false; }
                 self.output = id;
+                if self.state.exclusive.take().is_some() {
+                    self.publish()
+                }
                 if let Some(stream) = self.player.take() {
                     self.pending_seek = Some(stream.position_ms());
                     stream.fade_out(Duration::from_millis(120));
@@ -2770,6 +2777,13 @@ impl Engine {
                 return;
             }
             let finished = player.is_finished();
+            // The volume of the system is a part of it.
+            let exclusive = player.exclusive();
+            if self.state.exclusive != exclusive {
+                self.state.exclusive = exclusive;
+                self.publish()
+            }
+            let Some(player) = self.player.as_ref() else { return };
             if self.state.ab_repeat != AbRepeat::Off && player.stream_error().is_some() {
                 self.state.ab_repeat.clear();
                 self.state.ab_repeat_available = false;
@@ -3882,6 +3896,24 @@ mod blends {
         player.next();
         let state = until(&player, "next", |s| title(s) == "d" && s.playing);
         assert!(!state.mixing && state.position_ms < 1500);
+    }
+
+    #[test]
+    fn a_song_goes_on_when_its_output_becomes_ours_alone() {
+        let (player, _) = play(0);
+        let state = until(&player, "half a second", |s| s.position_ms > 500);
+        assert_eq!(state.exclusive, None);
+        let (own, taken) = (exclusive_id(Some("Headphones")), exclusive_id(Some("Speakers")));
+        player.send(PlayerCommand::SetOutput(Some(own)));
+        let state = until(&player, "the output of its own", |s| s.exclusive.is_some() && !s.audio_loading);
+        assert!(matches!(state.exclusive, Some(Exclusive::Held { rate: 44_100, .. })), "{:?}", state.exclusive);
+        let state = until(&player, "the same place", |s| s.playing && s.position_ms > 0);
+        assert!(title(&state) == "a" && state.position_ms > 400, "{} at {}", title(&state), state.position_ms);
+        // Another program was there first, and the music plays all the same.
+        player.send(PlayerCommand::SetOutput(Some(taken)));
+        until(&player, "a no", |s| s.exclusive == Some(Exclusive::Refused(Refusal::InUse)) && s.playing && s.position_ms > 600);
+        player.send(PlayerCommand::SetOutput(None));
+        until(&player, "the shared one", |s| s.exclusive.is_none() && s.playing);
     }
 
     #[test]

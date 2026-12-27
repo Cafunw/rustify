@@ -2069,6 +2069,11 @@ impl Desk {
                 self.jobs.outputs()
             }
         }
+        // It is below the outputs, but found from here too.
+        let alone = self.extra.is_exclusive();
+        if searching && exclusive::offered() && self.setting_switch(ui, tr("Exclusive mode"), alone) {
+            self.set_exclusive(!alone)
+        }
         let labels: Vec<&str> = AudioQuality::ALL.iter().map(|q| tr(q.label())).collect();
         if let Some(b) = self.setting(ui, tr("Streaming quality")) {
             let mut quality = self.extra.audio_quality.index();
