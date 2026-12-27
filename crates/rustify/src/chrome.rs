@@ -855,7 +855,7 @@ fn resize_cursor(d: ResizeDirection) -> rust_glass::context::Cursor {
 }
 
 /// Moving and resizing for a window without native hit tests. `bar` is what moves it.
-fn frame(ui: &mut Ui, maximized: bool, bar: Rect) -> Option<Action> {
+pub fn frame(ui: &mut Ui, maximized: bool, bar: Rect) -> Option<Action> {
     let a = ui.ctx.screen;
     let size = vec2(a.width(), a.height());
     let id = ui.make_id("caption");
@@ -902,6 +902,18 @@ fn frame(ui: &mut Ui, maximized: bool, bar: Rect) -> Option<Action> {
         }
     }
     action
+}
+
+/// Lets the system move a window or change its size, as [`frame`] found that the pointer wants it.
+pub fn obey(ctx: &mut Context, w: Option<&Window>, action: Action) {
+    let result = match (w, action) {
+        (Some(w), Action::Move) if ctx.hand_off_press() => w.drag_window(),
+        (Some(w), Action::Resize(d)) if ctx.hand_off_press() => w.drag_resize_window(d),
+        _ => Ok(()),
+    };
+    if let Err(e) = result {
+        eprintln!("window: {e}")
+    }
 }
 
 /// The place of a window button, from the left.

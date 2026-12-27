@@ -52,7 +52,7 @@ fn profile_edge(w: f32) -> f32 {
 }
 /// Draws the seal in front of the kind of a page.
 pub type Badge = fn(&mut Ui, Vec2, f32);
-fn slab(id: &str, a: Rect) -> Panel {
+pub fn slab(id: &str, a: Rect) -> Panel {
     let plain = Material { tint: Some(panel_color()), shadow: 0., ..Material::REGULAR };
     Panel::new(id, a).padding(0.).corner(corner()).material(plain)
 }
@@ -202,6 +202,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)
     }

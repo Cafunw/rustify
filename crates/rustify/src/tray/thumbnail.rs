@@ -1,7 +1,9 @@
-//! Playback buttons under the Windows taskbar thumbnail. All calls run on the window thread.
+//! Playback buttons under the Windows taskbar thumbnail, and how far the song is on the button in the
+//! taskbar. All calls run on the window thread.
 use super::Command;
 use crate::i18n::tr;
 use rust_glass::Icon;
+use rustify_player::PlayerState;
 use std::cell::Cell;
 use windows::{
     core::{w, Result},
@@ -10,8 +12,8 @@ use windows::{
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         UI::{
             Shell::{
-                ITaskbarList3, TaskbarList, THBF_ENABLED, THBF_HIDDEN, THBN_CLICKED, THB_FLAGS,
-                THB_ICON, THB_TOOLTIP, THUMBBUTTON,
+                ITaskbarList3, TaskbarList, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, THBF_ENABLED,
+                THBF_HIDDEN, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
             },
             WindowsAndMessaging::{CreateIcon, DestroyIcon, RegisterWindowMessageW, HICON},
         },
@@ -26,6 +28,21 @@ thread_local! {
     static READY: Cell<Option<HWND>> = const { Cell::new(None) };
     // None until a player session is available, and again after sign-out.
     static PLAYING: Cell<Option<bool>> = const { Cell::new(None) };
+    static PLAYED: Cell<Option<Part>> = const { Cell::new(None) };
+}
+
+/// How much of a song has played, in hundredths. The button has no room for more steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    hundredths: u8,
+    paused: bool,
+}
+
+/// `None` where there is no song, or its length is not known.
+pub fn part(a: &PlayerState) -> Option<Part> {
+    let there = a.now_playing.is_some() && (a.playing || a.paused) && a.duration_ms > 0;
+    let hundredths = (a.position_ms * 100).checked_div(a.duration_ms)?.min(100) as u8;
+    there.then_some(Part { hundredths, paused: !a.is_on() })
 }
 
 pub fn register() -> u32 {
@@ -102,6 +119,34 @@ fn button(id: u32, icon: &Glyph, tip: &str, enabled: bool) -> THUMBBUTTON {
     button
 }
 
+/// winit initializes OLE on the window thread.
+fn taskbar() -> Result<ITaskbarList3> {
+    unsafe {
+        let taskbar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
+        taskbar.HrInit()?;
+        Ok(taskbar)
+    }
+}
+
+fn fill(window: HWND) -> Result<()> {
+    let taskbar = taskbar()?;
+    unsafe {
+        let Some(part) = PLAYED.get() else {
+            return taskbar.SetProgressState(window, TBPF_NOPROGRESS);
+        };
+        taskbar.SetProgressValue(window, part.hundredths as u64, 100)?;
+        taskbar.SetProgressState(window, if part.paused { TBPF_PAUSED } else { TBPF_NORMAL })
+    }
+}
+
+pub fn played(part: Option<Part>) {
+    if PLAYED.replace(part) != part {
+        if let Some(window) = READY.get() {
+            let _ = fill(window);
+        }
+    }
+}
+
 fn publish(window: HWND, add: bool) -> Result<()> {
     let playing = PLAYING.get();
     let enabled = playing.is_some();
@@ -118,10 +163,9 @@ fn publish(window: HWND, add: bool) -> Result<()> {
         button(TOGGLE, &toggle, label, enabled),
         button(NEXT, &next, tr("Next track"), enabled),
     ];
-    // winit initializes OLE on the window thread. Explorer copies the icons during the call.
+    let taskbar = taskbar()?;
+    // Explorer copies the icons during the call.
     unsafe {
-        let taskbar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
-        taskbar.HrInit()?;
         if add && taskbar.ThumbBarAddButtons(window, &buttons).is_ok() {
             return Ok(());
         }
@@ -133,6 +177,9 @@ pub fn created(window: HWND) {
     // Explorer may recreate the taskbar button when the window returns from the tray.
     READY.set(Some(window));
     let _ = publish(window, true);
+    if PLAYED.get().is_some() {
+        let _ = fill(window);
+    }
 }
 
 pub fn refresh() {
@@ -142,6 +189,9 @@ pub fn refresh() {
 }
 
 pub fn status(playing: Option<bool>) {
+    if playing.is_none() {
+        played(None);
+    }
     if PLAYING.replace(playing) != playing {
         refresh();
     }
@@ -150,6 +200,7 @@ pub fn status(playing: Option<bool>) {
 pub fn reset() {
     READY.set(None);
     PLAYING.set(None);
+    PLAYED.set(None);
 }
 
 #[cfg(test)]
@@ -170,6 +221,17 @@ mod tests {
             assert_eq!(hidden.szTip[259], 0);
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_button_shows_how_far_a_song_is() {
+        let song = PlayerState { now_playing: Some(Default::default()), playing: true, duration_ms: 200_000, position_ms: 50_999, ..Default::default() };
+        assert_eq!(part(&song), Some(Part { hundredths: 25, paused: false }));
+        assert_eq!(part(&PlayerState { paused: true, ..song.clone() }), Some(Part { hundredths: 25, paused: true }));
+        assert_eq!(part(&PlayerState { position_ms: 300_000, ..song.clone() }).unwrap().hundredths, 100);
+        assert_eq!(part(&PlayerState { duration_ms: 0, ..song.clone() }), None, "a length that is not known");
+        assert_eq!(part(&PlayerState { playing: false, ..song }), None, "it has ended");
+        assert_eq!(part(&PlayerState::default()), None);
     }
 
     #[test]

@@ -457,6 +457,19 @@ pub struct TextEngine {
     /// shows from the last frame is no longer valid.
     pub(crate) atlas_reset: bool,
     grown: bool,
+    /// Goes up when other fonts are used, which is when layouts are no longer right.
+    turn: u64,
+}
+
+/// What each window keeps of its text for itself. The fonts and the atlas are the same for all of them,
+/// and a display of another scale must not empty both in every frame.
+#[derive(Default)]
+pub(crate) struct Seat {
+    layouts: HashMap<u64, (Rc<TextLayout>, u64, f64)>,
+    frame: u64,
+    time: f64,
+    ppp: f32,
+    turn: u64,
 }
 
 impl Default for TextEngine {
@@ -497,6 +510,16 @@ impl TextEngine {
         .unwrap_or_else(|| "monospace".into());
         let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
         let buffer = Buffer::new(&mut fonts, Metrics::new(16.0, 20.0));
+        Self::with(fonts, buffer, sans, mono)
+    }
+
+    /// One without any fonts, for a window that borrows those of another.
+    pub(crate) fn hollow() -> Self {
+        let fonts = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
+        Self::with(fonts, Buffer::new_empty(Metrics::new(16.0, 20.0)), String::new(), String::new())
+    }
+
+    fn with(fonts: FontSystem, buffer: Buffer, sans: String, mono: String) -> Self {
         Self {
             fonts,
             swash: SwashCache::new(),
@@ -521,14 +544,42 @@ impl TextEngine {
             atlas_size: ATLAS_SIZE,
             atlas_reset: false,
             grown: false,
+            turn: 0,
         }
+    }
+
+    /// Puts what a window keeps for itself in place of what is here. The same call takes it back out.
+    pub(crate) fn sit(&mut self, seat: &mut Seat) {
+        let good = seat.turn == self.turn;
+        std::mem::swap(&mut self.layouts, &mut seat.layouts);
+        std::mem::swap(&mut self.frame, &mut seat.frame);
+        std::mem::swap(&mut self.time, &mut seat.time);
+        std::mem::swap(&mut self.ppp, &mut seat.ppp);
+        seat.turn = self.turn;
+        if !good {
+            self.layouts.clear()
+        }
+    }
+
+    /// Draws for another scale from now on, and keeps what the other windows have in the atlas.
+    pub(crate) fn scale(&mut self, ppp: f32) {
+        if ppp != self.ppp {
+            self.ppp = ppp;
+            self.layouts.clear()
+        }
+    }
+
+    /// Lays everything out again, after the fonts changed.
+    fn start_over(&mut self) {
+        self.others.clear();
+        self.layouts.clear();
+        self.turn += 1;
     }
 
     /// Adds a font file. Its family becomes available by name.
     pub fn add_font(&mut self, bytes: Vec<u8>) {
         self.fonts.db_mut().load_font_data(bytes);
-        self.others.clear();
-        self.layouts.clear();
+        self.start_over();
     }
 
     /// Sets the language of the interface, such as `ja`, `ko` or `zh-TW`. It
@@ -542,8 +593,7 @@ impl TextEngine {
         let (_, db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
         self.fonts = FontSystem::new_with_locale_and_db(locale.into(), db);
         self.buffer = Buffer::new(&mut self.fonts, Metrics::new(16.0, 20.0));
-        self.others.clear();
-        self.layouts.clear();
+        self.start_over();
     }
 
     /// Whether there is a font family of this name.
@@ -562,8 +612,7 @@ impl TextEngine {
         self.sans_cyrillic.clear();
         self.title_cyrillic.clear();
         self.all_weights = all_weights;
-        self.others.clear();
-        self.layouts.clear();
+        self.start_over();
     }
 
     /// Switches to a family with a separate one for titles, and others for Cyrillic.
@@ -577,8 +626,7 @@ impl TextEngine {
         self.sans_cyrillic = sans_cyrillic.into();
         self.title_cyrillic = title_cyrillic.into();
         self.all_weights = false;
-        self.others.clear();
-        self.layouts.clear();
+        self.start_over();
     }
 
     /// Keeps layouts that are not drawn for at least `keep`. A layout is
@@ -601,6 +649,7 @@ impl TextEngine {
         self.buffer = Buffer::new(&mut self.fonts, Metrics::new(16.0, 20.0));
         self.swash = SwashCache::new();
         self.layouts = HashMap::new();
+        self.turn += 1;
         self.atlas = HashMap::new();
         self.uploads = Vec::new();
         self.atlas_size = ATLAS_SIZE;
@@ -981,6 +1030,33 @@ impl TextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_of_another_scale_share_fonts_and_glyphs() {
+        let (mut t, mut seat) = (TextEngine::new(), Seat::default());
+        t.begin_frame(1.0, 0.0);
+        t.atlas_reset = false;
+        t.icon(crate::Icon::Play, 20);
+        t.layout("Main", &TextStyle::new(15.0));
+        let glyphs = t.atlas.len();
+        for n in 1..4 {
+            t.sit(&mut seat);
+            t.scale(2.0);
+            t.begin_frame(2.0, n as f64);
+            assert_eq!(t.cached_layouts(), (n > 1) as usize, "frame {n}");
+            t.layout("Beside", &TextStyle::new(15.0));
+            t.sit(&mut seat);
+            t.begin_frame(1.0, n as f64);
+            assert_eq!((t.cached_layouts(), t.atlas.len(), t.atlas_reset), (1, glyphs, false), "frame {n}");
+        }
+        // Other fonts are other fonts in both.
+        t.turn += 1;
+        t.sit(&mut seat);
+        assert_eq!(t.cached_layouts(), 0);
+        t.sit(&mut seat);
+        // Whoever changed them has cleared its own.
+        assert_eq!(t.cached_layouts(), 1);
+    }
 
     #[test]
     #[ignore = "requires a graphics adapter"]

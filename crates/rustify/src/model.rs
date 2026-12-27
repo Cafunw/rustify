@@ -13,6 +13,8 @@ pub enum Route {
     Recents(u64),
     /// What was listened to on this computer.
     Stats,
+    /// From one song to another.
+    Journey,
     Files,
     Themes,
     /// One theme, by the name of its file. Without a name it is the usual colors.
@@ -48,7 +50,7 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats)
+        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats | Self::Journey)
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -824,6 +826,8 @@ pub struct Extras {
     pub song_notes: bool,
     pub plain: bool,
     pub output: Option<String>,
+    /// The outputs that Rustify has for itself while it plays, with an empty one for that of the system.
+    pub exclusive_outputs: std::collections::BTreeSet<String>,
     pub audio_quality: AudioQuality,
     pub download_quality: AudioQuality,
     pub quality_split: bool,
@@ -891,6 +895,8 @@ pub struct Extras {
     pub no_places: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
+    /// The picture that fills the window.
+    pub visual: visual::Choice,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -904,6 +910,19 @@ pub struct Extras {
     /// Japanese, Korean and Chinese in Latin letters below the words.
     #[serde(default)]
     pub lyric_latin: bool,
+    /// The lyrics are in a window over those of other programs too, and the pointer goes through it.
+    pub desk_lyrics: bool,
+    pub desk_lyrics_locked: bool,
+    /// Steps larger or smaller than usual, and where the listener left that window.
+    pub desk_lyrics_size: i8,
+    pub desk_lyrics_place: Option<beside::Place>,
+    /// The same for the window with the big player.
+    pub own_player_place: Option<beside::Place>,
+    /// A card over other windows says which song comes next, and where the listener put it.
+    pub next_card: bool,
+    pub next_card_place: Option<beside::Place>,
+    /// The button in the taskbar fills as the song plays. Windows only.
+    pub taskbar_progress: bool,
     /// From before there were modes. [`Desk::new`] turns it into one.
     #[serde(skip_serializing)]
     pub no_sweep: bool,
@@ -936,6 +955,8 @@ pub struct Extras {
     pub eq_crossfeed: u8,
     /// From -1, only the left side, to 1.
     pub eq_balance: f32,
+    /// What makes up for the headphones on this output.
+    pub eq_headphones: Option<headphones::Headphones>,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,
@@ -1194,6 +1215,8 @@ pub struct View {
     pub more: Rect,
     pub more_has_volume: bool,
     pub signal: signal::Shown,
+    pub headphones: headphones::Chooser,
+    pub sing: sing::Sing,
     pub away: distance::Away,
     /// What the menu of the key grows out of, and whether that is the button for more controls.
     pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,
@@ -1206,6 +1229,8 @@ pub struct View {
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,
+    pub visual: visual::Visual,
+    pub journey: journey::Journey,
     pub fresh: fresh::Record,
     /// Which songs the player passes over.
     pub skips: skips::Told,
@@ -1304,6 +1329,8 @@ pub struct View {
     pub restore: Option<Route>,
     pub started: bool,
     pub outputs: Option<Vec<(String, String)>>,
+    /// Why an output is shared that was wanted alone, once it was said.
+    pub refused: Option<rustify_player::Refusal>,
     pub fullscreen: bool,
     /// Whether the window has the whole screen already. It gets there after `fullscreen` was asked for.
     pub whole_screen: bool,
@@ -1413,7 +1440,10 @@ pub struct View {
     pub key_row: Option<(u64, Vec2)>,
     /// The listener looks at another window.
     pub behind: bool,
-    /// The small player is on the screen.
+    pub beside: Box<beside::Beside>,
+    /// What is drawn now is the big player in its own window, and not in the main one.
+    pub apart: bool,
+    /// The small player is on the screen, or the big one in a window of its own.
     pub mini_there: bool,
     /// The song that the listener knows of.
     pub song_told: String,

@@ -105,16 +105,22 @@ impl Desk {
         region(ctx, "stage", area.translate(whole(vec2(0., 12. * (1. - t)))), |ui| {
             ui.opacity = t;
             let a = ui.available();
-            if icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
+            // Its own window has other buttons, in one of the corners.
+            let (own, both) = (self.v.apart, 2. * aside::LINE + 8.);
+            let from = match own {
+                false => sub(a, 48., 0., a.width() - 96., 40.),
+                true => sub(a, if cfg!(target_os = "macos") { both } else { 0. }, 0., a.width() - both, 40.),
+            };
+            if !own && icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
                 self.v.expanded = false;
                 self.v.fullscreen = false
             }
             // The bar that has it otherwise is gone by now.
-            if t > 0.5 && !css::spotify() && !self.v.fullscreen {
+            if t > 0.5 && !css::spotify() && !self.v.fullscreen && !own {
                 self.dj_button(ui, sub(a, a.width() - 40., 0., 40., 40.))
             }
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
-            if !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
+            if !label.is_empty() && link_text_ex(ui, "from", from, &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
                 if rustify_core::dj::is_uri(&uri) { self.open(ui.ctx, &uri) } else { self.show_playing(ui.ctx) }
             }
@@ -261,12 +267,16 @@ impl Desk {
         let y = 220.;
         let away = w >= 292. && self.can_go_away();
         self.v.away.shown = away;
-        let loud = (w - if away { 162. } else { 128. }).min(170.);
+        let shapes = w >= 300. && !self.v.apart;
+        let loud = (w - if away { 162. } else { 128. } - if shapes { 36. } else { 0. }).min(170.);
         self.volume(ui, sub(a, -6., y + 1., loud, 34.));
         if away {
             self.away_button(ui, sub(a, loud - 4., y + 1., 34., 34.))
         }
         let words = self.v.stage.mode == 1;
+        if shapes && icon(ui, "stage-visual", sub(a, w - 144., y, 36., 36.), Icon::Sparkles, tr("Visualizer"), false) {
+            self.open_visual(ui.ctx)
+        }
         if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
             self.show_mode(if words { 0 } else { 1 })
         }

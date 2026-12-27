@@ -103,6 +103,8 @@ pub enum Cursor {
     ResizeNeSw,
     /// The widget is disabled.
     NotAllowed,
+    /// None at all, for a picture that is only watched. It is back with the next frame that sets another.
+    Hidden,
 }
 
 /// What happened to a widget this frame.
@@ -260,6 +262,17 @@ pub(crate) struct ImageUpload {
     pub h: u32,
     pub rgba: Vec<u8>,
     pub nv12: Option<std::sync::Arc<Vec<u8>>>,
+    pub shader: Option<(Shader, Vec<[f32; 4]>)>,
+}
+
+/// What paints an image on the GPU, see [`Context::paint_image`].
+#[derive(Clone, Copy, Debug)]
+pub struct Shader {
+    /// WGSL. It comes after `data: array<vec4f>`, the picture before as `last: texture_2d<f32>`, the
+    /// sampler `smoothly` and `struct Spot { pos, uv }`, so it only has functions that use them.
+    pub source: &'static str,
+    /// The fragment function in it, which takes a `Spot` and returns the color of that pixel.
+    pub entry: &'static str,
 }
 
 /// The state of one window. Every widget reads and writes it.
@@ -335,6 +348,9 @@ pub struct Context {
     tilt: Vec2,
     scroll_energy: f32,
     toasts: Vec<crate::widgets::toast::ToastState>,
+    /// Set in a frame of a window beside the main one, it gives the messages of that frame to the main
+    /// window. For one that is too small for them.
+    pub toasts_in_main: bool,
     pub(crate) toast_pressed: Option<u64>,
     open_popups: HashMap<Id, bool>,
     /// The popup that the press going on now has closed.
@@ -379,12 +395,43 @@ impl Default for Context {
 impl Context {
     /// Creates the state of a window with the default theme.
     pub fn new() -> Self {
+        Self::with(TextEngine::new())
+    }
+
+    /// The state of another window, which has text and images only while [`Self::trade`] lends them.
+    pub(crate) fn beside(main: &Self) -> Self {
+        let mut ctx = Self::with(TextEngine::hollow());
+        ctx.graphics = main.graphics.clone();
+        ctx.waker = main.waker.clone();
+        ctx.paint.software = main.paint.software;
+        ctx.follow(main);
+        ctx
+    }
+
+    /// Takes over the appearance of the main window.
+    pub(crate) fn follow(&mut self, main: &Self) {
+        if self.theme != main.theme {
+            self.theme = main.theme.clone()
+        }
+        self.quality = main.quality;
+        self.retention = main.retention;
+    }
+
+    /// Lends fonts, glyphs and the numbers of images to another window. The same call takes them back.
+    pub(crate) fn trade(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.text, &mut other.text);
+        std::mem::swap(&mut self.uploads, &mut other.uploads);
+        std::mem::swap(&mut self.removed_images, &mut other.removed_images);
+        std::mem::swap(&mut self.next_image, &mut other.next_image);
+    }
+
+    fn with(text: TextEngine) -> Self {
         Self {
             input: Input::new(),
             theme: Theme::default(),
             paint: Paint::default(),
             graphics: String::new(),
-            text: TextEngine::new(),
+            text,
             time: 0.0,
             dt: 0.0,
             frame: 0,
@@ -423,6 +470,7 @@ impl Context {
             tilt: Vec2::ZERO,
             scroll_energy: 0.0,
             toasts: Vec::new(),
+            toasts_in_main: false,
             toast_pressed: None,
             open_popups: HashMap::new(),
             dismissed: None,
@@ -561,7 +609,9 @@ impl Context {
             Some((id, frames)) if frames > 0 => Some((id, frames - 1)),
             _ => None,
         };
-        crate::widgets::toast::show_toasts(self);
+        if !self.toasts_in_main {
+            crate::widgets::toast::show_toasts(self)
+        }
         if self.input.released || !self.input.down {
             self.dismissed = None;
             self.active = None;
@@ -1436,7 +1486,7 @@ impl Context {
     pub fn add_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> ImageId {
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None, shader: None });
         id
     }
 
@@ -1452,7 +1502,24 @@ impl Context {
             self.next_image += 1;
             ImageId(self.next_image - 1)
         });
-        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data) });
+        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data), shader: None });
+        Some(id)
+    }
+
+    /// Paints an image of `width` by `height` pixels with a shader, and returns its id. Give the id back to
+    /// paint the next picture over it. What the shader returns is taken as opaque with an alpha of 1.
+    /// `None` without a GPU.
+    pub fn paint_image(&mut self, reuse: Option<ImageId>, (width, height): (u32, u32), shader: Shader, data: Vec<[f32; 4]>) -> Option<ImageId> {
+        if self.paint.software || width == 0 || height == 0 || width.max(height) > 8192 {
+            return None;
+        }
+        let id = reuse.unwrap_or_else(|| {
+            self.next_image += 1;
+            ImageId(self.next_image - 1)
+        });
+        // A picture that nobody has seen yet need not be painted.
+        self.uploads.retain(|u| u.id != id || u.shader.is_none());
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba: Vec::new(), nv12: None, shader: Some((shader, data)) });
         Some(id)
     }
 

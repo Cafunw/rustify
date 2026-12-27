@@ -60,6 +60,8 @@ pub enum Menu {
     Controls,
     /// How fast a podcast is played.
     Pace,
+    /// The pictures of the visualizer.
+    Pictures,
     /// An entry of the sidebar of the Apple Music version, with the menu it has elsewhere.
     Side(SideHidden, Option<Box<Menu>>),
     /// What is hidden in this part of the sidebar, to be shown again.
@@ -134,6 +136,7 @@ impl Menu {
             Columns { album, .. } => format!("columns:{album}"),
             Controls => "controls".into(),
             Pace => "pace".into(),
+            Pictures => "pictures".into(),
             Side(e, _) => format!("side:{}:{}", e.group, e.key),
             Hidden(group) => format!("hidden:{group}"),
             Profile { username, .. } => format!("profile:{username}"),
@@ -337,6 +340,8 @@ impl Part {
 
 enum Do {
     Pace(f32),
+    Picture(visual::Pick),
+    Visualizer,
     /// Hides this entry of the sidebar, or shows it again.
     Hide(SideHidden, bool),
     Open(Route),
@@ -355,6 +360,8 @@ enum Do {
     /// It becomes a file, or a file becomes a new one.
     SaveList(String, String),
     LoadList,
+    /// The page that finds a path between two songs, and one of them.
+    Journey(Option<Track>),
     /// What can be put right in it.
     Clean(String, String),
     OpenUrl(String),
@@ -411,8 +418,10 @@ enum Do {
     Skip,
     Flip(Pane),
     Canvas,
+    Sing,
     Mini,
     FullScreen,
+    OwnWindow,
 }
 use Menu::*;
 
@@ -772,7 +781,8 @@ impl Desk {
                         }),
                     ))
                 }
-                list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider())
+                list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider());
+                list.push(Entry::new(Icon::Journey, tr("Path between two songs"), Do::Journey(None)))
             }
             Short(t, by) => {
                 let mut all = self.options(&Song(t.clone(), None), ctx);
@@ -940,6 +950,10 @@ impl Desk {
                         )
                         .divider(),
                     );
+                    if track.uri.starts_with("spotify:track:") {
+                        let label = if self.journey_ends_with(&track) { tr("Path to this song") } else { tr("Path from this song") };
+                        list.push(Entry::new(Icon::Journey, label, Do::Journey(Some(track.clone()))))
+                    }
                     let artists: Vec<ArtistRef> = track
                         .artists
                         .iter()
@@ -1387,6 +1401,13 @@ impl Desk {
                     list.push(Entry::mark(pace_label(pace), (pace - now).abs() < 0.01, Do::Pace(pace)))
                 }
             }
+            Pictures => {
+                for s in visual::Scene::ALL {
+                    list.push(Entry::mark(s.label(), s == self.scene(), Do::Picture(visual::Pick::Scene(s))))
+                }
+                list.push(Entry::new(Icon::Forward, tr("Next picture"), Do::Picture(visual::Pick::Next)).hint("N").divider());
+                list.push(Entry::switch(Icon::Wave, tr("Change on the beat"), self.extra.visual.roams, Do::Picture(visual::Pick::Roam)))
+            }
             Controls => {
                 if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
                     list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions));
@@ -1395,7 +1416,8 @@ impl Desk {
                 if let Some(t) = self.movable() {
                     let shift = self.extra.transpose.of(&t.uri);
                     let entry = Entry::new(Icon::Sliders, tr("Key"), Do::Key);
-                    list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) })
+                    list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) });
+                    list.push(Entry::switch(Icon::Mic, tr("Sing along"), self.sings(), Do::Sing).hint(self.extra.shortcuts.label(shortcuts::Action::SingAlong)))
                 }
                 if self.signal_light().is_some() {
                     list.push(Entry::new(Icon::Wave, tr("Signal path"), Do::Signal))
@@ -1423,8 +1445,12 @@ impl Desk {
                 }
                 let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
                 list.push(Entry::new(Icon::ArrowsOut, label, Do::FullScreen).divider());
+                list.push(Entry::new(Icon::Sparkles, tr("Visualizer"), Do::Visualizer).hint(self.extra.shortcuts.label(shortcuts::Action::Visualizer)));
                 if self.can_mini_player() {
                     list.push(Entry::new(Icon::MiniPlayer, tr("Mini player"), Do::Mini))
+                }
+                if self.can_stand_aside() {
+                    list.push(Entry::switch(Icon::Window, tr("Player in its own window"), self.v.beside.aside.on, Do::OwnWindow))
                 }
                 if self.movie.available == Some(true) {
                     list.push(Entry::switch(Icon::Photo, tr("Canvas video"), self.extra.canvas, Do::Canvas))
@@ -2301,6 +2327,7 @@ impl Desk {
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
                 Do::LoadList => self.ask_list_file(ctx),
+                Do::Journey(song) => self.open_journey(song),
                 Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
                 Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx
@@ -2327,6 +2354,8 @@ impl Desk {
                     }
                     self.save()
                 }
+                Do::Picture(pick) => self.pick_visual(ctx, pick),
+                Do::Visualizer => self.open_visual(ctx),
                 Do::Pace(pace) => {
                     self.extra.pace = (pace != 1.).then_some(pace);
                     self.save();
@@ -2348,11 +2377,13 @@ impl Desk {
                     self.extra.canvas ^= true;
                     self.save()
                 }
+                Do::Sing => self.toggle_voice(),
                 Do::Shuffle => self.toggle_shuffle_active(),
                 Do::Repeat => self.cycle_repeat_active(),
                 Do::Skip => self.skip(1),
                 Do::Mini => self.v.mini_requested = true,
                 Do::FullScreen => self.full_screen(),
+                Do::OwnWindow => self.show_aside(!self.v.beside.aside.on),
                 Do::Edit(u) => {
                     if let Some(Page::List(p)) = self.pages.get(&Route::item(&u)).map(AsRef::as_ref)
                     {

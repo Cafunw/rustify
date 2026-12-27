@@ -30,6 +30,9 @@ Changes of our own
   segments, sliders and switches use the same gesture handling.
 - Tab and segment tap timing applies only to the lens. Native input, the
   frame clock and the rest of the interface remain untouched.
+- `beside.rs` and `app/sides.rs` open windows beside the main one. They borrow
+  its fonts, glyphs, images and shaders, so `gpu/mod.rs` keeps the shaders apart
+  from what each window has for itself.
 
 Run `cargo test --manifest-path vendor/rust-glass/Cargo.toml -- --include-ignored`
 from the root of Rustify after updating.

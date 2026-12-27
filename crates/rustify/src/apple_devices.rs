@@ -34,7 +34,7 @@ impl Desk {
         surface(ui, a, 16., 0.);
         ui.painter().icon(vec2(a.left() + 25., a.center().y), 23., Icon::Devices, accent_color());
         text_snug(ui, sub(a, 47., 0., a.width() - 96., OUTPUT), tr("This computer"), 16., Weight::Bold, WHITE);
-        let Some(devices) = &self.v.outputs else {
+        let Some(devices) = self.v.outputs.clone() else {
             spinner(ui, ui.available().center(), 1.);
             return;
         };
@@ -42,7 +42,8 @@ impl Desk {
             para(ui, tr("Output unavailable. Choose a connected device."))
         }
         let mut change = None;
-        ScrollArea::new().id("outputs").fade(6., 20.).show(ui, |ui| {
+        let room = self.exclusive_switch(ui);
+        ScrollArea::new().id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
             ui.spacing = 8.;
             let mut rows: Vec<_> = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str()))).collect();
             let mut places: Vec<Rect> = rows.iter().map(|_| row(ui, OUTPUT)).collect();
