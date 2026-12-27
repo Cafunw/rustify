@@ -39,17 +39,14 @@ fn note(heard: &mut Heard, p: &stats::Piece) {
     heard.note(&p.uri, &p.title, p.by.first().map_or("", |a| &a.1), p.at)
 }
 
-#[cfg(test)]
-impl Desk {
-    /// Whether it is on record that a song was heard within a day.
-    pub fn heard_lately(&self, t: &Track) -> bool {
-        Freshness { days: 1, ..self.freshness() }.too_soon(t, now_secs())
-    }
-}
 impl Desk {
     /// How the listener wants songs that were heard lately to be treated.
     fn freshness(&self) -> Freshness {
         Freshness { fewer: !self.extra.plain_shuffle, days: self.extra.spare_days, heard: self.v.fresh.heard.clone() }
+    }
+    /// Whether the listener is to be spared from this song for now.
+    pub fn heard_lately(&self, t: &Track) -> bool {
+        self.freshness().too_soon(t, now_secs())
     }
     pub fn send_freshness(&self, anew: bool) {
         self.player.send(PlayerCommand::SetFreshness { to: self.freshness(), anew })
@@ -115,7 +112,7 @@ impl Desk {
     }
 
     /// A radio is a playlist that Spotify made. One that was not opened as a radio here is known by its name.
-    fn is_radio(&self, label: &str, uri: &str) -> bool {
+    pub fn is_radio(&self, label: &str, uri: &str) -> bool {
         self.v.radios.values().any(|r| r == uri) || uri.starts_with("spotify:playlist:37i9dQZF1E") && label.to_lowercase().contains("radio")
     }
     /// The songs of a radio behind the one at `start`, with those at the end that the listener wants to be spared
@@ -143,6 +140,7 @@ impl Desk {
                 ui.styled_text(what, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
             }
         }
+        self.smart_shuffle_setting(ui);
         let times = [tr("Off"), tr("1 day"), tr("1 week"), tr("1 month")];
         if let Some(b) = self.setting_of(ui, tr("Avoid recently heard songs"), &times) {
             let mut at = DAYS.iter().position(|d| *d == self.extra.spare_days).unwrap_or(0);

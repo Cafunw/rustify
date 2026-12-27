@@ -89,22 +89,34 @@ fn clear_width(ui: &mut Ui) -> f32 {
 impl Desk {
     /// How long the queue goes on, to the minute. Nothing where nobody can say.
     pub fn queue_time(&self) -> Option<String> {
+        self.queue_times().map(|[long, _]| long)
+    }
+    /// The same in some words and in fewer.
+    fn queue_times(&self) -> Option<[String; 2]> {
         let a = &self.audio;
         let rest = a.duration_ms.saturating_sub(a.position_ms) as f64 / a.speed().max(0.1) as f64;
         let minutes = (a.upcoming_ms? + rest as u64).div_ceil(60_000);
-        Some(tf("{time} left", &[("time", &format_duration_long(minutes * 60_000))]))
+        let time = format_duration_long(minutes * 60_000);
+        Some([tf("{time} left", &[("time", &time)]), time])
     }
     /// What belongs to the whole queue: how long it goes on, a button that saves it and one for those before it. They have the line `a` to
     /// themselves, or its right end next to a title that is `beside` wide.
     pub fn queue_tools(&mut self, ui: &mut Ui, a: Rect, beside: Option<f32>) {
         let all = !self.audio.upcoming.is_empty() && self.audio.now_playing.is_some();
-        let earlier = ui.ctx.animate_bool(Id::new("earlier-there"), self.has_earlier(), Tuning::SMOOTH).clamp(0., 1.);
+        let mut there = |key: &str, on: bool| ui.ctx.animate_bool(Id::new(key), on, Tuning::SMOOTH).clamp(0., 1.);
+        let earlier = there("earlier-there", self.has_earlier());
+        let guests = there("guests-there", all && self.has_guest_button());
+        // The other version has it next to AutoPlay.
+        let tunes = all && self.has_tune_button() && !css::apple();
+        let tune = there("tune-there", tunes);
         if !all && earlier < 0.01 {
             return;
         }
-        let time = self.queue_time().filter(|_| all).unwrap_or_default();
-        let end = a.width() - BUTTON * (all as u8 as f32 + earlier) - 6.;
+        let end = a.width() - BUTTON * (all as u8 as f32 + earlier + guests + tune) - 6.;
         let (size, weight) = if css::spotify() { (12.6, Weight::Regular) } else { (13., Weight::Medium) };
+        // In a narrow panel there may only be room for the time itself, or for none.
+        let room = end - beside.map_or(4., |title| title + 14.);
+        let time = self.queue_times().filter(|_| all).into_iter().flatten().find(|s| ui.ctx.measure(s, size, weight).x + 1. <= room).unwrap_or_default();
         let id = ui.make_id("queue-time");
         changing(ui, id, &time, size, weight, MUTED, |w| match beside {
             Some(title) => {
@@ -119,6 +131,20 @@ impl Desk {
             ui.opacity *= earlier;
             let z = 0.6 + 0.4 * earlier;
             self.earlier_button(ui, Rect::from_center_size(b.center() - vec2(if all { BUTTON * earlier } else { 0. }, 0.), Vec2::splat(BUTTON * z)));
+            ui.opacity = before
+        }
+        if tunes {
+            let before = ui.opacity;
+            ui.opacity *= tune;
+            let at = b.center() - vec2(BUTTON * (1. + earlier), 0.);
+            self.tune_button(ui, Rect::from_center_size(at, Vec2::splat(BUTTON * (0.6 + 0.4 * tune))));
+            ui.opacity = before
+        }
+        if all && self.has_guest_button() {
+            let before = ui.opacity;
+            ui.opacity *= guests;
+            let at = b.center() - vec2(BUTTON * (1. + earlier + tune), 0.);
+            self.guest_button(ui, Rect::from_center_size(at, Vec2::splat(BUTTON * (0.6 + 0.4 * guests))));
             ui.opacity = before
         }
         if all && icon(ui, "save-queue", b, Icon::PlusCircle, tr("Save queue as a playlist"), false) {

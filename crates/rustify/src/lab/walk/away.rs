@@ -35,6 +35,7 @@ async fn a_hidden_window_keeps_up() {
     // One song after the other, without a frame in between.
     let Page::List(l) = &*page else { panic!("a playlist") };
     let songs = &l.tracks[..3];
+    d.extra.spare_days = 1;
     assert!(songs.iter().all(|t| !d.heard_lately(t)));
     for t in songs {
         d.v.meter.counted = Some(stats::Piece { at: rustify_player::now_secs(), ..stats::Piece::of(t) });

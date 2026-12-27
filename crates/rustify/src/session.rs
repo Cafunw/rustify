@@ -394,6 +394,9 @@ impl Desk {
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
         player.set_shuffle(prefs.shuffle);
+        if prefs.shuffle && extra.smart_shuffle && extra.smart_on {
+            player.send(PlayerCommand::Guests(rustify_player::Guest::Smart(true)))
+        }
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
             "context" => RepeatMode::Context,
@@ -610,6 +613,7 @@ impl Desk {
             p.autoplay = a.autoplay;
             if a.context_uri != rustify_core::dj::URI {
                 p.shuffle = a.shuffle;
+                self.extra.smart_on = a.smart;
                 p.auto_advance = a.auto_advance;
                 p.repeat = format!("{:?}", a.repeat).to_lowercase();
             }
@@ -1272,6 +1276,11 @@ impl Desk {
         }
     }
     pub fn toggle_shuffle_active(&mut self) {
+        if !self.smarter_shuffle() {
+            self.flip_shuffle()
+        }
+    }
+    pub fn flip_shuffle(&mut self) {
         let on = !self.audio.shuffle;
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.set_shuffle(&id, on);
@@ -2101,6 +2110,8 @@ impl Desk {
         self.pasted(ctx);
         self.keep_lists(ctx);
         self.smart_tick(ctx);
+        self.tune_tick();
+        self.wander_tick(ctx);
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
         } else {
@@ -2515,6 +2526,7 @@ impl Desk {
                 Event::Care(news) => self.care_news(ctx, news),
                 Event::Cast(news) => self.cast_news(ctx, news),
                 Event::Journey(news) => self.journey_news(ctx, news),
+                Event::Wander(news) => self.wander_news(ctx, news),
                 Event::Places(uri, places) => self.places_found(ctx, uri, places),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
