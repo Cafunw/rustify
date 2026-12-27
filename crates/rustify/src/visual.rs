@@ -317,7 +317,7 @@ fn turned(c: Color, by: f32, light: f32) -> Color {
 }
 /// The colors as a picture in the dark needs them: none of them black, and none of them so pale that white words on
 /// it are lost.
-fn lit(colors: [u32; 3]) -> [Color; 3] {
+pub fn lit(colors: [u32; 3]) -> [Color; 3] {
     colors.map(|c| {
         let c = Color::hex(c);
         let (h, s, v) = c.to_hsv();

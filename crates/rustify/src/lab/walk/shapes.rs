@@ -140,3 +140,123 @@ async fn lyrics_and_new_songs_on_the_picture() {
     }
     css::set_skin(Skin::Glass);
 }
+/// A path between two songs: from the menu of one song, the search for the other, the picture and the list, another
+/// song for a step, and the way back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_path_leads_from_one_song_to_another() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("53-{tag}-{s}");
+        let songs = crate::lab::fixture::all_tracks();
+        w.desk().open_journey(None);
+        w.wait().await;
+        w.frames(40);
+        w.save(&shot("0-empty"));
+        assert_eq!(w.desk().v.journey.asks, Some(0), "{tag}: the first song is asked for");
+        // What plays is offered before a word is typed.
+        let now = w.desk().audio.now_playing.clone().expect("a song");
+        w.tap(Key::Enter);
+        w.wait().await;
+        assert_eq!(w.desk().v.journey.ends[0].as_ref().map(|t| &t.uri), Some(&now.uri), "{tag}");
+        assert_eq!(w.desk().v.journey.asks, Some(1), "{tag}: now the last one");
+        w.frames(30);
+        w.events(&[E::Text("harbo".into())]);
+        w.frames(30);
+        w.wait().await;
+        w.frames(30);
+        w.save(&shot("1-search"));
+        let goal = songs.iter().filter(|t| t.title.to_lowercase().contains("harbo") || t.artist_names.to_lowercase().contains("harbo")).nth(1).expect("some").clone();
+        w.tap(Key::Down);
+        w.tap(Key::Enter);
+        w.frames(6);
+        w.save(&shot("2-looks"));
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1);
+            if !w.desk().v.journey.way.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(w.desk().v.journey.songs.last().map(|t| t.uri.clone()), Some(goal.uri.clone()), "{tag}");
+        assert_eq!(w.desk().v.journey.way.len(), 20, "{tag}");
+        w.strip(&shot("3-grows"), rect(0., 0., NORMAL.0 as f32, NORMAL.1 as f32), 36, 6);
+        w.frames(90);
+        w.save(&shot("4-path"));
+        let way = w.desk().v.journey.way.clone();
+        // Another song for the third step, and back.
+        let third = w.top("Another song here");
+        w.press(third);
+        w.frames(8);
+        w.save(&shot("5-other"));
+        let new = w.desk().v.journey.way.clone();
+        assert_eq!(way.iter().zip(&new).filter(|(a, b)| a != b).count(), 1, "{tag}: one song is another one");
+        w.frames(40);
+        w.click("Undo");
+        w.frames(40);
+        assert_eq!(w.desk().v.journey.way, way, "{tag}");
+        // It plays, and the picture shows where.
+        let play = w.top("Play");
+        w.press(play);
+        w.wait().await;
+        assert_eq!(w.desk().audio.context_label, format!("{} to {}", now.title, goal.title), "{tag}");
+        w.desk().player.send(PlayerCommand::Next);
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.wait().await
+        }
+        w.save(&shot("6-plays"));
+        w.click("Another path");
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1)
+        }
+        let other = w.desk().v.journey.way.clone();
+        // There are hardly more songs here than one path has.
+        assert!(other != way && other.len() > 12, "{tag}: {way:?} {other:?}");
+        w.click("Save as playlist");
+        w.wait().await;
+        w.frames(30);
+        w.save(&shot("7-saves"));
+        assert!(matches!(&w.desk().v.menu, Some(Menu::Edit { name, .. }) if *name == format!("{} to {}", now.title, goal.title)), "{tag}");
+        w.tap(Key::Escape);
+        w.wait().await;
+    }
+    css::set_skin(Skin::Glass);
+}
+/// The same in the smallest window, begun from the menu of a song, and with a short and a long path.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_path_fits_in_a_small_window() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::playing(SMALL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("53-{tag}-{s}");
+        let songs = crate::lab::fixture::all_tracks();
+        w.desk().open_journey(Some(songs[3].clone()));
+        assert!(w.desk().journey_ends_with(&songs[40]) && !w.desk().journey_ends_with(&songs[3]));
+        w.desk().open_journey(Some(songs[40].clone()));
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1);
+            if !w.desk().v.journey.way.is_empty() {
+                break;
+            }
+        }
+        w.frames(100);
+        w.save(&shot("a-small"));
+        w.click("10 songs");
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1)
+        }
+        assert_eq!(w.desk().v.journey.way.len(), 10, "{tag}");
+        w.save(&shot("b-short"));
+        w.click("Turn the path around");
+        w.frames(4);
+        assert_eq!(w.desk().v.journey.ends[0].as_ref().map(|t| t.uri.clone()), Some(songs[40].uri.clone()), "{tag}");
+        w.save(&shot("c-turned"));
+    }
+    css::set_skin(Skin::Glass);
+}

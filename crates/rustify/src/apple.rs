@@ -1643,7 +1643,7 @@ impl Desk {
         let own = Tools { field: 0., gap: 0., share: shares, previews: previews.is_some() }.wide();
         let least = 44. * (searches as u8 + what.is_some() as u8) as f32 + if subject.is_some() { own + 8. } else { 0. };
         let room = right - least - history.right() - 52.;
-        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats);
+        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats | Route::Journey);
         // While something is to be found on the page, the search of Spotify makes room for that.
         let gives = if searches && self.v.apple.find_asked { (room - 36.).clamp(0., FIELD - 36.) } else { 0. };
         let (least, fits) = (least + gives, room - gives >= LEAST);

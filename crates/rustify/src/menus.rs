@@ -360,6 +360,8 @@ enum Do {
     /// It becomes a file, or a file becomes a new one.
     SaveList(String, String),
     LoadList,
+    /// The page that finds a path between two songs, and one of them.
+    Journey(Option<Track>),
     /// What can be put right in it.
     Clean(String, String),
     OpenUrl(String),
@@ -778,7 +780,8 @@ impl Desk {
                         }),
                     ))
                 }
-                list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider())
+                list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider());
+                list.push(Entry::new(Icon::Journey, tr("Path between two songs"), Do::Journey(None)))
             }
             Short(t, by) => {
                 let mut all = self.options(&Song(t.clone(), None), ctx);
@@ -946,6 +949,10 @@ impl Desk {
                         )
                         .divider(),
                     );
+                    if track.uri.starts_with("spotify:track:") {
+                        let label = if self.journey_ends_with(&track) { tr("Path to this song") } else { tr("Path from this song") };
+                        list.push(Entry::new(Icon::Journey, label, Do::Journey(Some(track.clone()))))
+                    }
                     let artists: Vec<ArtistRef> = track
                         .artists
                         .iter()
@@ -2308,6 +2315,7 @@ impl Desk {
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
                 Do::LoadList => self.ask_list_file(ctx),
+                Do::Journey(song) => self.open_journey(song),
                 Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
                 Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx

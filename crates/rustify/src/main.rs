@@ -34,6 +34,7 @@ mod hotkeys;
 mod i18n;
 mod icons;
 mod instance;
+mod journey;
 mod jump;
 mod keep;
 #[cfg(feature = "lab")]
