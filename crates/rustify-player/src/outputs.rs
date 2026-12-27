@@ -49,6 +49,8 @@ pub(super) struct Outputs {
     /// The song that is loading takes over from one that was heard.
     flows: bool,
     looked: Option<Instant>,
+    /// The output here and its volume, while a speaker in the network has the sound.
+    home: (Option<String>, f32),
 }
 
 #[derive(Debug, PartialEq)]
@@ -94,6 +96,17 @@ impl Engine {
         }
         self.publish()
     }
+    /// The sound goes to a speaker in the network. What is only a preview stays on the output that it had.
+    pub(super) fn leave_home(&mut self) {
+        self.outputs.home = (self.output.clone(), self.state.volume)
+    }
+    /// The output of this computer, for what is only a preview.
+    pub(super) fn own_output(&self) -> Option<&str> {
+        if self.is_away() { self.outputs.home.0.as_deref() } else { self.output.as_deref() }
+    }
+    pub(super) fn own_volume(&self) -> f32 {
+        if self.is_away() { self.outputs.home.1 } else { self.state.volume }
+    }
     fn keep_volume(&mut self, id: String) {
         if self.state.volumes.get(&id) != Some(&self.state.volume) {
             Arc::make_mut(&mut self.state.volumes).insert(id, self.state.volume);
@@ -104,6 +117,9 @@ impl Engine {
         let (chosen, fell) = (std::mem::take(&mut self.outputs.chosen), std::mem::take(&mut self.outputs.fell));
         let Some(sink) = player.sink().cloned() else { return };
         let other = self.outputs.sink.as_ref().is_none_or(|old| old.id != sink.id);
+        if self.state.sink.as_deref() != Some(sink.id.as_str()) {
+            self.state.sink = Some(sink.id.as_str().into())
+        }
         if other && !chosen {
             let before = self.state.volume;
             let own = self.state.volumes.get(&sink.id).copied();
@@ -398,6 +414,24 @@ mod tests {
         engine.set_volume(0.6);
         assert_eq!(on(&mut engine, "Desk"), 0.6);
         assert_eq!(engine.state.volumes.get("Kitchen"), Some(&UNHEARD));
+        assert_eq!(engine.state.sink.as_deref(), Some("Desk"));
+        // A speaker in the network has its own, and a preview is heard here as before.
+        engine.output = Some("Desk".into());
+        engine.apply_meta_command(PlayerCommand::SetOutput(Some(AWAY.into())));
+        for _ in 0..2 {
+            engine.set_volume(0.1);
+            assert_eq!((engine.own_output(), engine.own_volume()), (Some("Desk"), 0.6));
+            let audio = silence();
+            let there = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels, Some(AWAY), engine.eq.clone(), 0.1, "volumes").unwrap();
+            engine.meet_output(&there);
+            engine.player = Some(there)
+        }
+        assert_eq!((engine.state.volume, engine.state.volumes.get("Desk")), (0.1, Some(&0.6)));
+        assert_eq!(engine.state.sink.as_deref(), Some("Desk"), "the one here is still that one");
+        engine.set_volume(0.6);
+        engine.apply_meta_command(PlayerCommand::SetOutput(Some("Desk".into())));
+        assert!(engine.state.sink.is_none());
+        assert_eq!(on(&mut engine, "Desk"), 0.6);
         for id in ["Over ears", "Desk", "Kitchen"] {
             pretend::unplug(id)
         }

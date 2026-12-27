@@ -136,11 +136,11 @@ impl Desk {
     pub fn can_stretch(&self) -> bool {
         self.audio.duration_ms > 0 && self.movable().is_some_and(|t| !rustify_player::is_speech(t))
     }
-    fn longer(&self) -> Option<&Longer> {
-        self.audio.longer.as_ref().filter(|_| self.remote_target().is_none())
+    pub fn longer(&self) -> Option<&Longer> {
+        self.audio.longer.as_ref().filter(|_| !self.plays_elsewhere())
     }
     /// How long it still goes on after `past`. `None` where there is no end.
-    pub fn left_ms(&self, past: u64) -> Option<u64> {
+    fn left_ms(&self, past: u64) -> Option<u64> {
         let left = self.audio.duration_ms.saturating_sub(past);
         self.longer().map_or(Some(left), |l| Some((left as f64 + l.adds()?).max(0.) as u64))
     }

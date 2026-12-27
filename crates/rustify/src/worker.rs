@@ -34,7 +34,7 @@ pub enum ExportOutcome {
 
 pub enum Event {
     Outputs(Vec<(String, String)>),
-    DeviceFormat(Option<String>, Option<signal::DeviceFormat>),
+    DeviceFormat(Option<String>, Option<signal::DeviceFormat>, Option<f32>),
     Headphones(headphones::News),
     Account(String, String),
     Saved(String, u64, bool),
@@ -105,7 +105,10 @@ pub enum Event {
     /// The friends with their last songs, or why nobody knows them.
     Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
     Cast(cast::News),
+    Sharing(collab::News),
     Journey(journey::News),
+    Concerts(concerts::News),
+    Jam(jam::News),
     Wander(wander::News),
     /// Which places of a song sound alike, if somebody could look through it.
     Places(String, Option<Arc<rustify_player::Places>>),
@@ -312,7 +315,7 @@ impl Jobs {
                 }
                 Page::Home(load_home(&pf, f).await?)
             }
-            Route::Search(q) if q.is_empty() => Page::Browse(load_browse(&pf).await?),
+            Route::Search(q) if q.is_empty() => Page::Browse(concerts::with_events(load_browse(&pf).await?)),
             Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Search(q) => {
                 Page::Search(load_search(&pf, q).await?)
@@ -370,6 +373,8 @@ impl Jobs {
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
             Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
+            Route::Concert(u) => Page::Concert(Box::new(rustify_core::concerts::load_concert(&pf, u).await?)),
+            Route::Tour(u, place) => Page::Tour(rustify_core::concerts::load_tour(&pf, u, place).await?),
             Route::Section(u) => {
                 let s = load_home_section(&pf, u).await?;
                 Page::Cards(CardPage { title: s.title, subtitle: s.subtitle, cards: s.cards, cut: s.cut, from: None })
@@ -378,7 +383,7 @@ impl Jobs {
                 let (name, cards) = load_artist_shelf(&pf, u, *shelf).await?;
                 Page::Cards(CardPage { title: pages::shelf_title(*shelf, &name), cards, ..Default::default() })
             }
-            Route::Cards(_) | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey => {
+            Route::Cards(_) | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey | Route::Concerts => {
                 return Err(SpotifyError::Status {
                     status: 200,
                     body: "card pages are local".into(),
@@ -515,12 +520,13 @@ impl Jobs {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Outputs(Player::outputs())));
     }
-    /// Asks what the system plays to an output.
+    /// Asks what the system plays to an output, and how loud.
     pub fn device_format(&self, output: Option<String>) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || {
             let format = signal::device_format(output.as_deref());
-            j.send(Event::DeviceFormat(output, format))
+            let volume = rustify_player::system_volume(output.as_deref());
+            j.send(Event::DeviceFormat(output, format, volume))
         });
     }
     pub fn scan(&self, dirs: Vec<String>) {

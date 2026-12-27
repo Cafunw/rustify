@@ -163,7 +163,9 @@ pub async fn listenbrainz(client: &Client, root: &str, token: &str, listens: &[L
         200..=299 => Answer::Taken,
         401 | 403 => Answer::SignIn,
         400 | 413 => Answer::Never,
-        _ => Answer::Later(wait.map(Duration::from_secs)),
+        429 => Answer::Later(wait.map(|s: u64| Duration::from_secs(s.max(1)))),
+        // The header is there with every answer, and says nothing about when an error is over.
+        _ => Answer::Later(None),
     }
 }
 
@@ -382,6 +384,8 @@ mod tests {
             ("401 Unauthorized", "{}"),
             ("400 Bad Request", "{}"),
             ("502 Bad Gateway", "<html>"),
+            ("503 Service Unavailable\r\nX-RateLimit-Reset-In: 0", "{}"),
+            ("429 Too Many Requests\r\nX-RateLimit-Reset-In: 0", "{}"),
         ]);
         let c = direct();
         assert_eq!(listenbrainz_name(&c, &root, "made-up").await, Ok("listener".into()));
@@ -389,10 +393,10 @@ mod tests {
         assert_eq!(listenbrainz_name(&c, &root, "wrong").await, Err(Stop::Refused));
         assert_eq!(listenbrainz_name(&c, &root, "two\nlines").await, Err(Stop::Refused), "without asking");
         let mut answers = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..7 {
             answers.push(listenbrainz(&c, &root, "made-up", &[song(1)], false).await)
         }
-        assert_eq!(answers, [Answer::Taken, Answer::Later(Some(Duration::from_secs(7))), Answer::SignIn, Answer::Never, Answer::Later(None)]);
+        assert_eq!(answers, [Answer::Taken, Answer::Later(Some(Duration::from_secs(7))), Answer::SignIn, Answer::Never, Answer::Later(None), Answer::Later(None), Answer::Later(Some(Duration::from_secs(1)))]);
         assert!(heard.iter().nth(1).unwrap().starts_with("POST /1/submit-listens "));
         assert_eq!(listenbrainz(&c, "http://127.0.0.1:1", "made-up", &[song(1)], false).await, Answer::Later(None), "nobody there");
     }

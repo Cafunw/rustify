@@ -121,6 +121,8 @@ async fn lyrics_and_new_songs_on_the_picture() {
         // It may wait for the next bar of this one.
         until(&mut w, "the next song", |d| d.audio.now_playing.as_ref().is_some_and(|t| t.uri != before)).await;
         w.frames(110);
+        // Nothing but the picture is drawn, which has the colors of the new cover all the same.
+        until(&mut w, "the cover of the next song", |d| d.audio.now_playing.as_ref().is_some_and(|t| d.art.palette(&t.art).is_some())).await;
         w.save(&shot("c-next"));
         // They change by themselves once that is chosen.
         w.app.0.pick_visual(&mut w.host.ctx, Pick::Roam);
@@ -525,6 +527,8 @@ async fn a_song_keeps_its_length_without_places() {
         let shot = |s: &str| format!("y10-{tag}-{s}");
         play_verses(&mut w, true).await;
         w.click("More controls");
+        w.wait().await;
+        w.click("Sound");
         w.wait().await;
         w.click("Song length");
         w.wait().await;

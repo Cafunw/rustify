@@ -57,6 +57,8 @@ pub(super) struct Lengthening {
     /// The jump to take first once the song is loaded.
     pub(super) first: Option<Leap>,
     seed: u64,
+    /// The output could not take the plan, as another song still faded out.
+    waits: bool,
 }
 
 impl Engine {
@@ -83,14 +85,15 @@ impl Engine {
     /// Makes what plays as long as that, from where it is. `None` gives it back its own length.
     pub(super) fn set_length(&mut self, generation: u64, places: Arc<Places>, length: Option<Length>, without: Vec<Leap>) {
         let Some(track) = self.state.now_playing.as_ref().filter(|t| !is_speech(t) && t.narration.is_none()) else { return };
-        if generation != self.state.playback_generation {
+        // A speaker in the network has the whole file, and plays it as it is.
+        if generation != self.state.playback_generation || self.is_away() {
             return;
         }
         let uri = track.uri.clone();
         if self.player.is_none() {
             // It is there, but was not loaded yet. The place tells that it goes on with the same song.
-            let ended = self.state.position_ms >= self.state.duration_ms;
-            self.pending_seek.get_or_insert(if ended { 0 } else { self.state.position_ms });
+            let at = Some(self.state.position_ms).filter(|ms| *ms > 0 && *ms < self.state.duration_ms).unwrap_or_else(|| self.start_of_this());
+            self.pending_seek.get_or_insert(at);
         }
         let gained = self.state.longer.as_ref().map_or(0., |l| l.gained);
         self.state.longer = length.map(|length| Longer { uri, length, plan: Default::default(), taken: 0, gained, without: without.into() });
@@ -98,6 +101,8 @@ impl Engine {
         if length.is_some() && self.state.ab_repeat != AbRepeat::Off {
             self.state.ab_repeat.clear();
             self.refresh_duration();
+            // The output takes no jumps while a part goes around.
+            self.go_around()
         }
         self.plan_length(None);
         self.publish()
@@ -127,10 +132,12 @@ impl Engine {
     pub(super) fn plan_length(&mut self, first: Option<Leap>) {
         let player = self.player.as_ref();
         let (Some(longer), Some(places)) = (&mut self.state.longer, &self.lengthening.places) else {
-            return player.map_or((), |p| p.set_leaps(&[]));
+            self.lengthening.waits = false;
+            return player.map_or((), |p| _ = p.set_leaps(&[]));
         };
         let place = player.map_or(self.pending_seek.unwrap_or(self.state.position_ms), |p| p.position_ms());
-        let at = first.map_or((place + AHEAD_MS) as f64, |l| l.to);
+        let ahead = AHEAD_MS as f64 * self.state.song_speed.speed.max(1.) as f64;
+        let at = first.map_or(place as f64 + ahead, |l| l.to);
         let mut plan = Vec::from_iter(first);
         plan.extend(match longer.length {
             Length::Ms(ms) => {
@@ -142,9 +149,7 @@ impl Engine {
                 places.wander(at, KNOWN, self.lengthening.seed, &longer.without)
             }
         });
-        if let Some(player) = player {
-            player.set_leaps(&plan)
-        }
+        self.lengthening.waits = player.is_some_and(|p| !p.set_leaps(&plan));
         (longer.plan, longer.taken) = (Arc::new(plan), 0)
     }
     /// The listener went somewhere else in the song. `anew` if it begins again from there.
@@ -158,6 +163,10 @@ impl Engine {
     }
     /// Keeps up with the jumps in the output.
     pub(super) fn follow_leaps(&mut self) {
+        if self.lengthening.waits && self.player.as_ref().is_some_and(|p| !p.is_mixing()) {
+            self.plan_length(None);
+            self.publish()
+        }
         let (Some(player), Some(longer)) = (&self.player, &mut self.state.longer) else { return };
         let taken = player.leaps_taken().min(longer.plan.len());
         if taken <= longer.taken {
@@ -185,7 +194,7 @@ impl Engine {
     /// Another song has the length it has.
     pub(super) fn end_length(&mut self) {
         self.state.longer = None;
-        (self.lengthening.places, self.lengthening.wanted) = (None, None)
+        (self.lengthening.places, self.lengthening.wanted, self.lengthening.waits) = (None, None, false)
     }
 }
 
@@ -280,6 +289,24 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_length_that_is_set_in_a_transition_counts_after_it() {
+        let (player, tracks) = play(0);
+        // It is known by now where it can jump.
+        let (places, _) = found(&player);
+        let long = long();
+        // The first jump comes soon, as the end is near.
+        let blend = Blend { enter_ms: 16_000, ..crate::blends::blend(1_500) };
+        player.send(PlayerCommand::SetMix { context_uri: "mix".into(), blends: [((tracks[0].uri.clone(), URI.to_owned()), blend)].into() });
+        player.play_context("Mix".into(), "mix".into(), vec![tracks[0].clone(), long], 0);
+        let s = until(&player, "the transition", |s| s.mixing && s.now_playing.as_ref().is_some_and(|t| t.uri == URI));
+        player.send(PlayerCommand::SetLength { generation: s.playback_generation, places, length: Some(Length::Ms(60_000)), without: Vec::new() });
+        let during = until(&player, "a plan", |s| s.longer.is_some());
+        assert!(during.mixing, "it is not over yet");
+        let s = until(&player, "the first jump", |s| s.longer.as_ref().is_some_and(|l| l.taken > 0));
+        assert!(!s.mixing && s.now_playing.as_ref().is_some_and(|t| t.uri == URI));
+    }
+
+    #[test]
     fn a_song_gets_longer_while_it_plays() {
         let (player, _) = play(0);
         let (places, generation) = found(&player);
@@ -308,6 +335,20 @@ pub(super) mod tests {
         until(&player, "the plan from there", |s| s.longer.as_ref().is_some_and(|l| l.plan[0].from > 9_000.));
         set(None, Vec::new());
         until(&player, "its own length", |s| s.longer.is_none());
+        // At another speed it goes on with its jumps, and a part that went around gives them their way.
+        set(Some(Length::Ms(60_000)), Vec::new());
+        until(&player, "a plan again", |s| s.longer.as_ref().is_some_and(|l| l.length != Length::Endless));
+        player.send(PlayerCommand::SetSpeed(Speed::new(1.5, true)));
+        player.send(PlayerCommand::SetAbRepeat { generation, action: AbRepeatAction::Span { start_ms: 8_000, end_ms: 9_000 } });
+        until(&player, "a part of it", |s| s.longer.is_none() && s.ab_repeat.bounds().is_some() && s.position_ms < 9_200);
+        set(Some(Length::Ms(60_000)), Vec::new());
+        until(&player, "the plan after the part", |s| s.longer.is_some() && s.ab_repeat.bounds().is_none());
+        player.send(PlayerCommand::SetSpeed(Speed::new(1.25, true)));
+        let leap = until(&player, "the plan at that speed", |s| s.speed() == 1.25 && s.longer.is_some()).longer.as_ref().unwrap().plan[0];
+        player.send(PlayerCommand::HearLeap { generation, leap });
+        until(&player, "a jump at that speed", |s| s.longer.as_ref().is_some_and(|l| l.taken == 1));
+        until(&player, "the place after it", |s| s.position_ms.abs_diff(leap.to as u64 + 200) < 500);
+        player.send(PlayerCommand::SetSpeed(Speed::default()));
         // Another song does not get longer.
         set(Some(Length::Endless), Vec::new());
         until(&player, "no end again", |s| s.longer.is_some());

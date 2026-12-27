@@ -27,8 +27,8 @@ const COLORS: [Picked; 13] = [
     ("Panels and cards", "--surface-bg", |t| t.surface_bg, Color::hex(0x3c3650)),
     ("Buttons", "--button-bg", |t| t.button_bg, Color::hex(0x4a4163)),
     ("Button text", "--button-color", |t| t.button_color, WHITE),
-    ("Active buttons", "--button-active-bg", |t| t.button_active_bg, Color::BLUE),
-    ("Active button text", "--button-active-color", |t| t.button_active_color, WHITE),
+    ("Active buttons", "--button-active-bg", |t| t.button_active_bg, ACCENT),
+    ("Active button text", "--button-active-color", |t| t.button_active_color, INK),
     ("Play button", "--play-bg", |t| t.play_bg, WHITE),
     ("Play icon", "--play-color", |t| t.play_color, INK),
 ];
@@ -186,7 +186,14 @@ impl Desk {
         ui.space(10.);
         section_title(ui, tr("Colors|theme"));
         let shown = css::resolve(self.themes.colors(theme));
+        let [main, _, on_it] = main_button(&shown, false);
         for (label, var, field, usual) in COLORS {
+            // They follow the accent.
+            let usual = match var {
+                "--button-active-bg" => main,
+                "--button-active-color" => on_it,
+                _ => usual,
+            };
             let own = field(&theme.colors);
             let mut value = own.map(|c| c.to_hex() & 0xffffff);
             if color_row(ui, label, tr(label), &mut value, field(&shown).unwrap_or(usual)) {

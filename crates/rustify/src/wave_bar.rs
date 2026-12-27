@@ -23,16 +23,30 @@ const STEP: f32 = 3.;
 const WIDE: f32 = 2.;
 
 /// How high each part of a song is, up to 255.
-type Shape = Arc<[u8; PARTS]>;
-/// The wave of a song. Nothing if it has none, and then whether Spotify has said so.
-pub struct News(String, Result<Shape, bool>);
+pub type Shape = Arc<[u8; PARTS]>;
+/// The wave of a song, or why there is none.
+pub struct News(String, Result<Shape, Without>);
+/// Where a song has no wave, so that nobody looks there again: Spotify has said so, or all of the song was read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Without {
+    asked: bool,
+    read: bool,
+}
 
 enum Known {
     /// The work on it ends when this is dropped.
     Asked(#[allow(dead_code)] Arc<()>),
     Is(Shape),
-    /// Since when, and whether Spotify has said that there is none.
-    Missing(f64, bool),
+    /// Since when.
+    Missing(f64, Without),
+}
+/// Whether to look for the wave of a song at `now`, and then whether to ask Spotify and whether to read the song.
+fn looks(known: Option<&Known>, now: f64) -> Option<(bool, bool)> {
+    match known {
+        None => Some((true, true)),
+        Some(Known::Missing(at, w)) if !(w.asked && w.read) && now - at > AGAIN => Some((!w.asked, !w.read)),
+        _ => None,
+    }
 }
 
 pub struct Wave {
@@ -48,10 +62,14 @@ pub struct Wave {
     shown: f32,
     /// How awake it is. It lies lower while the song is paused.
     awake: f32,
+    /// What is heard of the song, which the plain line shows as well.
+    pub groove: groove::Groove,
+    /// When something else has last shown it.
+    pub wanted: Option<Instant>,
 }
 impl Default for Wave {
     fn default() -> Self {
-        Self { known: HashMap::new(), song: String::new(), came: 0., from: [0.; PARTS], to: None, since: f64::MIN, shown: 0., awake: 1. }
+        Self { known: HashMap::new(), song: String::new(), came: 0., from: [0.; PARTS], to: None, since: f64::MIN, shown: 0., awake: 1., groove: Default::default(), wanted: None }
     }
 }
 
@@ -128,8 +146,9 @@ pub fn clear() -> std::io::Result<()> {
 }
 
 impl Jobs {
-    /// Finds the wave of a song: where it was kept, at Spotify if `ask`, or in the song itself if that is on the disk.
-    fn wave(&self, uri: String, grid: Option<Arc<Grid>>, ask: bool, wanted: std::sync::Weak<()>) {
+    /// Finds the wave of a song: where it was kept, at Spotify if `ask`, or if `read` in the song itself, once that is on
+    /// the disk.
+    fn wave(&self, uri: String, grid: Option<Arc<Grid>>, (ask, read): (bool, bool), wanted: std::sync::Weak<()>) {
         let j = self.clone();
         let sp = rustify_core::SpClient::new(self.api.clone());
         tokio::spawn(async move {
@@ -142,20 +161,25 @@ impl Jobs {
             });
             let Ok((mut found, name)) = found.await else { return };
             let old = found.is_some();
-            let mut none = local;
+            let ask = ask && uri.starts_with("spotify:track:");
+            let mut asked = !ask;
             #[cfg(feature = "lab")]
             let grid = if lab::fixture::active() { Some(Arc::new(lab::fixture::song(&uri))) } else { grid };
-            if found.is_none() && ask && uri.starts_with("spotify:track:") {
+            if found.is_none() && ask {
                 let grid = match grid {
                     Some(grid) => Ok(grid),
                     None => sp.grid(&uri).await.map(Arc::new),
                 };
-                none = grid.is_ok();
+                asked = grid.is_ok();
                 found = grid.ok().and_then(|g| shape(&loud(&g)))
             }
             let song = uri.clone();
             let found = tokio::task::spawn_blocking(move || {
+                let mut done = !read;
                 let found = found.or_else(|| {
+                    if done {
+                        return None;
+                    }
                     let song = match local {
                         true => StreamDecoder::file(&file?).ok()?,
                         // There every song is on the disk, and silent.
@@ -163,14 +187,17 @@ impl Jobs {
                         false if lab::fixture::active() => return None,
                         false => StreamDecoder::cached(AudioCache::default_dir().open(&song)?.1).ok()?,
                     };
-                    shape(&outline(song, || wanted.strong_count() > 0)?)
+                    let loud = outline(song, || wanted.strong_count() > 0);
+                    // To read all of it once more takes as long and finds the same.
+                    done = wanted.strong_count() > 0;
+                    shape(&loud?)
                 });
                 if let Some(shape) = found.as_ref().filter(|_| !old) {
                     keep(&folder(), name, shape)
                 }
-                found
+                found.ok_or(Without { asked, read: done })
             });
-            j.send(Event::Wave(News(uri, found.await.ok().flatten().ok_or(none))))
+            j.send(Event::Wave(News(uri, found.await.unwrap_or(Err(Without { asked, read: true })))))
         });
     }
 }
@@ -195,6 +222,10 @@ impl Wave {
     pub fn shown(&self) -> f32 {
         self.shown
     }
+    /// The wave of a song, up to 255, once it is known.
+    pub fn of(&self, uri: &str) -> Option<Shape> {
+        self.known.get(uri).and_then(|k| if let Known::Is(shape) = k { Some(shape.clone()) } else { None })
+    }
     /// Draws the song in `a`, which is as high as its loudest part, with `value` of it in the first of the `colors` and the
     /// rest in the other one. `near` says how much the pointer is on it and where.
     pub fn paint(&self, ui: &mut Ui, a: Rect, value: f32, [past, rest]: [Color; 2], near: (f32, f32)) {
@@ -214,6 +245,7 @@ impl Wave {
         let (value, high) = (value.clamp(0., 1.), a.height() * lerp(0.6, 1., self.awake));
         let edge = left + value * a.width();
         let corner = Corner::Circular(if skin == Skin::Spotify { 0.5 } else { WIDE * 0.5 });
+        let accent = accent_color();
         let mut p = ui.painter();
         for n in 0..count {
             let from = n * PARTS / count;
@@ -228,7 +260,12 @@ impl Wave {
                 Skin::Spotify if (x > edge) != (x > near.1) => color = rest.lerp(past, if x > edge { 0.45 * near.0 } else { 1. - 0.45 * near.0 }),
                 _ => (),
             }
-            let h = (WIDE + (high - WIDE) * tall).clamp(WIDE, a.height() * 1.15);
+            let light = self.groove.light((x + WIDE * 0.5 - left) / a.width()) * if skin == Skin::Apple { 0.5 * near.0 } else { 0.55 + 0.25 * near.0 };
+            if light > 0.01 {
+                color = color.lerp(if skin == Skin::Spotify { accent.lerp(WHITE, 0.4) } else { WHITE }, light)
+            }
+            let heard = self.groove.high((x + WIDE * 0.5 - left) / a.width());
+            let h = ((WIDE + (high - WIDE) * tall).min(a.height() * 1.15) * heard).max(lerp(1., WIDE, heard));
             p.fill(Rect::from_center_size(vec2(x + WIDE * 0.5, mid), vec2(WIDE, h)), corner, color.fade(self.shown))
         }
         if skin == Skin::Spotify && near.0 > 0.01 {
@@ -243,21 +280,23 @@ impl Desk {
         let known = &mut self.v.wave.known;
         // Nobody waits for it any more if it is not there.
         if let Some(k) = known.get_mut(&uri) {
-            *k = found.map_or_else(|none| Known::Missing(ctx.time, none), Known::Is);
+            *k = found.map_or_else(|w| Known::Missing(ctx.time, w), Known::Is);
             ctx.request_repaint()
         }
     }
     /// Has the wave of what plays ready, and turns the last one into it.
     pub fn wave_tick(&mut self, ctx: &mut Context) {
-        if !self.extra.wave_bar && self.v.wave.shown == 0. {
+        // Whoever sets where a song begins and ends sees it as well.
+        let parts = self.v.wave.wanted.is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+        if !self.extra.wave_bar && !parts && self.v.wave.shown == 0. {
             if !self.v.wave.known.is_empty() {
-                self.v.wave = Wave::default()
+                self.v.wave = Wave { groove: std::mem::take(&mut self.v.wave.groove), ..Wave::default() }
             }
             return;
         }
         let a = self.audio.clone();
         let named = |t: &Track| Some(t.uri.clone()).filter(|_| t.narration.is_none() && t.duration_ms <= LONGEST);
-        let now = a.now_playing.as_ref().filter(|_| self.extra.wave_bar && a.duration_ms <= LONGEST).and_then(named);
+        let now = a.now_playing.as_ref().filter(|_| (self.extra.wave_bar || parts) && a.duration_ms <= LONGEST).and_then(named);
         if let Some(now) = &now {
             self.want_wave(ctx, now);
             if a.duration_ms.saturating_sub(a.position_ms) < AHEAD && a.playing {
@@ -283,9 +322,9 @@ impl Desk {
         if waits {
             ctx.request_repaint_after(Duration::from_millis(100))
         }
-        let there = to.is_some() || waits && w.shown > 0.5;
+        let there = self.extra.wave_bar && (to.is_some() || waits && w.shown > 0.5);
         // While it goes it keeps what it was, and one that comes to the plain line grows out of it.
-        if to.is_some() || there {
+        if there {
             if w.shown == 0. {
                 (w.from, w.to, w.since) = ([0.; PARTS], None, f64::MIN)
             }
@@ -299,15 +338,11 @@ impl Desk {
         w.awake = ctx.animate_bool(Id::new("wave-awake"), a.playing && !a.paused, tuning).clamp(0., 1.2)
     }
     fn want_wave(&mut self, ctx: &Context, uri: &str) {
-        let ask = match self.v.wave.known.get(uri) {
-            None => true,
-            Some(Known::Missing(at, none)) if ctx.time - at > AGAIN => !none,
-            _ => return,
-        };
+        let Some(how) = looks(self.v.wave.known.get(uri), ctx.time) else { return };
         let wanted = Arc::new(());
         // The mix has it already for some.
         let grid = self.mixer.grids.get(uri).cloned().flatten();
-        self.jobs.wave(uri.into(), grid, ask, Arc::downgrade(&wanted));
+        self.jobs.wave(uri.into(), grid, how, Arc::downgrade(&wanted));
         self.v.wave.known.insert(uri.into(), Known::Asked(wanted));
     }
     pub fn wave_settings(&mut self, ui: &mut Ui) {
@@ -326,6 +361,15 @@ impl Desk {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_song_is_not_read_twice_for_nothing() {
+        let after = |asked, read, seconds: f64| looks(Some(&Known::Missing(100., Without { asked, read })), 100. + seconds);
+        assert_eq!(looks(None, 100.), Some((true, true)));
+        assert_eq!(after(true, false, AGAIN + 1.), Some((false, true)), "it may have come to the disk by now");
+        assert_eq!(after(false, true, AGAIN + 1.), Some((true, false)), "there was no answer");
+        assert_eq!(after(true, true, 9_000.), None);
+        assert_eq!(after(false, false, AGAIN - 1.), None, "not at once");
+    }
     #[test]
     fn a_song_has_a_shape() {
         // A quiet beginning, a loud middle that is louder at its end, and silence.

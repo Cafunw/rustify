@@ -126,6 +126,28 @@ mod tests {
     }
 
     #[test]
+    fn headphones_stay_with_the_device_they_are_worn_on() {
+        let correction = rustify_player::Correction::parse("Preamp: -1 dB\nFilter 1: ON PK Fc 100 Hz Gain 1 dB Q 1").unwrap();
+        let model = |name: &str| headphones::Headphones { name: name.into(), correction: correction.clone(), ..Default::default() };
+        let mut e = Extras { eq_headphones: Some(model("Over ears")), ..Default::default() };
+        assert!(e.meet_sink("Headphones"), "nobody knows better whose they are");
+        assert!(e.eq_headphones.is_some() && !e.meet_sink("Headphones"));
+        // They leave, and the system goes on with the loudspeakers.
+        assert!(e.meet_sink("Speakers"));
+        assert!(e.eq_headphones.is_none());
+        let mut e: Extras = serde_json::from_slice(&serde_json::to_vec(&e).unwrap()).unwrap();
+        assert!(e.meet_sink("Headphones"));
+        assert_eq!(e.eq_headphones, Some(model("Over ears")));
+        // One that was chosen has its own, which rest while the music has to go on somewhere else.
+        e.switch_eq_output(Some("Studio".into()));
+        assert!(e.eq_headphones.is_none() && !e.meet_sink("Studio"));
+        e.eq_headphones = Some(model("In ears"));
+        assert!(e.meet_sink("Speakers") && e.eq_elsewhere && e.eq_headphones == Some(model("In ears")));
+        assert!(!e.meet_sink("Speakers") && e.meet_sink("Studio") && !e.eq_elsewhere);
+        e.switch_eq_output(None);
+        assert!(!e.meet_sink("Headphones") && e.eq_headphones == Some(model("Over ears")));
+    }
+    #[test]
     fn output_profiles_and_named_curves_persist_independently() {
         let mut e = Extras::default();
         e.eq_enabled = true;
@@ -233,7 +255,7 @@ impl Extras {
         eq.configure(self.eq_config());
         eq.set_crossfeed(Crossfeed::from_index(self.eq_crossfeed as usize));
         eq.set_balance(self.eq_balance);
-        eq.set_correction(self.eq_headphones.as_ref().and_then(|h| h.heard()));
+        eq.set_correction(self.eq_headphones.as_ref().filter(|_| !self.eq_elsewhere).and_then(|h| h.heard()));
     }
     fn set_curve(&mut self, c: Curve) {
         let c = c.clean();
@@ -282,6 +304,23 @@ impl Extras {
             // But it is another pair of headphones, or none.
             self.eq_headphones = None
         }
+    }
+    /// The music plays on this device now, which may be the choice of the system. What makes up for headphones is
+    /// wrong for any other device, so it comes and goes with them. `true` if something is different.
+    pub fn meet_sink(&mut self, sink: &str) -> bool {
+        let elsewhere = self.output.as_deref().is_some_and(|id| id != sink);
+        let moved = std::mem::replace(&mut self.eq_elsewhere, elsewhere) != elsewhere;
+        if self.output.is_some() || self.eq_sink.as_deref() == Some(sink) {
+            return moved;
+        }
+        // The first one that is known gets those that are set: nobody can say whose they are.
+        if let Some(before) = self.eq_sink.replace(sink.into()) {
+            let theirs = self.eq_ears.remove(sink).filter(|h| h.correction.is_sane());
+            if let Some(h) = std::mem::replace(&mut self.eq_headphones, theirs) {
+                self.eq_ears.insert(before, h);
+            }
+        }
+        true
     }
     fn edited(&mut self) {
         self.eq_name = None;
@@ -344,6 +383,18 @@ pub(crate) fn signed(v: f32) -> String {
 }
 
 impl Desk {
+    /// Follows the music to another device, also when the system has moved it there by itself.
+    pub fn follow_sink(&mut self) {
+        let Some(sink) = self.local.sink.clone() else { return };
+        if self.extra.meet_sink(&sink) {
+            if self.extra.output.is_none() {
+                // The way back would bring the headphones along.
+                (self.v.eq.undo, self.v.eq.taken) = (None, None)
+            }
+            self.extra.tune(self.player.equalizer());
+            self.save()
+        }
+    }
     /// Changes the sound from elsewhere than its card, which has the way back.
     pub fn change_profile(&mut self, change: impl FnOnce(&mut Extras)) {
         let before = self.extra.profile();

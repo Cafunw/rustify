@@ -24,13 +24,14 @@ pub struct MenuItem<'a> {
     icon: Option<Icon>,
     shortcut: &'a str,
     checked: bool,
+    leads: Option<bool>,
     destructive: bool,
 }
 
 impl<'a> MenuItem<'a> {
     /// Creates a menu item.
     pub fn new(label: &'a str) -> Self {
-        Self { label, icon: None, shortcut: "", checked: false, destructive: false }
+        Self { label, icon: None, shortcut: "", checked: false, leads: None, destructive: false }
     }
     /// Shows `icon` before the label.
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -45,6 +46,11 @@ impl<'a> MenuItem<'a> {
     /// Shows a check mark when `checked`.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
+        self
+    }
+    /// Shows an arrow, for an item that leads to more of them, or `back` from there.
+    pub fn leads(mut self, back: bool) -> Self {
+        self.leads = Some(back);
         self
     }
     /// Shows the item in red, for actions that delete something.
@@ -63,6 +69,9 @@ impl Widget for MenuItem<'_> {
             n.label(self.label);
             if self.checked {
                 n.selected(true);
+            }
+            if let Some(back) = self.leads {
+                n.expanded(back);
             }
         }
         // Press on one item, slide, release on another. A press on anything else, such as the
@@ -87,7 +96,7 @@ impl Widget for MenuItem<'_> {
         let st = TextStyle::new(ui.ctx.theme.body_size).weight(Weight::Medium);
         let l = ui.layout_text(self.label, &st);
         let s = ui.layout_text(self.shortcut, &TextStyle::new(ui.ctx.theme.caption_size));
-        let ends = 24.0 + if self.icon.is_some() { 30.0 } else { 0.0 } + if self.checked { 24.0 } else { 0.0 };
+        let ends = 24.0 + if self.icon.is_some() { 30.0 } else { 0.0 } + if self.checked { 24.0 } else { 0.0 } + if self.leads.is_some() { 24.0 } else { 0.0 };
         let need = l.size.x + ends + if self.shortcut.is_empty() { 0.0 } else { s.size.x + 16.0 };
         let most = ui.ctx.get::<f32>(widest()).max(need.ceil());
         ui.ctx.set(widest(), most);
@@ -104,8 +113,19 @@ impl Widget for MenuItem<'_> {
             p.icon(vec2(x + 9.0, cy), 18.0, i, c);
             x += 30.0;
         }
-        p.text(vec2(x, cy - l.size.y * 0.5), &l, c);
         let mut rx = r.rect.max.x - 12.0;
+        match self.leads {
+            Some(true) => {
+                p.icon(vec2(x + 5.0, cy), 15.0, Icon::ChevronLeft, sec);
+                x += 24.0;
+            }
+            Some(false) => {
+                p.icon(vec2(rx - 6.0, cy), 14.0, Icon::ChevronRight, sec);
+                rx -= 24.0;
+            }
+            None => (),
+        }
+        p.text(vec2(x, cy - l.size.y * 0.5), &l, c);
         if self.checked {
             p.icon(vec2(rx - 8.0, cy), 16.0, Icon::Check, c);
             rx -= 24.0;

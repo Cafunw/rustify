@@ -30,6 +30,9 @@ async fn headphones_leave_and_come_back() {
         w.desk().player.set_volume(0.9);
         w.wait().await;
         assert!(w.desk().audio.is_playing(), "{tag}");
+        let correction = rustify_player::Correction::parse("Preamp: -1 dB\nFilter 1: ON PK Fc 100 Hz Gain 1 dB Q 1").unwrap();
+        w.desk().change_profile(|e| e.eq_headphones = Some(headphones::Headphones { name: "Studio".into(), correction, ..Default::default() }));
+        let corrected = |w: &mut Walk| w.desk().player.equalizer().live().filters > 0;
         let shot = |n: &str| format!("unplugged-{tag}-{n}");
 
         pretend::unplug("Headphones");
@@ -55,6 +58,7 @@ async fn headphones_leave_and_come_back() {
         w.wait().await;
         assert!(w.node("Play here").is_none(), "{tag}");
         assert_eq!(w.desk().audio.volume, 0.9, "{tag}");
+        assert!(corrected(&mut w), "{tag}");
 
         // Gone again, and on the loudspeakers it is not as loud as on the head.
         pretend::unplug("Headphones");
@@ -65,6 +69,7 @@ async fn headphones_leave_and_come_back() {
         w.wait().await;
         assert!(w.desk().audio.volume <= 0.4, "{tag}: {}", w.desk().audio.volume);
         assert!(w.node("Play here").is_none(), "{tag}");
+        assert!(!corrected(&mut w) && w.desk().extra.eq_headphones.is_none(), "{tag}: made for the head");
 
         // Lost with the wish to go on in any case.
         pretend::plug("Headphones", true);
@@ -139,12 +144,13 @@ async fn headphones_that_come_back_wake_nobody() {
     css::set_skin(Skin::Glass);
 }
 
-/// The same card in a small window, over the big player and in a long language, and sent away by hand.
+/// The same card in a small window, over the big player, over the visualizer and in a long language, and sent away by
+/// hand.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn headphones_leave_a_small_window() {
     for (skin, tag) in skins() {
-        for (size, name, device) in [(SMALL, "small", "Headphones"), (NORMAL, "stage", "Headphones"), (SMALL, "long", "Headphones of Mira (Hands-Free AG Audio)")] {
+        for (size, name, device) in [(SMALL, "small", "Headphones"), (NORMAL, "stage", "Headphones"), (NORMAL, "picture", "Headphones"), (SMALL, "long", "Headphones of Mira (Hands-Free AG Audio)")] {
             pretend::plug(device, true);
             let mut w = Walk::new(size).await;
             w.app.0.set_skin(&mut w.host.ctx, skin);
@@ -153,10 +159,29 @@ async fn headphones_leave_a_small_window() {
                 w.desk().expand_player();
                 w.wait().await;
             }
+            if name == "picture" {
+                w.tap(Key::Char('v'));
+                w.wait().await;
+                w.frames(60);
+                assert!(w.desk().v.visual.covers(), "{tag}")
+            }
             pretend::unplug(device);
             until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
             w.wait().await;
             w.save(&format!("unplugged-{tag}-{name}"));
+            if name == "picture" {
+                // It stays in sight while the visualizer goes, and lies on top of it.
+                w.tap(Key::Char('v'));
+                w.strip(&format!("unplugged-{tag}-over"), Rect { min: vec2(NORMAL.0 as f32 - 460., 0.), max: vec2(NORMAL.0 as f32, NORMAL.1 as f32) }, 40, 5);
+                w.wait().await;
+                w.save(&format!("unplugged-{tag}-picture-gone"));
+                w.tap(Key::Char('v'));
+                w.wait().await;
+                w.frames(60);
+                w.click("Play here");
+                until(&mut w, "the music goes on", |d| d.audio.is_playing()).await;
+                continue;
+            }
             for label in ["Play here", "Always go on"] {
                 let a = w.node(label).unwrap_or_else(|| panic!("{tag} {name}: no {label}")).rect;
                 assert!(w.host.ctx.screen.contains(a.min) && w.host.ctx.screen.contains(a.max), "{tag} {name}: {label} at {a:?}");
@@ -492,7 +517,14 @@ async fn the_computer_stays_awake_while_music_plays() {
             w.wait().await;
             w.save(&format!("awake-{tag}{name}-setting"));
             w.tap(Key::Enter);
-            until(&mut w, "it is awake at once", held).await
+            until(&mut w, "it is awake at once", held).await;
+            // A settings file may say otherwise.
+            let file = std::env::temp_dir().join(format!("rustify-awake-{}.json", std::process::id()));
+            std::fs::write(&file, r#"{"rustify": 1, "settings": {"may_sleep": true}}"#).unwrap();
+            let found = backup::Found::read(&file).unwrap_or_else(|e| panic!("{e}"));
+            let _ = std::fs::remove_file(&file);
+            w.desk().load_backup(found);
+            until(&mut w, "it may sleep as the file says", free).await
         }
         until_dropped().await
     }

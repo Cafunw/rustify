@@ -95,6 +95,8 @@ async fn speakers_in_the_network() {
             }
             assert!((w.desk().audio.volume - 0.4).abs() < 0.01, "it stays as loud as it was: {}", w.desk().audio.volume);
             assert!((w.desk().own_volume(0.) - 0.9).abs() < 0.01);
+            let kept = |w: &mut Walk| w.desk().player.snapshot().volumes.values().map(|v| (v * 100.).round() as u32).collect::<Vec<_>>();
+            assert_eq!(kept(&mut w), [90], "the outputs of this computer keep their own");
             if size == SMALL {
                 w.desk().cast_end();
                 continue;
@@ -117,9 +119,18 @@ async fn speakers_in_the_network() {
             becomes(&mut w, "goes on there", |_| bar.room().is_playing() && bar.room().place() >= 30_000).await;
             w.desk().player.set_volume(0.5);
             becomes(&mut w, "louder there", |_| bar.room().volume == 30).await;
+            assert_eq!(kept(&mut w), [90]);
+            assert!(w.desk().movable().is_none() && !w.desk().can_go_away(), "the file there sounds as it is");
             w.desk().player.seek_ms(10_000);
             becomes(&mut w, "back there", |_| (10_000..13_000).contains(&bar.room().place())).await;
             becomes(&mut w, "plays again", |w| w.desk().player.snapshot().position_ms > 10_300).await;
+
+            // While another song is only listened to here, the speaker is silent.
+            w.desk().player.send(PlayerCommand::Taste { uri: tracks[2].uri.clone(), data: None, at: 0.2 });
+            becomes(&mut w, "waits there", |_| bar.room().state() == "PAUSED_PLAYBACK").await;
+            assert!(w.desk().player.snapshot().taste.is_some() && w.desk().player.snapshot().is_playing());
+            w.desk().player.send(PlayerCommand::EndTaste);
+            becomes(&mut w, "goes on after it", |w| bar.room().is_playing() && w.desk().player.snapshot().position_ms > 11_000).await;
 
             // And what is done there is done here.
             bar.room().press_pause();
@@ -145,6 +156,7 @@ async fn speakers_in_the_network() {
             becomes(&mut w, "plays on this computer", |w| !w.desk().is_cast() && w.desk().audio.is_playing()).await;
             assert_eq!(w.desk().audio.now_playing.as_ref().unwrap().uri, tracks[1].uri);
             assert!((w.desk().audio.volume - 0.9).abs() < 0.01);
+            assert_eq!(kept(&mut w), [90]);
 
             // One that is gone ends it, and the music does not come out of this computer by itself.
             w.desk().start("Rooms", "spotify:local:room0", &tracks, 0);
@@ -174,6 +186,16 @@ async fn speakers_with_a_mind_of_their_own() {
     becomes(&mut w, "found", |w| w.desk().v.cast.found() == 1).await;
     w.desk().start("Rooms", "spotify:local:room0", &tracks, 0);
     w.wait().await;
+    // Whoever thinks better of it while the speaker is still asked how loud it is hears the music go on here.
+    bar.room().thinks = Duration::from_millis(1200);
+    w.click("Living Room");
+    becomes(&mut w, "asked", |_| bar.room().asked > 0).await;
+    assert!(!w.desk().cast_end(), "it had nothing yet");
+    let since = Instant::now();
+    becomes(&mut w, "the answer is there", |_| since.elapsed().as_millis() > 1800).await;
+    let now = w.desk().player.snapshot();
+    assert!(now.is_playing() && now.audio_backend == "silent lab output" && now.volume < 0.01, "{} at {}", now.audio_backend, now.volume);
+    bar.room().thinks = Duration::ZERO;
     bar.room().cut_off = true;
     w.click("Living Room");
     let toast = |w: &mut Walk, part: &str| w.host.ctx.toast_texts().any(|t| t.contains(part));

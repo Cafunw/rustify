@@ -65,7 +65,7 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out", "loud_for",
+                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out", "loud_for", "skip_quiet",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
@@ -74,7 +74,7 @@ impl Part {
             ],
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_headphones", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
-            Mixes => &["mixes", "transpose", "mix_effects"],
+            Mixes => &["mixes", "transpose", "mix_effects", "marks"],
             Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "ai_allowed", "places", "filters", "smart", "goals", "row_notes", "prompts"],
             Stats | Stars => &[],
         }
@@ -86,11 +86,11 @@ impl Part {
     }
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
-/// others in.
-const STAYS: [&str; 26] = [
+/// others in or sends something to them.
+const STAYS: [&str; 29] = [
     "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
-    "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "playlist_covers", "download_dir", "custom", "pre_saved",
-    "listenbrainz", "lastfm", "cast_used", "smart_on",
+    "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "eq_sink", "eq_ears", "playlist_covers", "download_dir", "custom", "pre_saved",
+    "listenbrainz", "lastfm", "cast_used", "smart_on", "translate",
 ];
 /// The same for the settings of the player, all of which are among the settings.
 const PLAYER: [&str; 3] = ["auto_advance", "autoplay", "audio_cache_limit_mb"];
@@ -121,18 +121,45 @@ fn fields_of(extra: &Extras) -> Map<String, Value> {
         _ => Map::new(),
     }
 }
-/// The settings as they go into the file.
-fn pack(extra: &Extras, prefs: &user_data::Preferences) -> Map<String, Value> {
+/// The settings by their parts, with everything of this computer.
+fn split(extra: &Extras, prefs: &user_data::Preferences) -> Map<String, Value> {
     let all = fields_of(extra);
     let mut out = Map::new();
     for part in Part::ALL.into_iter().filter(|p| !matches!(p, Stats | Stars)) {
-        let mut fields = Value::Object(all.iter().filter(|(k, v)| part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect());
-        scrub(&mut fields);
-        out.insert(part.key().into(), fields);
+        out.insert(part.key().into(), all.iter().filter(|(k, v)| part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect());
     }
     let player = serde_json::to_value(prefs).unwrap_or_default();
     out[Settings.key()]["player"] = PLAYER.iter().map(|k| ((*k).to_owned(), player[k].clone())).collect();
     out
+}
+/// The settings as they go into the file.
+fn pack(extra: &Extras, prefs: &user_data::Preferences) -> Map<String, Value> {
+    let mut out = split(extra, prefs);
+    out.values_mut().for_each(scrub);
+    out
+}
+/// Puts back what never goes into a file: what the listener has set for the files of this computer is not what
+/// another one knows better.
+fn keep_own(file: &mut Value, mine: &Value) {
+    match (file, mine) {
+        (Value::Object(file), Value::Object(mine)) => {
+            for (k, v) in mine {
+                match file.get_mut(k) {
+                    Some(theirs) => keep_own(theirs, v),
+                    None if !travels(k) || v.as_str().is_some_and(|v| !travels(v)) => _ = file.insert(k.clone(), v.clone()),
+                    None => {}
+                }
+            }
+        }
+        (Value::Array(file), Value::Array(mine)) => {
+            let own = |v: &&Value| v.as_str().is_some_and(|v| !travels(v)) || v.as_object().is_some_and(|o| !o.values().filter_map(Value::as_str).all(travels));
+            let mut all: Vec<_> = mine.iter().filter(own).cloned().collect();
+            file.retain(|v| !all.contains(v));
+            all.append(file);
+            *file = all
+        }
+        _ => {}
+    }
 }
 /// Puts the fields of these parts into the settings. What this version does not understand is left out.
 fn unpack(extra: &mut Extras, prefs: &mut user_data::Preferences, parts: &[Part], file: &Map<String, Value>) {
@@ -191,6 +218,19 @@ fn tidy(e: &mut Extras) {
     // It becomes the name of a file.
     e.theme = e.theme.take().filter(|id| themes::is_id(id));
     e.validate_eq()
+}
+
+impl Extras {
+    /// The player hears of the switches that are about it, at the start and when they come out of a file.
+    pub fn tell(&self, player: &Player) {
+        player.send(PlayerCommand::GoOnElsewhere(self.plays_on));
+        player.send(make_room::command(self));
+        player.send(awake::watch(self));
+        player.send(PlayerCommand::SkipDjSpeech(self.skip_dj_speech));
+        player.send(PlayerCommand::SetPace(self.pace.unwrap_or(1.)));
+        player.send(PlayerCommand::SkipQuiet(self.skip_quiet));
+        player.even_out(self.even_out)
+    }
 }
 
 /// What a file has, and which of it is wanted.
@@ -446,7 +486,12 @@ impl Desk {
                 if let Some(name) = file.get(Look.key()).and_then(|l| written.renamed.get(l["theme"].as_str()?)).cloned() {
                     file[Look.key()]["theme"] = name.into()
                 }
-                let fields = pack(&self.extra, &self.prefs);
+                let fields = split(&self.extra, &self.prefs);
+                for part in &parts {
+                    if let (Some(theirs), Some(mine)) = (file.get_mut(part.key()), fields.get(part.key())) {
+                        keep_own(theirs, mine)
+                    }
+                }
                 self.settle(ctx, &parts, &file);
                 let failed = written.failed;
                 self.v.backup.before = Some(Box::new(Before { parts, fields, written }));
@@ -479,11 +524,7 @@ impl Desk {
                         i18n::set(language);
                         self.v.lang_at = ctx.time.max(0.001);
                     }
-                    self.player.send(PlayerCommand::SkipDjSpeech(e.skip_dj_speech));
-                    self.player.send(PlayerCommand::SetPace(e.pace.unwrap_or(1.)));
-                    self.player.set_auto_advance(self.prefs.auto_advance);
-                    self.player.set_autoplay(self.prefs.autoplay);
-                    self.player.even_out(e.even_out);
+                    session::tell_player(&self.player, e, &self.prefs);
                     if e.audio_quality != quality {
                         rustify_core::spclient::set_audio_quality(e.audio_quality);
                         self.player.reload_audio()
@@ -495,7 +536,10 @@ impl Desk {
                     css::set_backdrop(e.theme_background, false)
                 }
                 Equalizer => e.tune(self.player.equalizer()),
-                Mixes => self.player.set_transpose(e.transpose.clone()),
+                Mixes => {
+                    self.player.set_transpose(e.transpose.clone());
+                    self.player.send(PlayerCommand::SetMarks(e.marks.clone()))
+                }
                 Library => {
                     *self.jobs.show_sort.lock().unwrap_or_else(|e| e.into_inner()) = e.show_sort.clone();
                     self.player.set_blocked_artists(e.blocked_artists.clone())
@@ -604,6 +648,7 @@ mod tests {
         assert_eq!(listed.iter().collect::<HashSet<_>>().len(), listed.len());
         // Text and lists that nobody has listed stay here.
         assert!(!Settings.has("new_token", &json!("a")) && !Settings.has("new_list", &json!(["a"])) && Settings.has("new_switch", &json!(true)));
+        assert!(!Settings.has("translate", &json!(true)), "nobody else decides who gets the lyrics");
         assert!(!Settings.has("control", &json!(true)) && !Settings.has("zoom", &json!(1)) && Look.has("zoom", &json!(1)));
     }
     #[test]
@@ -623,6 +668,32 @@ mod tests {
         assert_eq!((mine.transpose.songs.len(), mine.mixes.len(), mine.places.len()), (1, 1, 1));
         unpack(&mut mine, &mut prefs, &Part::ALL, &before);
         assert_eq!(pack(&mine, &prefs), before, "as it was");
+    }
+    #[test]
+    fn files_of_this_computer_keep_their_settings() {
+        let (e, p) = full();
+        let bytes = serde_json::to_vec(&whole(pack(&e, &p), Path::new("no such file"), [None; 2])).unwrap();
+        let mut file = (*Found::parse(&bytes).ok().unwrap().file).clone();
+        let mut mine = Extras::default();
+        let mut prefs = user_data::Preferences::default();
+        mine.transpose.songs.insert("spotify:local:mine".into(), 5);
+        mine.transpose.songs.insert("spotify:track:mine".into(), 5);
+        mine.mixes.entry("file:///mine".into()).or_default().on = true;
+        let place = |song: &str| places::Place { list: "spotify:playlist:a".into(), song: song.into(), ..Default::default() };
+        mine.places = vec![place("spotify:track:mine"), place("spotify:local:mine")];
+        let before = split(&mine, &prefs);
+        for (part, theirs) in file.iter_mut() {
+            before.get(part).into_iter().for_each(|mine| keep_own(theirs, mine))
+        }
+        unpack(&mut mine, &mut prefs, &Part::ALL, &file);
+        let (songs, places) = (&mine.transpose.songs, mine.places.iter().map(|p| p.song.as_str()).collect::<Vec<_>>());
+        assert_eq!((songs.get("spotify:local:mine"), songs.get("spotify:track:a"), songs.len()), (Some(&5), Some(&2), 2));
+        assert_eq!(places, ["spotify:local:mine", "spotify:track:a"]);
+        assert!(mine.mixes["file:///mine"].on && mine.mixes.len() == 2);
+        // And all of it is there again as soon as that is taken back.
+        unpack(&mut mine, &mut prefs, &Part::ALL, &before);
+        assert_eq!(split(&mine, &prefs), before);
+        assert_eq!((mine.transpose.songs.len(), mine.places.len(), mine.mixes.len()), (2, 2, 1));
     }
     #[test]
     fn a_strange_file_does_no_harm() {

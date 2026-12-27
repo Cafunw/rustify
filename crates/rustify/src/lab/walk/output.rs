@@ -195,11 +195,15 @@ async fn singing_along() {
             w.click("More controls");
             w.wait().await;
             w.save(&format!("sing-{tag}-menu"));
+            w.click("Sound");
+            w.wait().await;
             w.click("Sing along");
             w.wait().await;
             assert!(w.desk().sings() && live(&mut w) == 1., "{}", live(&mut w));
             if w.node("Key").is_none() {
                 w.click("More controls");
+                w.wait().await;
+                w.click("Sound");
                 w.wait().await;
             }
             w.save(&format!("sing-{tag}-on"));
@@ -240,6 +244,8 @@ async fn singing_along() {
             assert!(w.desk().audio.one_sided && live(&mut w) == 0.);
             if w.node("Key").is_none() {
                 w.click("More controls");
+                w.wait().await;
+                w.click("Sound");
                 w.wait().await;
             }
             w.click("Key");

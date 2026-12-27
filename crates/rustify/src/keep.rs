@@ -183,8 +183,16 @@ fn file(dir: &Path, uri: &str) -> PathBuf {
     let id: String = uri.rsplit(':').next().unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c)).collect();
     dir.join(format!("{id}.json"))
 }
+/// Nothing if there is none. One that is there and cannot be read is not written over by [`write`], and one that makes
+/// no sense is put aside.
 pub fn read(dir: &Path, uri: &str) -> Option<Kept> {
-    serde_json::from_slice(&std::fs::read(file(dir, uri)).ok()?).ok()
+    let file = file(dir, uri);
+    let text = user_data::read_settings(&file)?;
+    let kept = serde_json::from_slice(&text);
+    if kept.is_err() {
+        let _ = std::fs::write(file.with_extension("json.bak"), &text);
+    }
+    kept.ok()
 }
 pub fn write(dir: &Path, k: &Kept) {
     if let Ok(text) = serde_json::to_vec(k) {
@@ -649,6 +657,11 @@ mod tests {
         write(&dir, &k);
         assert_eq!(read(&dir, "spotify:playlist:p").as_ref(), Some(&k));
         assert!(read(&dir, "spotify:playlist:q").is_none());
+        // One that was cut off makes no sense, and is still there for somebody who can read it.
+        let half = &serde_json::to_vec(&k).unwrap()[..40];
+        std::fs::write(file(&dir, "spotify:playlist:p"), half).unwrap();
+        assert!(read(&dir, "spotify:playlist:p").is_none());
+        assert_eq!(std::fs::read(dir.join("p.json.bak")).unwrap(), half);
         assert_eq!(file(&dir, "spotify:playlist:../../x"), dir.join("x.json"), "an address leads nowhere else");
         let held = k.held();
         assert_eq!((held.songs.len(), held.rev.as_str()), (3, "one"));

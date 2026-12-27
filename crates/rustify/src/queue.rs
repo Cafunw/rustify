@@ -109,7 +109,7 @@ impl Desk {
     /// The same in some words and in fewer.
     fn queue_times(&self) -> Option<[String; 2]> {
         let a = &self.audio;
-        let rest = self.left_ms(a.position_ms)? as f64 / a.speed().max(0.1) as f64;
+        let rest = upnext::still_plays(a, self.longer())?;
         let minutes = (a.upcoming_ms? + rest as u64).div_ceil(60_000);
         let time = format_duration_long(minutes * 60_000);
         Some([tf("{time} left", &[("time", &time)]), time])

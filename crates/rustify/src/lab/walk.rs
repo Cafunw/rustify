@@ -4,10 +4,12 @@
 //! a control that loses its name fails them.
 use super::*;
 pub(crate) mod audit;
+mod away;
 mod care;
 mod columns;
 mod finds;
 mod flow;
+mod folded;
 mod marks;
 mod order;
 mod output;
@@ -7086,9 +7088,13 @@ async fn play_sound(w: &mut Walk, album: &str) {
 }
 /// The same with one channel, or with two that differ in their high tones.
 async fn play_on_sides(w: &mut Walk, album: &str, sides: u16) {
-    let uri = "spotify:local:sound";
-    let path = local_files::registry_path().with_file_name("sound.wav");
-    let (rate, len) = (44_100u32, 44_100 * 300u32);
+    play_parts(w, album, sides, "sound", 300, |_| true).await
+}
+/// So many seconds of it under another name, silent where nothing is `heard`.
+async fn play_parts(w: &mut Walk, album: &str, sides: u16, name: &str, seconds: u32, heard: impl Fn(f64) -> bool) {
+    let uri = &format!("spotify:local:{name}");
+    let path = local_files::registry_path().with_file_name(format!("{name}.wav"));
+    let (rate, len) = (44_100u32, 44_100 * seconds);
     let mut wav = Vec::with_capacity(len as usize * 2 + 44);
     wav.extend_from_slice(b"RIFF");
     let frame = sides as u32 * 2;
@@ -7108,7 +7114,8 @@ async fn play_on_sides(w: &mut Walk, album: &str, sides: u16) {
         let tones: f64 = [(55., 0.2), (110., 0.12), (330., 0.05), (880., 0.03), (2_640., 0.012)].map(|(hz, k)| k * (t * hz * std::f64::consts::TAU).sin()).iter().sum();
         for side in 0..sides {
             let own = side as f64 * 0.06 * (t * 1_320. * std::f64::consts::TAU).sin();
-            wav.extend((((low + noise * 0.03 + (tones + own) as f32) * 24_000.) as i16).to_le_bytes())
+            let loud = if heard(t) { 24_000. } else { 0. };
+            wav.extend((((low + noise * 0.03 + (tones + own) as f32) * loud) as i16).to_le_bytes())
         }
     }
     std::fs::write(&path, wav).expect("a profile to write to");
@@ -7117,8 +7124,8 @@ async fn play_on_sides(w: &mut Walk, album: &str, sides: u16) {
     w.wait().await;
     let page = w.desk().pages[&r].clone();
     let mut track = page.playback().expect("a playable page").2[1].clone();
-    (track.uri, track.duration_ms) = (uri.into(), len as u64 * 1000 / rate as u64);
-    let file = local_files::LocalFile { uri: uri.into(), path, title: track.title.clone(), artist: String::new(), album: String::new(), duration_ms: track.duration_ms, playable: true, disk: None };
+    (track.uri, track.duration_ms) = (uri.clone(), len as u64 * 1000 / rate as u64);
+    let file = local_files::LocalFile { uri: uri.clone(), path, title: track.title.clone(), artist: String::new(), album: String::new(), duration_ms: track.duration_ms, playable: true, disk: None };
     local_files::save_registry(&[file]).expect("a profile to write to");
     w.desk().start("Sound", uri, &[track], 0);
     w.wait().await;
@@ -7922,6 +7929,8 @@ async fn glass_layout() {
         assert!(w.node("Mini player").is_none() && w.node("Full screen").is_none(), "{tag}: they are in the menu");
         w.click("More controls");
         w.wait().await;
+        w.click("Window");
+        w.wait().await;
         w.click("Mini player");
         assert!(w.desk().v.mini_requested);
     }
@@ -8070,7 +8079,7 @@ async fn menus_read_without_blur() {
         w.wait().await;
         w.save(&format!("99-{tag}-menu"));
         // The names of the songs below lie under the empty ends of these lines.
-        let lines = w.node("Move up").expect("the menu of a song").rect.union(w.node("Move down").expect("its end").rect);
+        let lines = w.node("Go to album").expect("the menu of a song").rect.union(w.node("Move").expect("its end").rect);
         let (pixels, wide) = (w.host.pixels(), w.size.0 as usize);
         let inside = (lines.top() as usize..lines.bottom() as usize).flat_map(|y| (lines.left() as usize + 145..lines.right() as usize - 40).map(move |x| (x, y)));
         let light = inside.map(|(x, y)| pixels[(y * wide + x) * 4 + 1]).max().unwrap();
@@ -9371,6 +9380,8 @@ async fn a_song_goes_into_another_key() {
         w.desk().mixer.tempos.clear();
         w.click(tr("More controls"));
         w.wait().await;
+        w.click(tr("Sound"));
+        w.wait().await;
         w.click(tr("Key"));
         w.wait().await;
         w.save(&format!("key-{tag}-4"));
@@ -9395,6 +9406,8 @@ async fn apple_key() {
         w.wait().await;
         w.click(tr("More controls"));
         w.wait().await;
+        w.click(tr("Sound"));
+        w.wait().await;
         w.save(&format!("am-key-{tag}-0-menu"));
         w.click(tr("Key"));
         w.frames(5);
@@ -9409,6 +9422,8 @@ async fn apple_key() {
         w.wait().await;
         assert!(w.node(tr("For all songs")).is_none(), "{tag}: it goes away");
         w.click(tr("More controls"));
+        w.wait().await;
+        w.click(tr("Sound"));
         w.wait().await;
         w.save(&format!("am-key-{tag}-3-shown"));
         w.click(tr("Key"));

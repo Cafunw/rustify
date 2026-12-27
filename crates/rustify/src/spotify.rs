@@ -201,6 +201,8 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.speed_menu(ctx);
+        self.part_menu(ctx);
         self.signal_path(ctx);
         self.reasons_popup(ctx);
         self.headphones_menu(ctx);
@@ -605,6 +607,9 @@ impl Desk {
             }
             if icon(ui, label, b, i, tr(label), self.v.pane == pane) {
                 self.flip(pane)
+            }
+            if pane == Pane::Connect {
+                self.jam_mark(ui, b)
             }
         }
         self.dj_button(ui, sub(a, x - 40., 22., 36., 36.))

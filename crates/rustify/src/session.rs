@@ -235,6 +235,12 @@ fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
 fn usual_sort(liked: bool) -> PlaylistSortSetting {
     if liked { PlaylistSortSetting::new(PlaylistSort::Added) } else { PlaylistSortSetting::default() }
 }
+/// Tells the player what it has to know of the settings, at the start and when others were loaded from a file.
+pub fn tell_player(player: &Player, extra: &Extras, prefs: &user_data::Preferences) {
+    extra.tell(player);
+    player.set_auto_advance(prefs.auto_advance);
+    player.set_autoplay(prefs.autoplay)
+}
 impl Desk {
     pub fn playlist_sort_for(&self, uri: &str, liked: bool) -> PlaylistSortSetting {
         if css::spotify() && self.mixes(uri) {
@@ -378,18 +384,12 @@ impl Desk {
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SetVolumes(extra.output_volumes.clone()));
-        player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
-        player.send(make_room::command(&extra));
-        player.send(awake::watch(&extra));
-        player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
-        player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
+        tell_player(&player, &extra, &prefs);
         extra.tune(player.equalizer());
         player.send(PlayerCommand::SetOutput(extra.output_id()));
-        player.set_auto_advance(prefs.auto_advance);
-        player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
-        player.even_out(extra.even_out);
+        player.send(PlayerCommand::SetMarks(extra.marks.clone()));
         player.set_shuffle(prefs.shuffle);
         if prefs.shuffle && extra.smart_shuffle && extra.smart_on {
             player.send(PlayerCommand::Guests(rustify_player::Guest::Smart(true)))
@@ -640,6 +640,7 @@ impl Desk {
     pub fn shutdown(&mut self, ctx: &mut Context) {
         // Signing out stops playback but keeps the listening position for the
         // same account, just like closing and reopening the app.
+        self.end_lines();
         self.save();
         self.v.meter.write();
         self.connect.close();
@@ -661,7 +662,7 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
-        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey) {
+        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey | Route::Concerts) {
             return;
         }
         if r == Route::Settings {
@@ -726,7 +727,17 @@ impl Desk {
             self.v.pane_at_once = settings
         }
     }
+    /// Opens the settings with only this one in sight, until they are opened again.
+    pub fn show_setting(&mut self, name: &str) {
+        self.go(Route::Settings);
+        self.v.settings_query = name.to_owned();
+        self.v.settings_led = true
+    }
     pub fn switch(&mut self, r: Route) {
+        // These words are not the listener's own, who wants to see all settings now.
+        if r == Route::Settings && std::mem::take(&mut self.v.settings_led) {
+            self.v.settings_query.clear()
+        }
         // The page that is left lies under the lyrics or the big player. It does not show up again
         // only to go.
         let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
@@ -1010,6 +1021,8 @@ impl Desk {
     pub fn open(&mut self, ctx: &mut Context, u: &str) {
         if rustify_core::dj::is_uri(u) {
             self.toggle_dj(ctx);
+        } else if let Some(what) = rustify_core::sharing::invitation(u) {
+            self.invited(ctx, what)
         } else if let Some(r) = Route::link(u) {
             self.go(r)
         } else if u == LOCAL {
@@ -1189,6 +1202,7 @@ impl Desk {
         }
     }
     pub fn seek_active(&mut self, ms: u64) {
+        self.v.lines.sought();
         if let Some(id) = self.remote_target().map(str::to_owned) {
             if self.v.remote_ab.markers() != rustify_player::AbRepeat::Off {
                 let key = connect::AbKey::current(&self.v.connect, &id);
@@ -1200,6 +1214,7 @@ impl Desk {
                 self.connect.seek(&id, ms);
             }
         } else {
+            self.v.worn.jumped(self.audio.position_ms, ms, Instant::now());
             self.player.seek_ms(ms);
         }
     }
@@ -1295,6 +1310,9 @@ impl Desk {
         self.set_repeat_active(mode);
     }
     pub fn queue_track_active(&mut self, track: &Track, next: bool) {
+        if self.add_to_jam(track) {
+            return;
+        }
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.queue(&id, &track.uri, next);
         } else if next {
@@ -1435,6 +1453,7 @@ impl Desk {
             let error_changed = snapshot.error_seq != self.v.connect.error_seq;
             let error = snapshot.error.clone();
             self.v.connect = snapshot;
+            self.jam_linked();
             if error_changed {
                 if let Some(message) = error {
                     ctx.toast(Some(Icon::Warning), connect_toast(&message));
@@ -1990,6 +2009,10 @@ impl Desk {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Art(url, ..) => self.art.forget(&url),
+                // Whole pages, one for each playlist. They are written down and gone.
+                Event::Care(care::News::Seen(page, rev)) => self.keep_page(&page, rev),
+                // Without the answer it is asked for again and again.
+                Event::Announced(found) => self.took_announced(found),
                 event => self.waiting.push_back(event),
             }
         }
@@ -2000,6 +2023,7 @@ impl Desk {
         let local = self.player.snapshot();
         self.local = local.clone();
         self.journey_tick();
+        self.follow_sink();
         self.mix_tick();
         self.follow_rest();
         self.follow_beats();
@@ -2058,6 +2082,9 @@ impl Desk {
             Some(smart::SHOW) => self.show_smart(ctx),
             Some(cast::HERE) => self.cast_home(),
             Some(own_files::FILES) => self.go(Route::Files),
+            Some(part::UNDO) => self.part_back(),
+            Some(worn::BEGIN) => self.begin_there(),
+            Some(jam::TURN_ON) => self.jam_wanted(ctx),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2081,10 +2108,12 @@ impl Desk {
         self.look_back();
         self.taste_tick(ctx);
         self.wave_tick(ctx);
+        self.groove_tick(ctx);
+        self.worn_tick(ctx);
+        self.lines_tick();
         self.tell_song();
         self.tell_refusal(ctx);
         self.cast_tick();
-        self.follow_heard();
         self.follow_ai();
         self.follow_rules();
         self.follow_queue(ctx);
@@ -2114,7 +2143,7 @@ impl Desk {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
-                Event::DeviceFormat(output, format) => self.took_device_format(output, format),
+                Event::DeviceFormat(output, format, volume) => self.took_device_format(output, format, volume),
                 Event::Headphones(news) => self.headphone_news(ctx, news),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
@@ -2275,6 +2304,7 @@ impl Desk {
                             }
                             let home = r == Route::home();
                             self.pages.insert(r, p);
+                            self.keep_joined(ctx);
                             if home {
                                 self.put_past_on_home()
                             }
@@ -2362,6 +2392,7 @@ impl Desk {
                 }
                 Event::AiList(list) => self.took_ai_list(list),
                 Event::Friends(found) => self.took_friends(ctx, found),
+                Event::Sharing(news) => self.told_together(ctx, news),
                 Event::Announced(found) => self.took_announced(found),
                 Event::Suggestions(mut found) => {
                     // An answer to what is not in the field any more comes too late.
@@ -2521,6 +2552,8 @@ impl Desk {
                 Event::Care(news) => self.care_news(ctx, news),
                 Event::Cast(news) => self.cast_news(ctx, news),
                 Event::Journey(news) => self.journey_news(ctx, news),
+                Event::Concerts(news) => self.concert_news(ctx, news),
+                Event::Jam(news) => self.jam_news(ctx, news),
                 Event::Wander(news) => self.wander_news(ctx, news),
                 Event::Places(uri, places) => self.places_found(ctx, uri, places),
                 Event::PickedDownloadFolder(path) => {

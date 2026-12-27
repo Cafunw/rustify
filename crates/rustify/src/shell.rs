@@ -116,6 +116,7 @@ impl Desk {
             self.leave_search(ctx)
         } else if self.v.editing {
             ctx.set_focus(None)
+        } else if self.end_lines() {
         } else if self.ab_available() && self.audio.ab_repeat != rustify_player::AbRepeat::Off {
             self.ab_action(rustify_player::AbRepeatAction::Clear);
         } else if self.v.fullscreen {
@@ -468,6 +469,8 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
+        self.speed_menu(ctx);
+        self.part_menu(ctx);
         self.signal_path(ctx);
         self.reasons_popup(ctx);
         self.headphones_menu(ctx);
@@ -996,6 +999,11 @@ impl Desk {
         self.v.suggest_open = false;
         self.v.suggest_at = None;
         let q = self.v.query.trim().to_owned();
+        if let Some(what) = rustify_core::sharing::invitation(&q) {
+            ui.ctx.set_focus(None);
+            self.v.query.clear();
+            return self.invited(ui.ctx, what);
+        }
         if let Some(route) = Route::link(&q) {
             ui.ctx.set_focus(None);
             self.go(route)

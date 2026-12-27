@@ -181,6 +181,41 @@ struct Shared {
     before: AtomicU32,
     /// What plays the sound here again when the speaker is lost.
     home: std::sync::Mutex<Option<String>>,
+    /// Held for each step that changes the player, so that nothing of it comes after the end.
+    step: std::sync::Mutex<()>,
+}
+impl Shared {
+    fn step(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.step.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// The player goes over to the speaker, with its volume, unless the listener thought better of it.
+    fn join(&self, player: &Player, volume: Option<f32>) -> bool {
+        let _step = self.step();
+        if self.over.load(Relaxed) {
+            return false;
+        }
+        self.before.store(player.snapshot().volume.to_bits(), Relaxed);
+        self.joined.store(true, Relaxed);
+        CLOCK.hold(true);
+        // This comes first: a volume that is set before is that of the output here.
+        player.send(PlayerCommand::SetOutput(Some(AWAY.into())));
+        if let Some(v) = volume {
+            player.set_volume(v)
+        }
+        true
+    }
+    /// Lets the speaker go. `true` if it had the sound and nobody has ended that before.
+    fn end(&self, player: &Player, home: Option<Option<String>>) -> bool {
+        let _step = self.step();
+        let joined = !self.over.swap(true, Relaxed) && self.joined.load(Relaxed);
+        if joined {
+            player.set_volume(f32::from_bits(self.before.load(Relaxed)));
+            if let Some(output) = home {
+                player.send(PlayerCommand::SetOutput(output))
+            }
+        }
+        joined
+    }
 }
 /// The connection to a speaker. It is let go when this is dropped.
 struct Link {
@@ -199,6 +234,7 @@ impl Drop for Link {
 struct Follow {
     speaker: Box<dyn Speaker>,
     player: Player,
+    shared: Arc<Shared>,
     clock: Instant,
     /// Which song it has, by its number in the player.
     loaded: Option<u64>,
@@ -225,16 +261,12 @@ struct Follow {
     serial: u64,
 }
 impl Follow {
-    fn new(mut speaker: Box<dyn Speaker>, player: Player, serial: u64, tell: Box<dyn Fn(News) + Send>) -> Self {
+    /// `volume` is what the speaker says about its own.
+    fn new(speaker: Box<dyn Speaker>, player: Player, shared: Arc<Shared>, volume: Option<f32>, serial: u64, tell: Box<dyn Fn(News) + Send>) -> Self {
         let now = Instant::now();
-        // It stays as loud as it was: nobody knows better who is asleep next to it.
-        let volume = speaker.volume();
-        if let Some(v) = volume {
-            player.set_volume(v)
-        }
         let wanted = volume.unwrap_or(player.snapshot().volume);
         Self {
-            speaker, player, serial, tell, clock: now, loaded: None, on: false, jumps: 0, waits: None, nudged: false, began: now, place: Default::default(), looked: now,
+            speaker, player, shared, serial, tell, clock: now, loaded: None, on: false, jumps: 0, waits: None, nudged: false, began: now, place: Default::default(), looked: now,
             missed: 0, near: None, ended: false, quiet: None, volume: wanted, told_volume: now, heard_volume: volume, phase: Phase::Connecting,
         }
     }
@@ -246,9 +278,16 @@ impl Follow {
     fn at(&self, when: Instant) -> f64 {
         when.saturating_duration_since(self.clock).as_secs_f64() * 1000.
     }
+    /// Tells the player here, which belongs to somebody else as soon as this is over.
+    fn order(&self, command: PlayerCommand) {
+        let _step = self.shared.step();
+        if !self.shared.over.load(Relaxed) {
+            self.player.send(command)
+        }
+    }
     /// Stops or starts the song here, and waits until that is so.
     fn pause_here(&self, on: bool) {
-        self.player.send(PlayerCommand::SetPaused(on));
+        self.order(PlayerCommand::SetPaused(on));
         let since = Instant::now();
         while self.player.snapshot().is_playing() == on && since.elapsed() < Duration::from_millis(700) {
             std::thread::sleep(Duration::from_millis(5))
@@ -329,6 +368,8 @@ impl Follow {
             (self.on, self.waits) = (false, None);
             self.phase(Phase::Paused);
             let done = self.speaker.pause();
+            // For a moment it may still say that it plays, which would look like a press on its own button.
+            self.looked = Instant::now();
             // One that cannot pause is stopped, and gets the song again.
             if done == Err(Trouble::Refused) {
                 self.speaker.stop();
@@ -351,7 +392,7 @@ impl Follow {
             if let Some(v) = self.speaker.volume() {
                 if self.heard_volume.replace(v).is_some_and(|old| (old - v).abs() > 0.002) {
                     self.volume = v;
-                    self.player.set_volume(v)
+                    self.order(PlayerCommand::SetVolume(v))
                 }
             }
         }
@@ -461,7 +502,7 @@ impl Follow {
             Shift::Fine => {}
             Shift::By(ms) => CLOCK.differs(ms),
             Shift::Seek => {
-                self.player.seek_ms(there.max(0) as u64);
+                self.order(PlayerCommand::SeekMs(there.max(0) as u64));
                 let since = Instant::now();
                 while CLOCK.jumps() == self.jumps && since.elapsed() < Duration::from_millis(400) {
                     std::thread::sleep(Duration::from_millis(5))
@@ -471,7 +512,12 @@ impl Follow {
         }
     }
     fn turn(&mut self) -> Result<(), Trouble> {
-        let now = self.player.snapshot();
+        let mut now = self.player.snapshot();
+        if now.held {
+            // Something else is listened to on this computer, and the speaker is silent meanwhile.
+            let now = Arc::make_mut(&mut now);
+            (now.playing, now.paused) = (false, now.playing || now.paused)
+        }
         self.follow_volume(&now)?;
         if now.audio_backend != "a speaker in the network" || now.audio_loading || !now.playing && !now.paused {
             // Between two songs it is like that for a moment.
@@ -520,14 +566,12 @@ fn run(how: How, player: Player, shared: Arc<Shared>, serial: u64, tell: Box<dyn
         Ok(speaker) => speaker,
         Err(e) => return tell(News::Over(serial, e, false)),
     };
-    if shared.over.load(Relaxed) {
+    // It stays as loud as it was: nobody knows better who is asleep next to it. The answer may take seconds.
+    let volume = speaker.volume();
+    if !shared.join(&player, volume) {
         return speaker.stop();
     }
-    shared.before.store(player.snapshot().volume.to_bits(), Relaxed);
-    shared.joined.store(true, Relaxed);
-    CLOCK.hold(true);
-    let mut follow = Follow::new(speaker, player.clone(), serial, tell);
-    player.send(PlayerCommand::SetOutput(Some(AWAY.into())));
+    let mut follow = Follow::new(speaker, player.clone(), shared.clone(), volume, serial, tell);
     loop {
         let busy = follow.loaded.is_some() && follow.on || player.snapshot().audio_loading;
         std::thread::sleep(Duration::from_millis(if busy { 60 } else { 150 }));
@@ -535,11 +579,10 @@ fn run(how: How, player: Player, shared: Arc<Shared>, serial: u64, tell: Box<dyn
             break follow.speaker.stop();
         }
         if let Err(e) = follow.turn() {
-            if !shared.over.swap(true, Relaxed) {
-                // It does not go on in this room all of a sudden.
-                follow.pause_here(true);
-                player.set_volume(f32::from_bits(shared.before.load(Relaxed)));
-                player.send(PlayerCommand::SetOutput(shared.home.lock().map(|h| h.clone()).unwrap_or_default()));
+            // It does not go on in this room all of a sudden.
+            follow.pause_here(true);
+            let home = shared.home.lock().map(|h| h.clone()).unwrap_or_default();
+            if shared.end(&player, Some(home)) {
                 (follow.tell)(News::Over(serial, e, true))
             }
             break;
@@ -638,18 +681,12 @@ impl Desk {
     /// The sound is back on this computer, and goes on where it was. `true` if it was away.
     pub fn cast_end(&mut self) -> bool {
         let Some(link) = self.v.cast.link.take() else { return false };
-        let joined = !link.shared.over.swap(true, Relaxed) && link.shared.joined.load(Relaxed);
-        if joined {
-            self.player.set_volume(f32::from_bits(link.shared.before.load(Relaxed)));
-            self.player.send(PlayerCommand::SetOutput(self.extra.output_id()))
-        }
-        joined
+        link.shared.end(&self.player, Some(self.extra.output_id()))
     }
     /// The same when the program closes, which waits a moment so that the speaker hears of it.
     pub fn cast_close(&mut self) {
         let Some(link) = self.v.cast.link.take() else { return };
-        self.player.set_volume(f32::from_bits(link.shared.before.load(Relaxed)));
-        link.shared.over.store(true, Relaxed);
+        link.shared.end(&self.player, None);
         let _ = link.done.recv_timeout(Duration::from_millis(1500));
     }
     /// The player goes on with the output that is chosen here, or hears of it when the speaker is let go.

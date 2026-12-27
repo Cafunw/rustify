@@ -202,7 +202,7 @@ impl Meter {
                 r.generation = a.playback_generation
             }
         }
-        let on = a.is_playing() && !a.audio_loading;
+        let on = a.is_playing() && !a.audio_loading && !a.held;
         // What the next song had already played when it was seen first.
         let mut begun = Duration::ZERO;
         let over = |r: &Run| song.is_none_or(|t| t.uri != r.piece.uri || a.playback_generation != r.generation);
@@ -499,6 +499,8 @@ impl Desk {
         self.keep_place();
         self.tidy_history();
         self.v.meter.follow(&self.local, Instant::now(), session::now_ms() / 1000);
+        // The meter only keeps the last one, and the next song may be chosen before anybody looks again.
+        self.follow_heard();
         self.send_plays();
         self.know_songs();
         let open = |r: Option<&Route>| r == Some(&Route::Stats);
@@ -929,6 +931,10 @@ mod tests {
         plays(&mut m, &a, 20);
         let told = m.counted.take().expect("told as soon as it counts");
         assert!(told.uri == "a" && (1_800_000_000..1_800_000_080).contains(&told.at), "at {}", told.at);
+        // It waits while another song is only listened to.
+        a.held = true;
+        plays(&mut m, &a, 90);
+        a.held = false;
         // Skipped soon, and the next one at once.
         a.now_playing = Some(Piece { uri: "b".into(), title: "B".into(), len: 180_000, ..Default::default() }.track(0));
         a.playback_generation = 2;

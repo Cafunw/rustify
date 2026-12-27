@@ -43,6 +43,8 @@ pub enum Action {
     Stars,
     Filter,
     Visualizer,
+    Slower,
+    Faster,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -55,7 +57,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 44] = [
+const ACTIONS: [(Action, &str, &str); 46] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -91,6 +93,8 @@ const ACTIONS: [(Action, &str, &str); 44] = [
     (Action::Stars, "Stars and tags", "Alt+Shift+T"),
     (Action::Filter, "Filter songs", "Alt+Shift+F"),
     (Action::Visualizer, "Visualizer", "V"),
+    (Action::Slower, "Slower", "Alt+Shift+Down"),
+    (Action::Faster, "Faster", "Alt+Shift+Up"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -127,7 +131,7 @@ impl Action {
     }
     /// Is about the player and not about pages, so it works in a window that has only that.
     fn of_player(self) -> bool {
-        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying | Self::SingAlong)
+        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying | Self::SingAlong | Self::Slower | Self::Faster)
     }
     /// Goes on while its keys are held.
     pub fn repeats(self) -> bool {
@@ -368,7 +372,8 @@ impl Desk {
             Action::Shuffle | Action::Repeat if self.audio.context_uri == rustify_core::dj::URI => (),
             Action::Shuffle => self.toggle_shuffle_active(),
             Action::Repeat => self.cycle_repeat_active(),
-            Action::Lyrics if self.v.visual.open => self.visual_words(),
+            // It fills the main window. The player's own window keeps its own lyrics and its own full screen.
+            Action::Lyrics if self.v.visual.open && !self.v.apart => self.visual_words(),
             Action::Lyrics if self.v.expanded => self.show_mode(if self.v.stage.mode == 1 { 0 } else { 1 }),
             Action::Lyrics => self.flip(Pane::Lyrics),
             Action::Queue => self.flip(Pane::Queue),
@@ -390,7 +395,7 @@ impl Desk {
                 ctx.close_popups();
                 self.history_forward()
             }
-            Action::FullScreen if self.v.visual.open => self.visual_full(),
+            Action::FullScreen if self.v.visual.open && !self.v.apart => self.visual_full(),
             Action::FullScreen => {
                 ctx.close_popups();
                 self.full_screen()
@@ -424,6 +429,8 @@ impl Desk {
             Action::ShowPlaying => self.show_playing(ctx),
             Action::SingAlong => self.toggle_voice(),
             Action::Visualizer => self.toggle_visual(ctx),
+            Action::Slower => self.step_speed(-1),
+            Action::Faster => self.step_speed(1),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.

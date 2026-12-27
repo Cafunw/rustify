@@ -201,7 +201,7 @@ Every variable may be left out, and then that part stays as the theme has it. Co
 | `--button-color` | color | Words on buttons. |
 | `--button-border` | color | The edge of buttons, together with `--button-bg`. |
 | `--button-opacity` | 0 to 1 | Opacity of buttons. |
-| `--button-active-bg` | color or `linear-gradient(a, b)` | The main button of a page or dialog. |
+| `--button-active-bg` | color or `linear-gradient(a, b)` | The main button of a page or dialog, `--accent` otherwise. |
 | `--button-active-color` | color | Words on it. |
 | `--play-bg` | color or `linear-gradient(a, b)` | The round play button. |
 | `--play-color` | color | The sign on it. |
