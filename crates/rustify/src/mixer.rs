@@ -367,8 +367,8 @@ impl Desk {
         }
         let m = &mut self.mixer;
         if m.grids.len() >= MAX_GRIDS {
-            let (sent, editor) = (&m.sent, &m.editor);
-            m.grids.retain(|u, _| sent.as_ref().is_some_and(|s| s.1.contains(u)) || editor.as_ref().is_some_and(|e| e.songs.iter().any(|t| t.uri == *u)))
+            let (sent, editor, beats) = (&m.sent, &m.editor, &self.v.on_beat);
+            m.grids.retain(|u, _| beats.keeps(u) || sent.as_ref().is_some_and(|s| s.1.contains(u)) || editor.as_ref().is_some_and(|e| e.songs.iter().any(|t| t.uri == *u)))
         }
         m.grids.insert(uri.into(), None);
         self.jobs.grid(uri.into(), m.tx.clone());

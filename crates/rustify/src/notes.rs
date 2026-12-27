@@ -39,7 +39,7 @@ impl Draft {
 }
 /// One that was changed or deleted, for whoever wants it back.
 pub struct Gone {
-    number: u64,
+    pub number: u64,
     list: String,
     row: String,
     song: String,
@@ -180,7 +180,7 @@ impl Desk {
     /// Brings the last one back if that is what `number` stands for, or, without one, if it was the last thing done.
     pub fn undo_note(&mut self, ctx: &mut Context, number: Option<u64>) -> bool {
         let Some(n) = self.v.note_gone.as_ref().map(|g| g.number) else { return false };
-        let last = self.pending.is_none() && self.v.undos.last().is_none_or(|u| u.0 < n) && self.v.queue_cleared.is_none_or(|c| c.0 < n);
+        let last = self.pending.is_none() && self.last_deed() == Some(n);
         if !number.map_or(last, |x| x == n) {
             return false;
         }

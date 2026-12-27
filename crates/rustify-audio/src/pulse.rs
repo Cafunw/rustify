@@ -5,9 +5,10 @@
 use futures::{executor::block_on, FutureExt};
 use pulseaudio::protocol::{
     stream::{BufferAttr, StreamFlags},
-    ChannelMap, PlaybackStreamParams, Prop, Props, SampleFormat, SampleSpec,
+    ChannelMap, PlaybackStreamParams, Prop, Props, SampleFormat, SampleSpec, SinkInfo,
 };
 use pulseaudio::{Client, PlaybackSource, PlaybackStream};
+use crate::outputs::Sink;
 use std::ffi::CString;
 use std::os::unix::net::UnixStream;
 use std::pin::Pin;
@@ -50,6 +51,37 @@ pub fn outputs(server: &Client) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+/// The device behind a sink. The socket for headphones is a device of its own, as pulling the plug out leaves the
+/// same sink there with the loudspeakers behind it.
+fn described(sink: &SinkInfo) -> Sink {
+    let lossy = |s: &CString| s.to_string_lossy().into_owned();
+    let mut found = Sink {
+        id: format!("{SCHEME}{}", sink.name.to_string_lossy()),
+        name: lossy(sink.description.as_ref().unwrap_or(&sink.name)),
+    };
+    let Some(port) = sink.ports.get(sink.active_port) else { return found };
+    let name = lossy(&port.name);
+    if ["headphone", "headset"].iter().any(|kind| name.to_lowercase().contains(kind)) {
+        found.id = format!("{}:{name}", found.id);
+        found.name = port.description.as_ref().map_or(found.name, lossy);
+    }
+    found
+}
+
+/// Every device, as [`described`].
+pub fn sinks(server: &Client) -> Vec<Sink> {
+    block_on(server.list_sinks()).unwrap_or_default().iter().map(described).collect()
+}
+
+/// The device of the sink `name`, or of the one that everything plays on.
+pub fn sink(server: &Client, name: Option<&str>) -> Option<Sink> {
+    let name = match name {
+        Some(name) => text(name),
+        None => block_on(server.server_info()).ok()?.default_sink_name?,
+    };
+    block_on(server.list_sinks()).ok()?.iter().find(|s| s.name == name).map(described)
 }
 
 fn text(s: &str) -> CString {
@@ -96,8 +128,8 @@ impl PlaybackSource for Frames {
     }
 }
 
-/// A stream that plays until it is dropped.
-pub struct Stream(PlaybackStream);
+/// A stream that plays until it is dropped, and its server.
+pub struct Stream(PlaybackStream, Client);
 
 /// Plays what `fill` writes on `sink`, or on the default device and wherever that moves.
 pub fn play(
@@ -130,11 +162,14 @@ pub fn play(
     };
     let source = Frames { fill: Box::new(fill), samples: Vec::new() };
     block_on(server.create_playback_stream(params, source))
-        .map(Stream)
+        .map(|stream| Stream(stream, server.clone()))
         .map_err(|e| format!("sound server: {e}"))
 }
 
 impl Stream {
+    pub fn server(&self) -> &Client {
+        &self.1
+    }
     /// The server is gone, as after a restart of PipeWire, and nothing will be heard any more.
     pub fn is_lost(&self) -> bool {
         self.0.source_eof().now_or_never().is_some()

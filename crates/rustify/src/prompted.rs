@@ -33,6 +33,12 @@ pub struct Prompts {
     /// A request that was taken off its playlist, for whoever wants it back.
     gone: Option<(u64, String, Prompted)>,
 }
+impl Prompts {
+    /// The number that brings the last request back.
+    pub fn gone(&self) -> Option<u64> {
+        self.gone.as_ref().map(|g| g.0)
+    }
+}
 fn now() -> u64 {
     session::now_ms() / 1000
 }
@@ -139,7 +145,7 @@ impl Desk {
     /// Brings a request back that was taken off its playlist, see [`Self::undo_note`].
     pub fn undo_forget(&mut self, ctx: &mut Context, number: Option<u64>) -> bool {
         let Some(n) = self.v.prompts.gone.as_ref().map(|g| g.0) else { return false };
-        let last = self.pending.is_none() && self.v.undos.last().is_none_or(|u| u.0 < n) && self.v.queue_cleared.is_none_or(|c| c.0 < n);
+        let last = self.pending.is_none() && self.last_deed() == Some(n);
         if !number.map_or(last, |x| x == n) {
             return false;
         }

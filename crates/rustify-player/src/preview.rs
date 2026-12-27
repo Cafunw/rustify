@@ -97,6 +97,7 @@ impl Engine {
             // What the listener wants to hear now is something else.
             PlayerCommand::PlayContext { .. }
             | PlayerCommand::PlayTrack(_)
+            | PlayerCommand::BringBack { .. }
             | PlayerCommand::PlayUpcoming(_)
             | PlayerCommand::TogglePause
             | PlayerCommand::SetPaused(false)
@@ -111,6 +112,8 @@ impl Engine {
 
     pub(super) fn before_command(&mut self, command: &PlayerCommand) {
         self.before_clip(command);
+        self.keep_past(command);
+        self.keep_rest(command);
         if self.preview.is_none() {
             return;
         }
@@ -121,6 +124,9 @@ impl Engine {
                 }
             }
             PlayerCommand::Prefetch(_)
+            | PlayerCommand::GoOnFrom(_)
+            | PlayerCommand::Watch(_)
+            | PlayerCommand::SetGrids(_)
             | PlayerCommand::SetMix { .. }
             | PlayerCommand::SetEqualizer { .. }
             | PlayerCommand::EditMix { .. }

@@ -6,6 +6,7 @@ mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
+mod awake;
 mod backup;
 mod beat;
 mod beside;
@@ -63,6 +64,7 @@ mod clean;
 mod clips;
 mod landing;
 mod library;
+mod line_start;
 mod magnet;
 mod memory;
 mod menus;
@@ -71,8 +73,10 @@ mod native;
 mod notes;
 mod notices;
 mod offline;
+mod on_beat;
 mod orders;
 mod overlay;
+mod past;
 mod pace;
 mod pages;
 mod picking;
@@ -102,6 +106,7 @@ mod toolbar;
 mod transpose;
 mod tray;
 mod ui_kit;
+mod unplugged;
 mod updater;
 mod upnext;
 mod versions;
@@ -585,6 +590,8 @@ impl App for Rustify {
             d.poll_remote_ab_minimized(&a);
             d.local = a.clone();
             d.mix_tick();
+            d.follow_rest();
+            d.follow_beats();
             if let Some(media) = &mut d.media {
                 d.v.media_error = media.sync(&a).is_err();
             }
@@ -688,7 +695,9 @@ impl App for Rustify {
             d.local = d.player.snapshot();
             d.count_listening();
             d.tell_song();
-            d.mix_tick()
+            d.mix_tick();
+            d.follow_rest();
+            d.follow_beats()
         }
     }
     fn closed(&mut self) {
