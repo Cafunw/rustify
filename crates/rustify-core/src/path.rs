@@ -67,12 +67,12 @@ fn by(t: &Track) -> String {
     t.artists.first().map_or_else(|| t.artist_names.split(',').next().unwrap_or_default().trim(), |a| &a.name).to_lowercase()
 }
 /// How far two tempos are apart, in octaves. Twice as fast feels like the same, though not quite.
-fn tempo_gap(a: f32, b: f32) -> f32 {
+pub(crate) fn tempo_gap(a: f32, b: f32) -> f32 {
     let r = (b / a).log2();
     (r - r.round()).abs() + if r.abs() > 0.5 { 0.25 } else { 0. }
 }
 /// How badly two places on the Camelot wheel go together, from 0 to 1.
-fn key_gap(a: &str, b: &str) -> Option<f32> {
+pub(crate) fn key_gap(a: &str, b: &str) -> Option<f32> {
     let read = |k: &str| Some((k.get(..k.len().checked_sub(1)?)?.parse::<i32>().ok().filter(|n| (1..=12).contains(n))?, k.ends_with(['A', 'a'])));
     let ((a, minor), (b, other)) = (read(a)?, read(b)?);
     let hours = (a - b).rem_euclid(12).min((b - a).rem_euclid(12));

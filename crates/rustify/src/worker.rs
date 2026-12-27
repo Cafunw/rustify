@@ -105,6 +105,7 @@ pub enum Event {
     Sharing(collab::News),
     Journey(journey::News),
     Concerts(concerts::News),
+    Wander(wander::News),
     /// Which places of a song sound alike, if somebody could look through it.
     Places(String, Option<Arc<rustify_player::Places>>),
 }

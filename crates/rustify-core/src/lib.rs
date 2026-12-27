@@ -8,6 +8,7 @@ pub mod canvas;
 pub mod catalog;
 pub mod client;
 pub mod concerts;
+pub mod company;
 pub mod discord;
 pub mod dj;
 pub mod downloads;

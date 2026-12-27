@@ -412,6 +412,7 @@ impl Publisher {
                             UpcomingSource::Context(i) => ("context", i),
                             // Other devices know no such songs.
                             UpcomingSource::After(i) => ("context", s.context_len + i),
+                            UpcomingSource::Guest(i) => ("context", s.context_len + 10_000 + i),
                             UpcomingSource::Autoplay(i) => ("autoplay", i),
                         };
                         provided(&n.track, provider, index)

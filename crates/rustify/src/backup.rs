@@ -65,7 +65,7 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out",
+                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
@@ -87,10 +87,10 @@ impl Part {
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
 /// others in.
-const STAYS: [&str; 25] = [
+const STAYS: [&str; 26] = [
     "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
     "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "playlist_covers", "download_dir", "custom", "pre_saved",
-    "listenbrainz", "lastfm", "cast_used",
+    "listenbrainz", "lastfm", "cast_used", "smart_on",
 ];
 /// The same for the settings of the player, all of which are among the settings.
 const PLAYER: [&str; 3] = ["auto_advance", "autoplay", "audio_cache_limit_mb"];

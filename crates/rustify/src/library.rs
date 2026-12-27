@@ -2282,7 +2282,7 @@ impl Desk {
             }
         }
         if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
-            self.toggle_shuffle_active()
+            self.flip_shuffle()
         }
         self.fresh_settings(ui);
         self.skip_settings(ui);

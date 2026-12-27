@@ -378,6 +378,8 @@ enum Do {
     LoadList,
     /// The page that finds a path between two songs, and one of them.
     Journey(Option<Track>),
+    /// Takes a song that was slipped in out of what plays.
+    ThrowOut(String),
     /// What can be put right in it.
     Clean(String, String),
     /// Something about playlists that fill themselves.
@@ -901,6 +903,9 @@ impl Desk {
                 } else {
                     list.push(Entry::new(Icon::Play, tr("Play"), Do::PlayTrack));
                     list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
+                }
+                if src.is_none() && self.is_guest(&track.uri) {
+                    list.push(Entry::new(Icon::Close, tr("Throw out"), Do::ThrowOut(track.uri.clone())))
                 }
                 // Another device keeps its own speed.
                 if rustify_player::is_speech(&track) && self.current(&track.uri) && self.remote_target().is_none() {
@@ -1520,7 +1525,7 @@ impl Desk {
                     if self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
                         list.push(Entry::new(Icon::Forward, tr("Next"), Do::Skip).divider())
                     } else {
-                        list.push(Entry::switch(Icon::Shuffle, tr("Shuffle"), self.audio.shuffle, Do::Shuffle).divider());
+                        list.push(Entry::switch(Icon::Shuffle, self.shuffle_name(), self.audio.shuffle, Do::Shuffle).divider());
                         let (icon, label) = if self.audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
                         list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
                     }
@@ -2425,6 +2430,7 @@ impl Desk {
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
                 Do::LoadList => self.ask_list_file(ctx),
                 Do::Journey(song) => self.open_journey(song),
+                Do::ThrowOut(uri) => self.throw_out(ctx, &uri),
                 Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
                 Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx
