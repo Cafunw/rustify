@@ -135,7 +135,7 @@ impl Desk {
         self.audio.duration_ms > 0 && self.movable().is_some_and(|t| !rustify_player::is_speech(t))
     }
     fn longer(&self) -> Option<&Longer> {
-        self.audio.longer.as_ref().filter(|_| self.remote_target().is_none())
+        self.audio.longer.as_ref().filter(|_| !self.plays_elsewhere())
     }
     /// How long it still goes on after `past`. `None` where there is no end.
     fn left_ms(&self, past: u64) -> Option<u64> {

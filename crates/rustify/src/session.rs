@@ -378,18 +378,13 @@ impl Desk {
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SetVolumes(extra.output_volumes.clone()));
-        player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
-        player.send(make_room::command(&extra));
-        player.send(awake::watch(&extra));
-        player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
-        player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
+        extra.tell(&player);
         extra.tune(player.equalizer());
         player.send(PlayerCommand::SetOutput(extra.output_id()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
-        player.even_out(extra.even_out);
         player.set_shuffle(prefs.shuffle);
         if prefs.shuffle && extra.smart_shuffle && extra.smart_on {
             player.send(PlayerCommand::Guests(rustify_player::Guest::Smart(true)))
@@ -1995,6 +1990,7 @@ impl Desk {
         self.sync_connect(ctx);
         let local = self.player.snapshot();
         self.local = local.clone();
+        self.follow_sink();
         self.mix_tick();
         self.follow_rest();
         self.follow_beats();
@@ -2109,7 +2105,7 @@ impl Desk {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
-                Event::DeviceFormat(output, format) => self.took_device_format(output, format),
+                Event::DeviceFormat(output, format, volume) => self.took_device_format(output, format, volume),
                 Event::Headphones(news) => self.headphone_news(ctx, news),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;

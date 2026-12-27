@@ -6,6 +6,8 @@ use rustify_player::{Crossfeed, EqEffect, Exclusive, Live};
 
 const WIDTH: f32 = 330.;
 const ROW: f32 = 30.;
+/// How often to look at the volume of Windows, in seconds.
+const VOLUME_AGAIN: f64 = 2.;
 
 /// The colors are those of Roon, which people with good headphones know.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,9 +104,12 @@ pub struct Shown {
     from: Option<PopupFrom>,
     /// It came out of a menu, so the light does not say where it is.
     elsewhere: bool,
-    /// Of which output it was asked, and what the answer was.
+    /// Of which output it was asked and when, and what the answer was.
     asked: Option<Option<String>>,
+    asked_at: f64,
     pub device: Option<DeviceFormat>,
+    /// What the system multiplies the sound by on its way there, where it tells.
+    pub system: Option<f32>,
     opened: f64,
     /// Of the last song, for the moment in which the next one is not known yet.
     last: Option<Light>,
@@ -126,8 +131,9 @@ fn khz(rate: u32) -> String {
     format!("{} kHz", (rate as f32 / 100.).round() / 10.)
 }
 
-/// Every step in the order the sound takes. `out` is the rate and the channels of the output.
-fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<DeviceFormat>, names: Names) -> Vec<Step> {
+/// Every step in the order the sound takes. `out` is the rate and the channels of the output, and `system` what the
+/// system multiplies the sound by where programs share it.
+fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<DeviceFormat>, system: Option<f32>, names: Names) -> Vec<Step> {
     let Some(source) = audio.source.filter(|s| !s.codec.is_empty()) else { return Vec::new() };
     let mut list = Vec::with_capacity(8);
     let mut add = |part, label: &str, value: String, change| list.push(Step { part, label: label.to_owned(), value, change });
@@ -188,11 +194,15 @@ fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<Devic
     let value = if works { format!("{} dB", equalizer::signed(live.limiter)) } else { tr("Not active").to_owned() };
     add(Part::Limiter, tr("Limiter"), value, if works { Change::Needed } else { Change::None });
     let mut to = device.map_or(khz(out.0), DeviceFormat::words);
-    if let Some(Exclusive::Held { volume, .. }) = audio.exclusive {
-        // Without the mixer of the system the player does it.
-        if volume != 1. {
-            add(Part::System, tr("Volume of Windows"), decibels(volume), Change::Needed)
-        }
+    // Without the mixer of the system the player does it.
+    let own = match audio.exclusive {
+        Some(Exclusive::Held { volume, .. }) => Some(volume),
+        _ => None,
+    };
+    if let Some(volume) = own.or(system).filter(|v| *v != 1.) {
+        add(Part::System, tr("Volume of Windows"), decibels(volume), Change::Needed)
+    }
+    if own.is_some() {
         to = format!("{to}, {}", tr("exclusive"))
     }
     // A float sample has more room than any of these files needs.
@@ -276,30 +286,32 @@ impl Desk {
             balance: ears::side(self.extra.eq_balance),
             headphones: self.extra.eq_headphones.as_ref().map_or("", |h| h.name.as_str()),
         };
-        steps(&self.audio, &eq.live(), (eq.sample_rate(), eq.channels()), self.exclusive_format().or(self.v.signal.device), names)
+        steps(&self.audio, &eq.live(), (eq.sample_rate(), eq.channels()), self.exclusive_format().or(self.v.signal.device), self.v.signal.system, names)
     }
     /// The light for what plays here now.
     pub fn signal_light(&self) -> Option<Light> {
         light(&self.signal())
     }
-    /// Asks the system once for each output what it plays to it.
-    fn ask_device(&mut self, again: bool) {
-        let output = &self.extra.output;
-        if !again && self.v.signal.asked.as_ref() == Some(output) {
+    /// Asks the system what it plays to the device that has the music, for each of them once. How loud it does that
+    /// is asked `again` now and then.
+    fn ask_device(&mut self, now: f64, again: bool) {
+        let output = self.local.sink.as_deref().map(str::to_owned).or_else(|| self.extra.output.clone());
+        let known = self.v.signal.asked.as_ref() == Some(&output);
+        if !again && known {
             return;
         }
-        if self.v.signal.asked.as_ref() != Some(output) {
-            self.v.signal.device = None
+        if !known {
+            (self.v.signal.device, self.v.signal.system) = (None, None)
         }
-        self.v.signal.asked = Some(output.clone());
+        (self.v.signal.asked, self.v.signal.asked_at) = (Some(output.clone()), now);
         // Without a device there is nothing to ask for.
         if self.audio.audio_backend != "silent lab output" {
-            self.jobs.device_format(output.clone())
+            self.jobs.device_format(output)
         }
     }
-    pub fn took_device_format(&mut self, output: Option<String>, format: Option<DeviceFormat>) {
+    pub fn took_device_format(&mut self, output: Option<String>, format: Option<DeviceFormat>, system: Option<f32>) {
         if self.v.signal.asked.as_ref() == Some(&output) {
-            self.v.signal.device = format
+            (self.v.signal.device, self.v.signal.system) = (format, system)
         }
     }
     fn toggle_signal(&mut self, ctx: &mut Context, from: Option<PopupFrom>) {
@@ -308,7 +320,7 @@ impl Desk {
         ctx.toggle_popup(Self::signal_id());
         if ctx.popup_open(Self::signal_id()) {
             self.v.signal.opened = ctx.time;
-            self.ask_device(true);
+            self.ask_device(ctx.time, true);
             if self.extra.output.is_some() && self.v.outputs.is_none() {
                 self.jobs.outputs()
             }
@@ -321,7 +333,9 @@ impl Desk {
 
     /// The light and what plays, below the artists on the bar. A press shows the way of the sound.
     pub fn signal_line(&mut self, ui: &mut Ui, a: Rect, line: &str, size: f32) {
-        self.ask_device(false);
+        // Nobody tells when the volume of Windows changes. It only matters for a file that has every sample.
+        let whole = self.audio.is_playing() && self.audio.source.is_some_and(|s| s.lossless) && self.local.exclusive.is_none();
+        self.ask_device(ui.ctx.time, cfg!(windows) && whole && ui.ctx.time - self.v.signal.asked_at > VOLUME_AGAIN);
         let Some(light) = self.signal_light() else {
             text(ui, a, line, size, Weight::Regular, MUTED);
             return;
@@ -518,8 +532,11 @@ mod tests {
         PlayerState { source: Some(source), stream_format: Some(if lossless { 22 } else { 2 }), ..Default::default() }
     }
     fn way(audio: &PlayerState, live: Live, out: (u32, u32), device: Option<DeviceFormat>) -> (Option<Light>, Vec<Step>) {
+        shared(audio, live, out, device, None)
+    }
+    fn shared(audio: &PlayerState, live: Live, out: (u32, u32), device: Option<DeviceFormat>, system: Option<f32>) -> (Option<Light>, Vec<Step>) {
         let names = Names { curve: "Flat", output: "Speakers", crossfeed: "Light", place: "Next room", balance: "Left".into(), headphones: "Model" };
-        let steps = steps(audio, &live, out, device, names);
+        let steps = steps(audio, &live, out, device, system, names);
         (light(&steps), steps)
     }
     #[test]
@@ -532,6 +549,10 @@ mod tests {
         assert_eq!(light(&hires, plain, (96_000, 2), dac(96_000, 16)), Light::High, "the device has fewer bits");
         assert_eq!(light(&hires, plain, (48_000, 2), dac(48_000, 24)), Light::High, "another rate");
         assert_eq!(light(&hires, Live { volume: 0.5, ..plain }, (96_000, 2), None), Light::High);
+        let windows = |v| shared(&hires, plain, (96_000, 2), dac(96_000, 24), Some(v));
+        assert_eq!(windows(1.).0, Some(Light::Lossless));
+        let (quiet, steps) = windows(0.5);
+        assert_eq!((quiet, steps[steps.len() - 2].value.as_str()), (Some(Light::High), "−6 dB"), "Windows turns it down");
         for live in [Live { bands: 1, ..plain }, Live { shift: -2., ..plain }, Live { speed: 1.05, ..plain }, Live { effect: EqEffect::Echo, ..plain }, Live { sides: [1., 0.5], ..plain }] {
             assert_eq!(light(&hires, live, (48_000, 2), None), Light::Enhanced, "{live:?}")
         }

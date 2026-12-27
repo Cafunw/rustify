@@ -309,7 +309,7 @@ impl Desk {
         if let (None, Some(Some(data))) = (f.heard, p.audio.as_ref().and_then(|u| f.clips.get(u))) {
             f.heard = Some(f.at);
             if !data.is_empty() {
-                self.player.send(PlayerCommand::PlayClip { data: data.clone(), muted: f.muted })
+                self.player.send(PlayerCommand::PlayClip { uri: p.track.uri.clone(), data: data.clone(), muted: f.muted })
             }
         }
         if f.movie.uri != p.track.uri {
