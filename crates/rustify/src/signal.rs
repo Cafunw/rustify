@@ -357,13 +357,13 @@ impl Desk {
     pub fn signal_button(&mut self, ui: &mut Ui, a: Rect) {
         let Some(light) = self.signal_light() else { return };
         let label = tr("Signal path");
-        let w = button_width(ui, label, 13., 15., 0.) + 14.;
+        let w = button_width(ui, label, 13., 40., 0.);
         let b = sub(a, a.width() - w, (a.height() - 28.) * 0.5, w, 28.);
         let (r, hot) = hit(ui, "signal-button", b, label);
         ui.painter().fill(b, Corner::Capsule, Color::white(0.08 + 0.08 * hot));
         let color = blend(ui, Id::new("signal-light"), light.color());
         draw_light(ui, vec2(b.left() + 15., b.center().y), 6.5, color);
-        text(ui, sub(b, 26., 0., w - 34., 28.), label, 13., Weight::Medium, WHITE);
+        text(ui, sub(b, 26., 0., w - 36., 28.), label, 13., Weight::Medium, WHITE);
         if r.clicked() {
             self.toggle_signal(ui.ctx, Some(PopupFrom::Fill { rect: b, corner: Corner::Capsule }));
             // The bar would take it over.
