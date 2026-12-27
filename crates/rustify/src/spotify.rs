@@ -202,6 +202,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.reasons_popup(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)
@@ -553,6 +554,7 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
+        self.reason_dot(ui, vec2(art.right() - 1., art.top() + 1.), "bar");
         let song = self.audio.now_playing.clone();
         let tempo = song.as_ref().filter(|t| t.narration.is_none() && t.uri.starts_with("spotify:track:")).and_then(|t| {
             if let Some(tempo) = self.tempo(&t.uri).cloned() {
@@ -582,7 +584,10 @@ impl Desk {
         if loud {
             x -= room;
             self.volume(ui, sub(a, x, 23., room - 6., 34.));
-            self.away_words(ui, sub(a, x + 34., 57., room - 40., 14.));
+            let low = sub(a, x + 34., 57., room - 40., 14.);
+            if !self.room_name(ui, low) {
+                self.away_words(ui, low)
+            }
             if away > 0. {
                 x -= away;
                 self.away_button(ui, sub(a, x, 23., 34., 34.))

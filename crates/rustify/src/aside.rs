@@ -222,6 +222,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.reasons_popup(ctx);
         self.away_room(ctx);
         self.menu(ctx);
         self.drag_preview(ctx);

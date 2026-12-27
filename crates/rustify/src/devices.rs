@@ -127,6 +127,9 @@ impl Desk {
     }
     pub fn pick_output(&mut self, output: Option<String>) {
         self.extra.switch_eq_output(output);
+        if let Some(h) = &self.extra.eq_headphones {
+            self.because(reasons::What::Headphones(h.name.clone()))
+        }
         self.v.eq = Default::default();
         self.v.refused = None;
         self.extra.tune(self.player.equalizer());

@@ -52,7 +52,7 @@ fn cell(s: &str) -> String {
     if s.contains([',', ';', '"', '\n', '\r']) || s.trim() != s { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
 /// The names of the columns stay English, because other services look for them.
-fn table<const N: usize>(names: [&str; N], rows: impl Iterator<Item = [String; N]>) -> String {
+pub fn table<const N: usize>(names: [&str; N], rows: impl Iterator<Item = [String; N]>) -> String {
     // Without the mark at its beginning a spreadsheet takes other letters than Latin ones for something else.
     let mut out = format!("\u{feff}{}\r\n", names.join(","));
     for r in rows {
@@ -80,7 +80,7 @@ fn of_albums(all: &[LibraryItem]) -> String {
     table(["Album", "Artist", "Year", "Added", "Link"], all.iter().map(|i| [i.name.clone(), i.subtitle.clone(), year(i), day(seconds(&i.added_at)), menus::web_link(&i.uri)]))
 }
 /// A path in `dir` that is free, for something that is called like this.
-fn free(dir: &Path, name: &str, end: &str) -> PathBuf {
+pub fn free(dir: &Path, name: &str, end: &str) -> PathBuf {
     let base = export_file_base(&Track { title: name.to_owned(), ..Default::default() });
     let mut names = std::iter::once(format!("{base}{end}")).chain((2..).map(|n| format!("{base} ({n}){end}"))).map(|n| dir.join(n));
     names.find(|at| !at.exists()).unwrap_or_default()

@@ -83,6 +83,7 @@ impl Desk {
         let mut close = outside || escape;
         let mut retry = false;
         let mut open_uri: Option<String> = None;
+        let mut map = false;
         let panel_rect = area.scale_from_center(1. - 0.05 * (1. - t), 1. - 0.05 * (1. - t));
         ctx.clear_focus_list();
         if css::apple() {
@@ -93,14 +94,17 @@ impl Desk {
                     ui.spacing = 0.;
                     let top = ui.next_pos().y;
                     ui.space(54.);
-                    (open_uri, retry) = self.credits_text(ui, &m);
+                    (open_uri, retry, map) = self.credits_text(ui, &m);
                     ui.space(30.);
                     let whole = ui.next_pos().y - top;
                     ui.ctx.set(Self::credits_tall(&m), whole)
                 });
                 close |= apple::glyph(ui, "credits-close", vec2(full.left() + 29., full.top() + 25.), 16., Icon::Close, tr("Close"), 0.9, false).clicked()
             });
-            return self.credits_done(ctx, m, open_uri, retry, close);
+            if map {
+                self.open_origins(ctx, &m)
+            }
+            return self.credits_done(ctx, m, open_uri, retry, close || map);
         }
         Panel::new(("credits-modal", m.opened.to_bits()), panel_rect)
             .presence(t)
@@ -130,11 +134,18 @@ impl Desk {
                     close = true;
                 }
                 let title_row = row(ui, 25.);
-                text(ui, title_row, item_title(&m.track.uri, &m.track.title), 16., Weight::Semibold, WHITE);
+                let label = tr("Song map");
+                let wide = button_width(ui, label, 14., if css::spotify() { 34. } else { 51. }, 0.);
+                // It stands next to both lines.
+                let button = rect(title_row.right() - wide, title_row.top() + 8., wide, 36.);
+                let named = m.track.uri.starts_with("spotify:track:");
+                map = named && if css::spotify() { outline(ui, "song-map", button, label) } else { pill(ui, "song-map", button, label, Some(Icon::Journey), false) };
+                let keeps = if named { wide + 16. } else { 0. };
+                text(ui, sub(title_row, 0., 0., title_row.width() - keeps, 25.), item_title(&m.track.uri, &m.track.title), 16., Weight::Semibold, WHITE);
                 let artist_row = row(ui, 22.);
                 text(
                     ui,
-                    artist_row,
+                    sub(artist_row, 0., 0., artist_row.width() - keeps, 22.),
                     i18n::label(&m.track.artist_names),
                     13.5,
                     Weight::Regular,
@@ -259,7 +270,10 @@ impl Desk {
                         }
                     });
             });
-        self.credits_done(ctx, m, open_uri, retry, close)
+        if map {
+            self.open_origins(ctx, &m)
+        }
+        self.credits_done(ctx, m, open_uri, retry, close || map)
     }
     /// What the window about the credits was asked for in this frame.
     fn credits_done(&mut self, ctx: &mut Context, mut m: Modal, open_uri: Option<String>, retry: bool, mut close: bool) {
@@ -285,15 +299,22 @@ impl Desk {
         Id::new(("credits-tall", &m.track.uri))
     }
     /// The song and who made it, laid out like the facts about an artist. Returns the artist who was
-    /// clicked, and whether to ask once more.
-    fn credits_text(&mut self, ui: &mut Ui, m: &Modal) -> (Option<String>, bool) {
+    /// clicked, whether to ask once more, and whether to show the map of the song.
+    fn credits_text(&mut self, ui: &mut Ui, m: &Modal) -> (Option<String>, bool, bool) {
         let wide = ui.available_width() - 2. * SHEET_PAD;
-        let (mut open, mut retry) = (None, false);
+        let (mut open, mut retry, mut map) = (None, false, false);
         let title = clamp(ui, item_title(&m.track.uri, &m.track.title), 26., Weight::Bold, wide, 2);
         let b = row(ui, title.size.y + 4.);
         ui.painter().text(vec2(b.left() + SHEET_PAD, b.top()), &title, text_color());
         let b = row(ui, 22.);
         text(ui, sub(b, SHEET_PAD, 0., wide, 22.), i18n::label(&m.track.artist_names), 15., Weight::Regular, MUTED);
+        if m.track.uri.starts_with("spotify:track:") {
+            ui.space(14.);
+            let label = tr("Song map");
+            let b = row(ui, 34.);
+            let size = button_width(ui, label, 14., 51., 96.).min(wide);
+            map = pill(ui, "song-map", sub(b, SHEET_PAD, 0., size, 34.), label, Some(Icon::Journey), false)
+        }
         ui.space(24.);
         let say = |ui: &mut Ui, s: &str| {
             let b = row(ui, 60.);
@@ -345,12 +366,12 @@ impl Desk {
                 }
             }
         }
-        (open, retry)
+        (open, retry, map)
     }
 }
 
 /// Everybody once with all that they did, in the order they come.
-fn by_name(people: &[CreditPerson]) -> Vec<(&str, String, Option<&str>)> {
+pub fn by_name(people: &[CreditPerson]) -> Vec<(&str, String, Option<&str>)> {
     let mut out: Vec<(&str, String, Option<&str>)> = Vec::new();
     for p in people {
         match out.iter_mut().find(|o| o.0 == p.name) {

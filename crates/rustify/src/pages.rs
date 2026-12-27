@@ -602,7 +602,10 @@ impl Desk {
                     self.suggestions(ui, l)
                 }
             }
-            Page::Track(t) => self.song(ui, t, h.rows),
+            Page::Track(t) => {
+                self.song(ui, t, h.rows);
+                self.song_past(ui, t)
+            }
             Page::List(l) => {
                 if own {
                     self.prompt_line(ui, l)

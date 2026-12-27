@@ -1426,6 +1426,10 @@ fn parse_alternatives(track: &[u8]) -> Result<Vec<String>, SpotifyError> {
 }
 
 fn track_uri_from_gid(gid: &[u8]) -> Option<String> {
+    Some(format!("spotify:track:{}", id_from_gid(gid)?))
+}
+/// The end of the address of a song, an album or an artist.
+pub(crate) fn id_from_gid(gid: &[u8]) -> Option<String> {
     const DIGITS: &[u8; 62] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let mut n = u128::from_be_bytes(gid.try_into().ok()?);
     let mut id = [0u8; 22];
@@ -1433,7 +1437,7 @@ fn track_uri_from_gid(gid: &[u8]) -> Option<String> {
         *c = DIGITS[(n % 62) as usize];
         n /= 62;
     }
-    Some(format!("spotify:track:{}", std::str::from_utf8(&id).ok()?))
+    String::from_utf8(id.to_vec()).ok()
 }
 
 /// Picks the audio track from a track-playback media response. Video versions

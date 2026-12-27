@@ -373,6 +373,20 @@ pub fn credits(uri: &str) -> rustify_core::catalog::TrackCredits {
         sources: vec!["Small Hours Records".into()],
     }
 }
+/// Songs that are related to another one, some of them from this catalog. One song has none, and one gets no answer.
+pub fn relatives(uri: &str) -> Option<Vec<rustify_core::musicbrainz::Relative>> {
+    use rustify_core::musicbrainz::{Relative, Tie};
+    let all = all_tracks();
+    let song = |tie, n: usize, year| Relative { tie, title: all[n % all.len()].title.clone(), artist: all[n % all.len()].artist_names.clone(), year, times: 1 };
+    let other = |tie, title: &str, artist: &str, year| Relative { tie, title: title.into(), artist: artist.into(), year, times: 1 };
+    if uri == all[1].uri || uri == all[2].uri {
+        return (uri == all[1].uri).then(Vec::new);
+    }
+    let mut out = vec![song(Tie::Samples, 4, Some(1974)), other(Tie::Samples, "Platform Nine at Night", "The Lost Property Office", Some(1968)), other(Tie::BasedOn, "Canon for Two Kettles", "", None), song(Tie::SampledBy, 12, Some(2021))];
+    out.extend((0..9).map(|n| song(Tie::Covers, 14 + n * 3, (n % 4 != 0).then_some(1999 + n as u16))));
+    out.push(other(Tie::Remixes, "Undertow (Harbour Mix)", "Somebody Else", Some(2020)));
+    Some(out)
+}
 /// An hour of two people.
 pub fn transcript() -> podcast::Transcript {
     let lines = ["Добрый вечер, это «Город говорит».", "Сегодня говорим о том, что мы слышим каждый день и давно не замечаем. Начнём с самого простого: как звучит двор, в котором никого нет.", "Он никогда не бывает пустым. Всегда есть лифт, вентиляция, чей-то телевизор."];
@@ -763,6 +777,17 @@ pub fn headphone_filters(name: &str) -> &'static str {
 const MOODS: [&str; 16] = ["Fast", "Sad", "Aggressive", "Energetic", "Rap", "Alternative Pop", "Dark", "Alternative Rock", "Happy", "Chill", "Indie", "Melancholic", "Party", "Acoustic", "Dream Pop", "Electronic"];
 pub fn moods() -> Vec<rustify_core::moods::Mood> {
     MOODS.iter().map(|m| rustify_core::moods::Mood { title: (*m).into(), query: format!("tags contains {}", m.to_lowercase()) }).collect()
+}
+/// Who made these songs, with their covers.
+pub fn known(uris: &[String]) -> HashMap<String, rustify_core::songs::Song> {
+    let song = |t: Track| rustify_core::songs::Song {
+        artists: t.artists.iter().map(|a| (a.uri.clone(), a.name.clone())).collect(),
+        album: t.album.as_ref().map(|a| (a.uri.clone(), a.name.clone())).unwrap_or_default(),
+        art: t.art.pick(300).unwrap_or_default(),
+        ms: t.duration_ms,
+        ..Default::default()
+    };
+    all_tracks().into_iter().filter(|t| uris.contains(&t.uri)).map(|t| (t.uri.clone(), song(t))).collect()
 }
 /// Three of those for each song, the same on every run.
 pub fn tags(uris: &[String]) -> HashMap<String, Vec<String>> {
