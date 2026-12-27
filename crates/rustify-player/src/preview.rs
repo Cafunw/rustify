@@ -113,6 +113,7 @@ impl Engine {
     pub(super) fn before_command(&mut self, command: &PlayerCommand) {
         self.before_clip(command);
         self.keep_past(command);
+        self.keep_room(command);
         self.keep_rest(command);
         if self.preview.is_none() {
             return;
@@ -125,6 +126,7 @@ impl Engine {
             }
             PlayerCommand::Prefetch(_)
             | PlayerCommand::GoOnFrom(_)
+            | PlayerCommand::MakeRoom { .. }
             | PlayerCommand::Watch(_)
             | PlayerCommand::SetGrids(_)
             | PlayerCommand::SetMix { .. }

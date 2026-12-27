@@ -6,6 +6,7 @@ mod ab_repeat;
 mod fresh;
 mod level;
 mod loader;
+mod make_room;
 mod on_beat;
 mod outputs;
 mod past;
@@ -16,6 +17,7 @@ mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use fresh::{Freshness, Heard};
 pub use on_beat::{Joining, LONGEST_WAIT};
+pub use make_room::{Room, ASIDE};
 pub use outputs::Gone;
 pub use past::{Jump, Past};
 pub use rest::{Again, GoOn, MOST_BACK};
@@ -25,7 +27,8 @@ use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 #[cfg(feature = "lab")]
-pub use rustify_audio::outputs::pretend;
+pub use rustify_audio::{others::pretend as pretend_others, outputs::pretend};
+pub use rustify_audio::{Others, Program};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Refusal, Scope, Source, Spectrum, Tones, Unusable, BANDS, EXCLUSIVE, TONES};
 use rustify_core::catalog::{self, Track};
@@ -188,6 +191,8 @@ pub struct PlayerState {
     pub again: Option<Again>,
     /// The song that comes in at the next bar of this one.
     pub joining: Option<Joining>,
+    /// The program that the music makes room for.
+    pub room: Option<Arc<Room>>,
 }
 
 impl Default for PlayerState {
@@ -241,6 +246,7 @@ impl Default for PlayerState {
             jumped: None,
             again: None,
             joining: None,
+            room: None,
         }
     }
 }
@@ -311,6 +317,8 @@ pub enum PlayerCommand {
     SetVolumes(HashMap<String, f32>),
     /// Whether the music goes on with another output when its own goes away.
     GoOnElsewhere(bool),
+    /// Whether the music makes room for other programs, and those next to which it stays loud, by their keys.
+    MakeRoom { on: bool, loud: Vec<String> },
     SetEqualizer {
         enabled: bool,
         gains: [f32; EQ_BANDS],
@@ -1340,6 +1348,7 @@ struct Engine {
     outputs: outputs::Outputs,
     past: past::Kept,
     rest: rest::Rest,
+    making: make_room::Making,
     watch: watch::Watch,
     on_beat: on_beat::OnBeat,
     coming: Option<ComingSong>,
@@ -1391,6 +1400,7 @@ impl Engine {
             outputs: Default::default(),
             past: Default::default(),
             rest: Default::default(),
+            making: Default::default(),
             watch: Default::default(),
             on_beat: Default::default(),
             coming: None,
@@ -2397,6 +2407,7 @@ impl Engine {
             PlayerCommand::SetVolume(v) => self.set_volume(v),
             PlayerCommand::SetVolumes(volumes) => self.set_volumes(volumes),
             PlayerCommand::GoOnElsewhere(on) => self.go_on_elsewhere(on),
+            PlayerCommand::MakeRoom { on, loud } => self.set_make_room(on, loud),
             PlayerCommand::SetEqualizer { enabled, gains } => {
                 self.eq.set(enabled, &gains);
             }
@@ -2876,6 +2887,7 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
             }
+            self.make_room();
             self.absorb_autoplay();
             self.maybe_prefetch_autoplay();
             let Some(player) = self.player.as_ref() else {
@@ -3100,6 +3112,7 @@ impl Engine {
         loop {
             // Wait for work while idle.
             if self.player.is_none() && self.pending.is_none() {
+                self.end_room();
                 let look = self.look_for_output();
                 self.watch();
                 if self.pending.is_some() {

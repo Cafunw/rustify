@@ -17,9 +17,9 @@ const OWN_VOLUME: u32 = 1;
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// COM for this thread, for as long as it is needed.
-struct Com(bool);
+pub(crate) struct Com(bool);
 impl Com {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         // It may be there already, in one way or the other.
         Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
     }

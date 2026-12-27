@@ -97,7 +97,7 @@ fn join(a: &Grid, at: u64, b: Option<&Grid>) -> Blend {
 }
 
 impl Engine {
-    fn beats_of(&self, uri: &str) -> Option<&Arc<Grid>> {
+    pub(super) fn beats_of(&self, uri: &str) -> Option<&Arc<Grid>> {
         self.on_beat.grids.iter().find(|(u, g)| u == uri && !g.beats.is_empty()).map(|(_, g)| g)
     }
     /// Has the song in `pending` wait for the next bar, while everything looks as `before`. `false` when it has to
