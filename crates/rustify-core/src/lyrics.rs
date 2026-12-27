@@ -8,6 +8,7 @@ use crate::Pathfinder;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use rustify_proto::endpoints::SPCLIENT_BASE;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -24,7 +25,8 @@ const MOST_LINES: usize = 2048;
 const MOST_LETTERS: usize = 512;
 const LONGEST_MS: u64 = 86_400_000;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LyricLine {
     pub start_ms: u64,
     pub end_ms: Option<u64>,
@@ -32,7 +34,8 @@ pub struct LyricLine {
     pub syllables: Vec<Syllable>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Syllable {
     /// Byte offset in LyricLine::words, matching the text shaper.
     pub start: usize,
@@ -81,7 +84,8 @@ fn parse_syllables(
     chars.as_str().trim().is_empty().then_some(cues)
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Lyrics {
     pub sync_type: String,
     pub lines: Vec<LyricLine>,
@@ -507,7 +511,7 @@ async fn load_lrclib(api: &ApiClient, track_uri: &str) -> Option<(Lyrics, Vec<Ly
 }
 
 /// How closely lyrics follow the song: not at all, by line, or by word.
-fn precision(l: &Lyrics) -> u8 {
+pub fn precision(l: &Lyrics) -> u8 {
     let timed = l.lines.iter().filter(|l| !l.syllables.is_empty()).count();
     match l.sync_type.as_str() {
         _ if l.lines.is_empty() => 0,

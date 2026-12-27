@@ -346,7 +346,7 @@ impl Jobs {
                     .await
                     .unwrap_or_default(),
             ),
-            Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
+            Route::Lyrics(u) => Page::Lyrics(self.lyrics(u).await?),
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
             Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
@@ -858,18 +858,20 @@ async fn download_playlist_job(
         if cancel.load(Ordering::Relaxed) {
             return DownloadOutcome::Cancelled;
         }
-        if !cache.is_pinned(track_uri) {
-            let result = wait_or_cancel(download_track(&sp, cache, track_uri), cancel).await;
-            match result {
-                None => return DownloadOutcome::Cancelled,
-                Some(Err(e)) => {
-                    if cancel.load(Ordering::Relaxed) {
-                        return DownloadOutcome::Cancelled;
-                    }
-                    return DownloadOutcome::Failed(download_error(&e));
+        let song = async {
+            if cache.is_pinned(track_uri) { Ok(()) } else { download_track(&sp, cache, track_uri).await }
+        };
+        let words = lyrics::load_lyrics(&j.api, track_uri);
+        let result = wait_or_cancel(kept_lyrics::along(cache, track_uri, song, words), cancel).await;
+        match result {
+            None => return DownloadOutcome::Cancelled,
+            Some(Err(e)) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return DownloadOutcome::Cancelled;
                 }
-                Some(Ok(())) => {}
+                return DownloadOutcome::Failed(download_error(&e));
             }
+            Some(Ok(())) => {}
         }
         j.send(Event::DownloadProgress(
             playlist.uri.clone(),

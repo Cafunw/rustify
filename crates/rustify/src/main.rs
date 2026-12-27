@@ -36,6 +36,7 @@ mod icons;
 mod instance;
 mod jump;
 mod keep;
+mod kept_lyrics;
 #[cfg(feature = "lab")]
 mod lab;
 mod media;
