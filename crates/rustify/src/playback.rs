@@ -948,9 +948,9 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key) = (false, false, false);
+        let (mut close, mut song, mut key, mut show) = (false, false, false, false);
         let volume = self.v.more_has_volume;
-        let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
+        let [mini, full, find] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::ShowPlaying].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
@@ -973,6 +973,9 @@ impl Desk {
             }
             if audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) && ui.add(MenuItem::new(tr("Song options")).icon(Icon::Music)).clicked() {
                 (close, song) = (true, true)
+            }
+            if audio.now_playing.is_some() && ui.add(MenuItem::new(tr("Show playing song")).icon(Icon::Locate).shortcut(&find)).clicked() {
+                (close, show) = (true, true)
             }
             if let Some(t) = self.movable() {
                 let shift = self.extra.transpose.of(&t.uri);
@@ -1017,6 +1020,9 @@ impl Desk {
         });
         if close {
             ctx.set_popup(id, false)
+        }
+        if show {
+            self.show_playing(ctx)
         }
         if song {
             self.song_menu(ctx);

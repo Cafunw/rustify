@@ -373,6 +373,7 @@ enum Do {
     Column(bool, Column, bool),
     /// Shows the columns again that are there by themselves.
     UsualColumns(bool),
+    ShowPlaying,
     /// Show only the songs that are liked, or all of them again.
     Loved(bool),
     SongOptions,
@@ -1314,7 +1315,8 @@ impl Desk {
             }
             Controls => {
                 if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
-                    list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions))
+                    list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions));
+                    list.push(Entry::new(Icon::Locate, tr("Show playing song"), Do::ShowPlaying).hint(self.extra.shortcuts.label(shortcuts::Action::ShowPlaying)))
                 }
                 if let Some(t) = self.movable() {
                     let shift = self.extra.transpose.of(&t.uri);
@@ -2174,6 +2176,7 @@ impl Desk {
                 Do::Next(menu) => self.popup_from(ctx, menu, self.v.menu_anchor),
                 Do::Order(what, pick) => self.set_order(&what, pick),
                 Do::Column(..) | Do::UsualColumns(_) => (),
+                Do::ShowPlaying => self.show_playing(ctx),
                 Do::Loved(on) => {
                     self.v.apple.loved = on;
                     if on {

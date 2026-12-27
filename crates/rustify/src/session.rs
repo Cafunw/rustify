@@ -196,6 +196,7 @@ impl Starts {
             now_playing: Some(self.track.clone()),
             context_uri: self.uri.clone(),
             context_label: self.label.clone(),
+            context_song: self.track.uri.clone(),
             audio_loading: true,
             playing: false,
             paused: false,

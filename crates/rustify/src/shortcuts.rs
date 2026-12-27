@@ -32,6 +32,7 @@ pub enum Action {
     Find,
     SelectAll,
     Remove,
+    ShowPlaying,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -43,7 +44,7 @@ pub enum Action {
     GlobalSeekAhead,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 32] = [
+const ACTIONS: [(Action, &str, &str); 33] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -68,6 +69,7 @@ const ACTIONS: [(Action, &str, &str); 32] = [
     (Action::Find, "Find in playlist", "Ctrl+F"),
     (Action::SelectAll, "Select all songs", "Ctrl+A"),
     (Action::Remove, "Remove from playlist", "Delete"),
+    (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -362,6 +364,7 @@ impl Desk {
             Action::SelectAll | Action::Remove if self.v.expanded || self.v.menu.is_some() => (),
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
+            Action::ShowPlaying => self.show_playing(ctx),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.

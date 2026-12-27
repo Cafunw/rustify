@@ -434,6 +434,7 @@ impl Desk {
             }
             self.keep_grids(ui, "page", route);
             self.follow_find(ui, area.top() + insets.0);
+            self.follow_jump(ui, (area.top() + insets.0, area.bottom() - insets.1));
             let mut scroll = ScrollArea::new()
                 .id("page")
                 .height(ui.available_height())

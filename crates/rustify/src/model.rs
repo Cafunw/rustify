@@ -1160,6 +1160,7 @@ pub struct View {
     pub meter: stats::Meter,
     pub facts: columns::Facts,
     pub here: places::Here,
+    pub jump: jump::Jump,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

@@ -3437,6 +3437,7 @@ impl Desk {
         self.want_facts(ui, &list, &more, first..last);
         let opacity = ui.opacity;
         // Only albums have discs, and nothing is moved in those.
+        self.jump_into(ui, &list, n, |i| area.top() + h * (i as f32 + 0.5) + disc_room(discs.partition_point(|at| *at <= i)));
         let on_way = self.row_places(ui, &list, area, h, n, first..last);
         let slot = if even { self.row_slot(ui, &list, area, h, n) } else { None };
         let (enabled, layer) = (ui.enabled, ui.layer);
@@ -3459,6 +3460,7 @@ impl Desk {
                 continue;
             }
             self.lifted_row(ui, id.with("lifted"), b.shrink2(vec2(0., 1.)), 6., way.lift);
+            self.jump_light(ui, i, t, b.shrink2(vec2(0., 1.)), 6.);
             let mid = b.center().y;
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             let short = matches!(list.uri, LIKED | LIKED_SONGS_URI);

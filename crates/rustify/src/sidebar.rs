@@ -437,7 +437,7 @@ impl Desk {
             ui.painter().fill(rect(line.left(), y + 8.5, size, 1.), 0., text_color().fade(on));
             if let Some(route) = link.filter(|_| r.clicked()) {
                 self.v.expanded = false;
-                self.go(route)
+                if rustify_core::dj::is_uri(route.uri()) { self.go(route) } else { self.show_playing(ui.ctx) }
             }
         }
         text(ui, line, &label, TEXT, Weight::Bold, WHITE);

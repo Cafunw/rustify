@@ -1613,6 +1613,7 @@ impl Desk {
         let last = (((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize).min(n);
         self.want_facts(ui, &list, &table.cells, first..last);
         let opacity = ui.opacity;
+        self.jump_into(ui, &list, n, |i| area.top() + step * i as f32 + h * 0.5);
         let places = self.row_places(ui, &list, area, step, n, first..last);
         let slot = self.row_slot(ui, &list, area, step, n);
         let (enabled, layer) = (ui.enabled, ui.layer);
@@ -1630,6 +1631,7 @@ impl Desk {
             let aside = if mix || !live { 0. } else { self.row_aside(ui, id, i, slot) };
             let b = sub(area, 0., place.y + aside, w, if flat { h } else { h - 2. });
             self.lifted_row(ui, id.with("lifted"), b, if flat { 4. } else { h * 0.24 }, place.lift);
+            self.jump_light(ui, i, t, b, if flat { 4. } else { h * 0.24 });
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));

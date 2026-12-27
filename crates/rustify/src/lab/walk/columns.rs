@@ -291,3 +291,97 @@ async fn songs_of(w: &mut Walk, r: &Route) -> Vec<Track> {
     w.go(r.clone()).await;
     songs(w, r)
 }
+/// One press goes to the song that plays: to its list, to its row, and through whatever hides it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_playing_song_is_shown_in_its_list() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("e5-jump-{tag}-{s}");
+        let jump = |w: &mut Walk| {
+            let held = Modifiers { alt: true, shift: true, ..Default::default() };
+            w.events(&[E::Modifiers(held), E::Key(Key::Char('j')), E::Modifiers(Modifiers::default())])
+        };
+        // Nothing plays yet.
+        w.go(Route::home()).await;
+        jump(&mut w);
+        w.wait().await;
+        assert_eq!(w.desk().route, Route::home(), "{tag}");
+
+        let road = list("m_road");
+        let all = songs_of(&mut w, &road).await;
+        let last = all.len() - 6;
+        w.desk().start("Road", road.uri(), &all, last);
+        w.wait().await;
+        w.app.0.player.send(PlayerCommand::SetPaused(true));
+        w.go(Route::home()).await;
+        jump(&mut w);
+        assert_eq!(w.desk().route, road, "{tag}");
+        let mut lit = 0;
+        for n in 1..=100 {
+            w.frames(1);
+            if [8, 16, 24, 40].contains(&n) {
+                w.save(&shot(&format!("goes-{n:02}")));
+                lit += 1
+            }
+            if n % 20 == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await
+            }
+        }
+        assert_eq!(lit, 4);
+        w.wait().await;
+        w.save(&shot("there"));
+        // Rows are wide, and the name in the player is not.
+        let row = |w: &Walk| w.host.ctx.access_nodes().iter().find(|n| n.label == all[last].title && n.rect.width() > 380.).map(|n| n.rect.center().y);
+        let y = row(&w).unwrap_or_else(|| panic!("{tag}: its row is not there"));
+        assert!((150. ..NORMAL.1 as f32 - 150.).contains(&y), "{tag}: at {y}");
+        // It is in sight already, so the page stays where it is.
+        jump(&mut w);
+        w.wait().await;
+        assert_eq!(row(&w), Some(y), "{tag}");
+        // From the top of the page, where a word hides it.
+        w.scroll_up().await;
+        w.desk().v.apple.find = all[0].title.clone();
+        w.wait().await;
+        assert!(row(&w).is_none(), "{tag}");
+        jump(&mut w);
+        w.wait().await;
+        assert!(w.desk().v.apple.find.is_empty() && row(&w).is_some(), "{tag}: the word is still in the way");
+        // From the line in the big player that says what it plays from.
+        w.go(Route::home()).await;
+        w.desk().v.expanded = true;
+        w.wait().await;
+        if let Some(at) = w.host.ctx.access_nodes().iter().find(|n| n.label == w.desk_ref().source_line()).map(|n| n.rect.center()) {
+            w.press(at);
+            w.wait().await;
+            assert!(w.desk().route == road && !w.desk().v.expanded && row(&w).is_some(), "{tag}: from the big player")
+        } else {
+            assert_eq!(skin, Skin::Apple, "{tag}: it has no such line")
+        }
+        w.desk().v.expanded = false;
+        // From the menu of the player.
+        w.go(Route::home()).await;
+        w.click("More controls");
+        w.wait().await;
+        w.save(&shot("menu"));
+        pick(&mut w, "Show playing song").await;
+        w.wait().await;
+        assert!(w.desk().route == road && row(&w).is_some(), "{tag}: from the menu");
+        // A song of the queue is not in the list that plays. Its album has it, in two parts here.
+        let ferry = Route::item("spotify:album:ferry");
+        w.desk().ensure(&ferry);
+        w.wait().await;
+        let queued = songs(&mut w, &ferry).last().cloned().expect("songs");
+        w.app.0.player.send(PlayerCommand::PlayNext(queued.clone()));
+        w.app.0.player.send(PlayerCommand::Next);
+        w.wait().await;
+        assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.uri.clone()), Some(queued.uri.clone()), "{tag}");
+        jump(&mut w);
+        w.wait().await;
+        w.save(&shot("queued"));
+        assert_eq!(w.desk().route, ferry, "{tag}");
+        assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == queued.title && n.rect.width() > 380. && n.rect.bottom() < NORMAL.1 as f32), "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}

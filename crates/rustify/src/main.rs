@@ -25,6 +25,7 @@ mod hotkeys;
 mod i18n;
 mod icons;
 mod instance;
+mod jump;
 #[cfg(feature = "lab")]
 mod lab;
 mod media;
