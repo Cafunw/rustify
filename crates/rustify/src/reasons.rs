@@ -281,7 +281,7 @@ impl Desk {
             What::Told(Why::Quality(_)) | What::Equalizer(_) | What::Headphones(_) => Some(tr("Open the setting").into()),
             What::Told(Why::Volume { before, .. }) => ((self.local.volume - before).abs() > 0.01).then(|| tf("Back to {percent}", &[("percent", &percent(*before))])),
             What::Told(Why::WentBack) => again(!self.extra.goes_on_exactly),
-            What::Told(Why::Gone(_)) => (!self.extra.plays_on).then(|| tr("Always go on").into()),
+            What::Told(Why::Gone(_)) => (!self.extra.plays_on).then(|| tr("Always keep playing").into()),
             What::Told(Why::WentOn(_)) => again(self.extra.plays_on),
             What::Room(p, _) => (!self.extra.loud_for.contains_key(&p.key)).then(|| tf("Keep the music loud for {name}", &[("name", &p.name)])),
             What::Slept => (!self.local.is_on() && self.local.now_playing.is_some()).then(|| tr("Play on").into()),
