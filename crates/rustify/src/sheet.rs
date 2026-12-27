@@ -14,6 +14,8 @@ pub struct Sheet {
 pub enum What {
     Versions(versions::Versions),
     Clean(clean::Clean),
+    /// What was listened to, as files.
+    Diary,
 }
 impl What {
     /// What stands above it: a title, what it is about, and how tall the window is.
@@ -21,6 +23,7 @@ impl What {
         match self {
             What::Versions(v) => v.head(deep),
             What::Clean(c) => c.head(),
+            What::Diary => diary::head(),
         }
     }
 }
@@ -163,6 +166,10 @@ impl Desk {
         match &mut s.what {
             What::Versions(v) => self.versions(ui, v, &mut s.deep, inner),
             What::Clean(c) => self.clean(ui, c),
+            What::Diary => {
+                self.diary(ui);
+                false
+            }
         }
     }
 }

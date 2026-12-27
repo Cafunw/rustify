@@ -49,6 +49,8 @@ pub enum Event {
     /// The chips above the liked songs, and the tags of some of those songs.
     Moods(Vec<rustify_core::moods::Mood>),
     Tags(HashMap<String, Vec<String>>),
+    /// What was played before this app counted it.
+    Past(history::News),
     Suggestions(rustify_core::catalog::Suggestions),
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),

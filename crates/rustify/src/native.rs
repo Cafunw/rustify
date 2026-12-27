@@ -181,6 +181,46 @@ pub fn pick_filters() -> Option<String> {
 pub fn pick_filters() -> Option<String> {
     dialog(&["--file-selection", "--file-filter=ParametricEQ | *.txt"], &["--getopenfilename", ".", "*.txt"])
 }
+/// Asks for the files that Spotify sends about what was played. There can be many of them.
+#[cfg(windows)]
+pub fn pick_history() -> Vec<String> {
+    let picked = std::thread::spawn(|| unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let _apt = Apartment;
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_ALLOWMULTISELECT).ok()?;
+        dialog.Show(None).ok()?;
+        let all = dialog.GetResults().ok()?;
+        let path = |n| {
+            let path = all.GetItemAt(n).ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.0.cast()));
+            text
+        };
+        Some((0..all.GetCount().ok()?).filter_map(path).collect())
+    });
+    picked.join().ok().flatten().unwrap_or_default()
+}
+#[cfg(target_os = "macos")]
+pub fn pick_history() -> Vec<String> {
+    let script = r#"set out to ""
+repeat with f in (choose file of type {"zip", "json"} with multiple selections allowed)
+set out to out & POSIX path of f & linefeed
+end repeat
+out"#;
+    let out = std::process::Command::new("osascript").args(["-e", script]).output().ok().filter(|o| o.status.success());
+    out.map(|o| each(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+}
+#[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn pick_history() -> Vec<String> {
+    let zenity = ["--file-selection", "--multiple", "--separator=\n", "--file-filter=Spotify | *.zip *.json"];
+    dialog(&zenity, &["--getopenfilename", "--multiple", "--separate-output", ".", "*.zip *.json"]).map(|all| each(&all)).unwrap_or_default()
+}
+/// The paths in lines of their own.
+#[cfg(not(windows))]
+fn each(all: &str) -> Vec<String> {
+    all.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
 /// Asks for a file with links to songs.
 #[cfg(windows)]
 pub fn pick_table() -> Option<String> {

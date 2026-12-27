@@ -572,6 +572,17 @@ const MOODS: [&str; 16] = ["Fast", "Sad", "Aggressive", "Energetic", "Rap", "Alt
 pub fn moods() -> Vec<rustify_core::moods::Mood> {
     MOODS.iter().map(|m| rustify_core::moods::Mood { title: (*m).into(), query: format!("tags contains {}", m.to_lowercase()) }).collect()
 }
+/// Who made these songs, with their covers.
+pub fn known(uris: &[String]) -> HashMap<String, rustify_core::songs::Song> {
+    let song = |t: Track| rustify_core::songs::Song {
+        artists: t.artists.iter().map(|a| (a.uri.clone(), a.name.clone())).collect(),
+        album: t.album.as_ref().map(|a| (a.uri.clone(), a.name.clone())).unwrap_or_default(),
+        art: t.art.pick(300).unwrap_or_default(),
+        ms: t.duration_ms,
+        ..Default::default()
+    };
+    all_tracks().into_iter().filter(|t| uris.contains(&t.uri)).map(|t| (t.uri.clone(), song(t))).collect()
+}
 /// Three of those for each song, the same on every run.
 pub fn tags(uris: &[String]) -> HashMap<String, Vec<String>> {
     let of = |u: &String| {

@@ -2027,6 +2027,8 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(diary::BACK) => self.take_history_back(),
+            Some(diary::SHOW) => self.v.diary.show(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2396,6 +2398,7 @@ impl Desk {
                 }
                 Event::Translation(news) => self.translation_news(ctx, news),
                 Event::Once(news) => self.past_news(ctx, news),
+                Event::Past(news) => self.diary_news(ctx, news),
                 Event::Taste(news) => self.taste_news(ctx, news),
                 Event::Wave(news) => self.wave_news(ctx, news),
                 Event::Played(songs) => {

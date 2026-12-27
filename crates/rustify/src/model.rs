@@ -1251,6 +1251,8 @@ pub struct View {
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
+    pub own: habits::Own,
+    pub diary: diary::Diary,
     pub once: once::Once,
     pub taste: taste::Taste,
     pub wave: wave_bar::Wave,
