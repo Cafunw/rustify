@@ -2275,6 +2275,11 @@ impl Desk {
     /// AutoPlay and Crossfade next to each other as glass pills.
     pub fn pills_apple(&mut self, ui: &mut Ui, a: Rect) {
         let gap = 10.;
+        let whole = a;
+        let tunes = self.has_tune_button();
+        let id = ui.make_id("tune-there");
+        let there = ui.ctx.animate_bool(id, tunes, Tuning::SMOOTH).clamp(0., 1.);
+        let a = sub(a, 0., 0., a.width() - (PILLS + 8.) * there, a.height());
         let pill_h = PILLS;
         let half = ((a.width() - gap) * 0.5).max(80.);
         // A long word takes some room from the short one.
@@ -2328,7 +2333,28 @@ impl Desk {
         if toggle_pill(ui, "apple-crossfade", right_pill, Icon::Crossfade, tr("Mix"), crossfade_on, can_crossfade) {
             self.toggle_mix(&ctx_uri)
         }
-
+        if tunes {
+            // What similar songs are like, in a round one at the end.
+            let b = Rect::from_center_size(vec2(whole.right() - PILLS * 0.5, whole.top() + pill_h * 0.5), Vec2::splat(PILLS * lerp(0.6, 1., there)));
+            let before = ui.opacity;
+            ui.opacity *= there;
+            let (r, h) = hit(ui, "apple-tune", b, tr("Tune similar songs"));
+            let on = ui.ctx.animate_bool(r.id.with("on"), !self.extra.tuned_out.is_empty(), Tuning::SNAP).clamp(0., 1.);
+            let d = press(ui, &r);
+            let mut g = Glass::new(b.shrink(d * 1.2), Corner::Capsule, pill_glass);
+            ui.ctx.prepare_glass(r.id, &mut g, false);
+            ui.painter().glass(&g);
+            ui.painter().fill(b.shrink(d * 1.2), Corner::Capsule, Color::white(lerp(0.06 * h, 0.16 + 0.06 * h, on)));
+            ui.painter().icon(b.center(), 18., Icon::Sliders, Color::white(lerp(lerp(0.58, 0.86, h), 1., on)));
+            if r.hovered {
+                tooltip(ui.ctx, r.id, b, tr("Tune similar songs"))
+            }
+            if r.clicked() {
+                self.toggle_tune(ui.ctx)
+            }
+            self.tune_from(b, r.id);
+            ui.opacity = before
+        }
     }
     /// The queue with those pills on top, and below them two tabs: what comes next and what was played.
     fn continue_playing_apple(&mut self, ui: &mut Ui, a: Rect) {

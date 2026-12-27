@@ -191,8 +191,9 @@ impl QueueModel {
         }
         last
     }
-    fn invite(&mut self, songs: Vec<(String, Track)>) -> usize {
-        let many = self.guests.waiting.len();
+    /// Returns whether any of them was let in.
+    fn invite(&mut self, songs: Vec<(String, Track)>) -> bool {
+        let mut came = false;
         for (host, t) in songs {
             let known = |t: &Track| self.guests.waiting.iter().any(|g| g.1.uri == t.uri) || self.context_tracks.iter().any(|c| c.uri == t.uri);
             if !self.may_come(&t) || known(&t) {
@@ -206,16 +207,21 @@ impl QueueModel {
                 let Some(n) = songs.position(|c| c.uri == host) else { continue };
                 n + 1
             };
+            // One that the listener does not want any more makes room.
+            let mut there = std::mem::take(&mut self.guests.waiting);
+            there.retain(|g| g.0 != place || self.may_come(&g.1));
+            self.guests.waiting = there;
             if !self.guests.waiting.iter().any(|g| g.0 == place) {
-                self.guests.put(place, t)
+                self.guests.put(place, t);
+                came = true
             }
         }
-        self.guests.waiting.len() - many
+        came
     }
     /// Returns whether anything is different.
     fn guests(&mut self, what: Guest) -> bool {
         match what {
-            Guest::Come { revision, songs } => revision == self.revision && self.before_dj.is_none() && self.invite(songs) > 0,
+            Guest::Come { revision, songs } => revision == self.revision && self.before_dj.is_none() && self.invite(songs),
             Guest::Leave => {
                 let any = !self.guests.waiting.is_empty();
                 self.guests.leave();
@@ -430,5 +436,14 @@ mod tests {
         assert_eq!(coming(&q), "x e f s t u", "they come back as soon as they are wanted");
         q.guests(out(&["s", "t", "u"], None));
         assert_eq!([next(&mut q), next(&mut q), next(&mut q), next(&mut q)], ["x", "e", "f", "-"]);
+
+        // Another one takes the place of a guest that is not wanted any more.
+        let mut q = list();
+        come(&mut q, &[("b", "x")]);
+        q.guests(out(&["x"], None));
+        come(&mut q, &[("b", "y")]);
+        assert_eq!(coming(&q), "b y c d e f");
+        q.guests(out(&[], None));
+        assert_eq!(coming(&q), "b y c d e f")
     }
 }

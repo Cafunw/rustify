@@ -112,7 +112,7 @@ impl Desk {
     }
 
     /// A radio is a playlist that Spotify made. One that was not opened as a radio here is known by its name.
-    fn is_radio(&self, label: &str, uri: &str) -> bool {
+    pub fn is_radio(&self, label: &str, uri: &str) -> bool {
         self.v.radios.values().any(|r| r == uri) || uri.starts_with("spotify:playlist:37i9dQZF1E") && label.to_lowercase().contains("radio")
     }
     /// The songs of a radio behind the one at `start`, with those at the end that the listener wants to be spared

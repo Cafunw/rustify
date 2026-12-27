@@ -2093,6 +2093,7 @@ impl Desk {
         self.pasted(ctx);
         self.keep_lists(ctx);
         self.smart_tick(ctx);
+        self.tune_tick();
         self.wander_tick(ctx);
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low

@@ -241,6 +241,130 @@ async fn a_guest_dj_in_a_small_window() {
     }
     css::set_skin(Skin::Glass);
 }
+/// Genres that the listener does not want are left out of a radio, and come back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_radio_is_tuned_by_genre() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("h4-tune-{tag}-{s}");
+        let songs = titled(&mut w);
+        let uri = list("m_kitchen").uri().to_owned();
+        w.desk().v.radios.insert("spotify:track:seed".into(), uri.clone());
+        w.desk().start_list("Kitchen", &uri, &songs);
+        w.desk().v.pane = Pane::Queue;
+        settle(&mut w).await;
+        let before = coming(&mut w);
+        w.click("Tune similar songs");
+        for f in 0..50 {
+            w.frames(1);
+            std::thread::sleep(Duration::from_millis(4));
+            if [4, 12, 24].contains(&f) {
+                w.save(&shot(&format!("opens-{f:02}")))
+            }
+        }
+        settle(&mut w).await;
+        w.save(&shot("panel"));
+        let all = lab::fixture::tags(&songs.iter().map(|s| s.uri.clone()).collect::<Vec<_>>());
+        let has = |title: &str, genre: &str| songs.iter().find(|s| s.title == title).is_some_and(|s| all[&s.uri].iter().any(|t| t == genre));
+        assert!(before.iter().any(|t| has(t, "rap")), "{tag}");
+        w.click("Rap");
+        w.frames(6);
+        w.save(&shot("goes"));
+        settle(&mut w).await;
+        w.click("Sad");
+        settle(&mut w).await;
+        w.save(&shot("two"));
+        let now = coming(&mut w);
+        assert!(!now.is_empty() && now.iter().all(|t| !has(t, "rap") && !has(t, "sad")), "{tag}: {now:?}");
+        assert!(now.len() < before.len(), "{tag}");
+        assert_eq!(w.desk().extra.tuned_out, ["rap", "sad"], "{tag}: it is kept");
+
+        // The line below the queue leads to it as well.
+        w.tap(Key::Escape);
+        w.frames(40);
+        w.save(&shot("queue"));
+        finds::pane_end(&mut w).await;
+        w.save(&shot("end"));
+        let left = w.desk().audio.upcoming_left_out as u64;
+        assert_eq!(left as usize, before.len() - now.len(), "{tag}");
+        w.click(&i18n::tn("{count} song is skipped", "{count} songs are skipped", left));
+        w.frames(40);
+        assert!(w.node("Reset").is_some() && w.desk().route != Route::Settings, "{tag}: it leads to the genres");
+        w.save(&shot("line"));
+        w.tap(Key::Escape);
+        w.frames(40);
+        finds::pane_scroll(&mut w, 9_000.).await;
+
+        // Nobody asks for it in a playlist that was picked.
+        w.desk().v.radios.clear();
+        w.desk().start_list("Kitchen", &uri, &songs);
+        settle(&mut w).await;
+        assert_eq!(coming(&mut w).len(), songs.len() - 1, "{tag}");
+        w.desk().v.radios.insert("spotify:track:seed".into(), uri.clone());
+        w.desk().start_list("Kitchen", &uri, &songs);
+        settle(&mut w).await;
+        assert_eq!(coming(&mut w), now, "{tag}: the next radio is like that too");
+        w.click("Tune similar songs");
+        settle(&mut w).await;
+        w.click("Reset");
+        settle(&mut w).await;
+        w.save(&shot("reset"));
+        assert_eq!(coming(&mut w).len(), songs.len() - 1, "{tag}: all are back");
+        let on = w.desk().audio.autoplay;
+        w.click("AutoPlay");
+        settle(&mut w).await;
+        assert_ne!(w.desk().audio.autoplay, on, "{tag}");
+        w.tap(Key::Escape);
+        w.frames(20);
+    }
+    css::set_skin(Skin::Glass);
+}
+/// Genres are for the songs of a guest DJ too, and can be set with the keyboard in a small window.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn guests_are_tuned_in_a_small_window() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, (760, 560), false).await;
+        let songs = titled(&mut w);
+        let uri = list("m_kitchen").uri().to_owned();
+        w.desk().set_guests(crate::wander::Host::Near);
+        w.desk().start_list("Kitchen", &uri, &songs);
+        w.desk().v.pane = Pane::Queue;
+        settle(&mut w).await;
+        let with = |w: &mut Walk, genre: &str| {
+            let there: Vec<String> = w.desk().local.upcoming.iter().filter(|u| matches!(u.source, UpcomingSource::Guest(_))).map(|u| u.track.uri.clone()).collect();
+            (there.len(), lab::fixture::tags(&there).values().filter(|t| t.iter().any(|t| t == genre)).count())
+        };
+        let button = w.desk().v.tune.button_id.expect("a button");
+        w.host.ctx.focus_with_keys(button);
+        w.frames(1);
+        assert_eq!(w.on(), "Tune similar songs", "{tag}");
+        w.tap(Key::Enter);
+        settle(&mut w).await;
+        w.save(&format!("h4-tune-{tag}-small"));
+        let genre = w.desk().v.tune.first().expect("a genre");
+        let chip = genre[..1].to_uppercase() + &genre[1..];
+        assert!(with(&mut w, &genre).1 > 0, "{tag}: {genre}");
+        for _ in 0..4 {
+            if w.on() == chip { break }
+            w.tap(Key::Tab)
+        }
+        assert_eq!(w.on(), chip, "{tag}");
+        w.tap(Key::Enter);
+        settle(&mut w).await;
+        settle(&mut w).await;
+        w.save(&format!("h4-tune-{tag}-small-on"));
+        let (all, those) = with(&mut w, &genre);
+        assert!(all > 0 && those == 0, "{tag}: {all} {those}");
+        // The songs of the playlist itself were picked, and stay.
+        assert_eq!(coming(&mut w).iter().filter(|t| !t.starts_with('*')).count(), songs.len() - 1, "{tag}");
+        w.tap(Key::Escape);
+        w.frames(30);
+        assert_eq!(w.on(), "Tune similar songs", "{tag}: the way back");
+    }
+    css::set_skin(Skin::Glass);
+}
 fn all_uri(title: &str) -> String {
     lab::fixture::all_tracks().into_iter().find(|t| t.title == title).expect("a song").uri
 }

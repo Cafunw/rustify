@@ -106,10 +106,13 @@ impl Desk {
         let mut there = |key: &str, on: bool| ui.ctx.animate_bool(Id::new(key), on, Tuning::SMOOTH).clamp(0., 1.);
         let earlier = there("earlier-there", self.has_earlier());
         let guests = there("guests-there", all && self.has_guest_button());
+        // The other version has it next to AutoPlay.
+        let tunes = all && self.has_tune_button() && !css::apple();
+        let tune = there("tune-there", tunes);
         if !all && earlier < 0.01 {
             return;
         }
-        let end = a.width() - BUTTON * (all as u8 as f32 + earlier + guests) - 6.;
+        let end = a.width() - BUTTON * (all as u8 as f32 + earlier + guests + tune) - 6.;
         let (size, weight) = if css::spotify() { (12.6, Weight::Regular) } else { (13., Weight::Medium) };
         // In a narrow panel there may only be room for the time itself, or for none.
         let room = end - beside.map_or(4., |title| title + 14.);
@@ -130,10 +133,17 @@ impl Desk {
             self.earlier_button(ui, Rect::from_center_size(b.center() - vec2(if all { BUTTON * earlier } else { 0. }, 0.), Vec2::splat(BUTTON * z)));
             ui.opacity = before
         }
+        if tunes {
+            let before = ui.opacity;
+            ui.opacity *= tune;
+            let at = b.center() - vec2(BUTTON * (1. + earlier), 0.);
+            self.tune_button(ui, Rect::from_center_size(at, Vec2::splat(BUTTON * (0.6 + 0.4 * tune))));
+            ui.opacity = before
+        }
         if all && self.has_guest_button() {
             let before = ui.opacity;
             ui.opacity *= guests;
-            let at = b.center() - vec2(BUTTON * (1. + earlier), 0.);
+            let at = b.center() - vec2(BUTTON * (1. + earlier + tune), 0.);
             self.guest_button(ui, Rect::from_center_size(at, Vec2::splat(BUTTON * (0.6 + 0.4 * guests))));
             ui.opacity = before
         }

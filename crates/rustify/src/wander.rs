@@ -271,6 +271,19 @@ fn choices<T: Copy + PartialEq + std::fmt::Debug>(ui: &mut Ui, since: f32, rows:
     wish
 }
 
+/// Tab goes from the button into the panel `id` that was drawn since `mark`, and Escape goes back to it.
+pub fn focus_around(ctx: &mut Context, id: Id, mark: usize, button: Id) {
+    let inside = ctx.focus_after(mark, button);
+    let was = id.with("focus-inside");
+    if ctx.popup_open(id) {
+        ctx.set(was, inside)
+    } else if ctx.get::<bool>(was) {
+        ctx.set(was, false);
+        if !ctx.input.pressed && !ctx.input.down {
+            ctx.focus_with_keys(button)
+        }
+    }
+}
 impl Desk {
     /// Whether songs can be slipped into what plays here. DJ and lists that are mixed have an order of their own.
     fn takes_guests(&self) -> bool {
@@ -373,6 +386,13 @@ impl Desk {
         places.truncate(if own { SOON } else { AHEAD });
         let mut come: Vec<(String, Track)> = Vec::new();
         s.lacks = false;
+        // Where some genres are left out, nobody comes before that of his songs is known.
+        if !self.extra.tuned_out.is_empty() {
+            let new: Vec<Track> = s.pools.iter().flat_map(|p| &p.songs).filter(|t| !self.v.moods.tags.contains_key(&t.uri)).cloned().collect();
+            self.ask_facts(columns::TAGS, &new)
+        }
+        let asks = !self.extra.tuned_out.is_empty() && self.v.facts.waiting(columns::TAGS);
+        let unknown = |t: &Track| asks && !self.v.moods.tags.contains_key(&t.uri);
         for host in &places {
             let key = source.key(&a.context_uri, host);
             if !s.pools.iter().any(|p| p.key == key) {
@@ -384,18 +404,18 @@ impl Desk {
                 s.used.extend(s.offered.remove(n).1)
             }
             pool.songs.retain(|t| !s.used.contains(&t.uri) && !there.contains(&t.uri));
-            let fits = |t: &&Track| !come.iter().any(|c| c.1.uri == t.uri) && !self.track_blocked(t) && !self.is_ai_song(t) && !self.heard_lately(t);
+            let fits = |t: &&Track| !come.iter().any(|c| c.1.uri == t.uri) && !self.track_blocked(t) && !self.is_ai_song(t) && !self.heard_lately(t) && !self.tuned_out(&t.uri) && !unknown(t);
             let songs: Vec<Track> = pool.songs.iter().filter(fits).take(OFFERS).cloned().collect();
             let left = pool.songs.iter().filter(fits).count() - songs.len();
             let waits = pool.dry.is_some_and(|at| now - at < AGAIN);
             // What goes with a song is found at once. For a list there is always more.
-            if !pool.asks && !waits && if own { songs.is_empty() } else { left < FEW } {
+            if !pool.asks && !waits && !asks && if own { songs.is_empty() } else { left < FEW } {
                 pool.asks = true;
                 let seed = if let Source::One(t) = source { t.clone() } else { (*host).clone() };
                 let skip = there.iter().chain(&s.used).cloned().chain(pool.songs.iter().map(|t| t.uri.clone())).collect();
                 self.jobs.find_guests(key, seed, skip)
             }
-            s.lacks |= songs.is_empty() && !pool.asks;
+            s.lacks |= songs.is_empty() && !pool.asks && !asks;
             if !songs.is_empty() && !s.offered.iter().any(|o| o.0 == host.uri) {
                 s.offered.push((host.uri.clone(), songs.iter().map(|t| t.uri.clone()).collect(), now))
             }
@@ -407,6 +427,10 @@ impl Desk {
         if !come.is_empty() {
             self.player.send(PlayerCommand::Guests(Guest::Come { revision: a.context_revision, songs: come }))
         }
+    }
+    /// Looks again who may come, as the genres say something else.
+    pub fn wander_anew(&mut self) {
+        self.v.wander.planned = None
     }
     pub fn wander_news(&mut self, ctx: &mut Context, news: News) {
         let News::Found(key, songs) = news;
@@ -511,7 +535,7 @@ impl Desk {
             self.guests_told(ui)
         });
         if let Some(button) = self.v.wander.button_id {
-            ctx.focus_after(mark, button);
+            focus_around(ctx, id, mark, button)
         }
         if let Some(host) = wish.filter(|h| *h != picked) {
             self.set_guests(host)
