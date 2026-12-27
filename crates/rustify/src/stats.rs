@@ -339,7 +339,7 @@ struct Fan {
 }
 /// What was heard in one of the periods.
 #[derive(Clone, Default)]
-struct Sum {
+pub struct Sum {
     ms: u64,
     plays: u64,
     songs: usize,
@@ -353,10 +353,14 @@ struct Sum {
 pub struct Sums {
     /// The last 7 days, the last 30 days, and all of it by month.
     periods: [Sum; 3],
+    /// The days around this one in an earlier year, and how many years ago that is.
+    then: Option<(i64, Sum)>,
     since: Option<i64>,
 }
 /// How many songs and artists are listed.
 const TOP: usize = 10;
+/// And how many songs can be played or go into a playlist.
+const MIX: usize = 50;
 /// The fewest and the most months that are shown.
 const MONTHS: (i64, i64) = (6, 24);
 
@@ -374,53 +378,69 @@ fn sums(pieces: impl Iterator<Item = Piece>, today: i64) -> Sums {
         fans: HashMap<String, Fan>,
         bars: HashMap<i64, u64>,
     }
+    impl Count {
+        fn add(&mut self, p: &Piece, bar: i64) {
+            let plays = p.play as u64;
+            self.ms += p.ms;
+            *self.bars.entry(bar).or_default() += p.ms;
+            if p.speech {
+                return;
+            }
+            self.plays += plays;
+            let s = self.songs.entry(p.uri.clone()).or_insert_with(|| (p.clone(), 0, 0));
+            (s.1, s.2) = (s.1 + plays, s.2 + p.ms);
+            for (uri, name) in &p.by {
+                let f = self.fans.entry(if uri.is_empty() { name } else { uri }.clone()).or_default();
+                f.who = ArtistRef { uri: uri.clone(), name: name.clone() };
+                (f.plays, f.ms) = (f.plays + plays, f.ms + p.ms)
+            }
+        }
+        /// `bars` are the days or months that are shown.
+        fn sum(self, bars: impl Iterator<Item = (i64, i64)>) -> Sum {
+            let bars = bars.map(|(at, day)| (day, self.bars.get(&at).copied().unwrap_or(0))).collect();
+            let mut songs: Vec<_> = self.songs.into_values().filter(|s| s.1 > 0).collect();
+            let mut fans: Vec<_> = self.fans.into_values().filter(|f| f.plays > 0).collect();
+            let (known, heard) = (songs.len(), fans.len());
+            songs.sort_by(|a, b| (b.1, b.2).cmp(&(a.1, a.2)).then_with(|| a.0.title.cmp(&b.0.title)));
+            fans.sort_by(|a, b| (b.plays, b.ms).cmp(&(a.plays, a.ms)).then_with(|| a.who.name.cmp(&b.who.name)));
+            fans.truncate(TOP);
+            Sum { ms: self.ms, plays: self.plays, songs: known, artists: heard, top: songs.iter().take(MIX).map(|s| s.0.track(s.1)).collect(), fans, bars }
+        }
+    }
     let mut all: [Count; 3] = Default::default();
+    let mut years: std::collections::BTreeMap<i64, Count> = Default::default();
     let mut since: Option<i64> = None;
     for p in pieces {
         since = Some(since.map_or(p.day, |s| s.min(p.day)));
         // A clock that was wrong for a while must not hide what was heard then.
         let day = p.day.min(today);
         for (n, c) in all.iter_mut().enumerate() {
-            if day <= today - [7, 30, i64::MAX / 2][n] {
-                continue;
+            if day > today - [7, 30, i64::MAX / 2][n] {
+                c.add(&p, if n == 2 { month_of(day) } else { day })
             }
-            let plays = p.play as u64;
-            c.ms += p.ms;
-            *c.bars.entry(if n == 2 { month_of(day) } else { day }).or_default() += p.ms;
-            if p.speech {
-                continue;
-            }
-            c.plays += plays;
-            let s = c.songs.entry(p.uri.clone()).or_insert_with(|| (p.clone(), 0, 0));
-            (s.1, s.2) = (s.1 + plays, s.2 + p.ms);
-            for (uri, name) in &p.by {
-                let f = c.fans.entry(if uri.is_empty() { name } else { uri }.clone()).or_default();
-                f.who = ArtistRef { uri: uri.clone(), name: name.clone() };
-                (f.plays, f.ms) = (f.plays + plays, f.ms + p.ms)
-            }
+        }
+        if let Some(ago) = once::years_back(day, today) {
+            years.entry(ago).or_default().add(&p, day)
         }
     }
     let first = since.unwrap_or(today).min(today);
-    let mut n = 0;
-    let periods = all.map(|c| {
-        n += 1;
-        let bars = match n {
-            3 => {
-                let now = month_of(today);
-                let from = month_of(first).min(now - MONTHS.0 + 1).max(now - MONTHS.1 + 1);
-                (from..=now).map(|m| (days_from_civil(m.div_euclid(12), m.rem_euclid(12) + 1, 1), c.bars.get(&m).copied().unwrap_or(0))).collect()
-            }
-            _ => (today - [6, 29][n - 1]..=today).map(|d| (d, c.bars.get(&d).copied().unwrap_or(0))).collect(),
-        };
-        let mut songs: Vec<_> = c.songs.into_values().filter(|s| s.1 > 0).collect();
-        let mut fans: Vec<_> = c.fans.into_values().filter(|f| f.plays > 0).collect();
-        let (known, heard) = (songs.len(), fans.len());
-        songs.sort_by(|a, b| (b.1, b.2).cmp(&(a.1, a.2)).then_with(|| a.0.title.cmp(&b.0.title)));
-        fans.sort_by(|a, b| (b.plays, b.ms).cmp(&(a.plays, a.ms)).then_with(|| a.who.name.cmp(&b.who.name)));
-        fans.truncate(TOP);
-        Sum { ms: c.ms, plays: c.plays, songs: known, artists: heard, top: songs.iter().take(TOP).map(|s| s.0.track(s.1)).collect(), fans, bars }
+    let days = |from: i64, to: i64| (from..=to).map(|d| (d, d));
+    let now = month_of(today);
+    let from = month_of(first).min(now - MONTHS.0 + 1).max(now - MONTHS.1 + 1);
+    let months = (from..=now).map(|m| (m, days_from_civil(m.div_euclid(12), m.rem_euclid(12) + 1, 1)));
+    let [week, month, whole] = all;
+    let periods = [week.sum(days(today - 6, today)), month.sum(days(today - 29, today)), whole.sum(months)];
+    // The last year in which enough was played.
+    let then = years.into_iter().find_map(|(ago, c)| {
+        let day = once::back(today, ago);
+        let s = c.sum(days(day - once::AROUND, day + once::AROUND));
+        once::enough(s.songs).then_some((ago, s))
     });
-    Sums { periods, since }
+    Sums { periods, then, since }
+}
+/// The songs that were played most around this day in an earlier year, and how long that is ago.
+pub fn songs_back_then(file: Option<PathBuf>, today: i64) -> Option<(i64, Vec<Track>)> {
+    read(file, today).then.map(|(years, s)| (years, s.top))
 }
 fn read(file: Option<PathBuf>, today: i64) -> Sums {
     sums(pieces(file), today)
@@ -432,6 +452,8 @@ fn pieces(file: Option<PathBuf>) -> impl Iterator<Item = Piece> {
     lines.into_iter().flatten().map_while(Result::ok).filter_map(|l| serde_json::from_slice(&l).ok())
 }
 
+/// The period of an earlier year, after the others.
+pub const THEN: usize = 3;
 /// The page while it is open.
 #[derive(Default)]
 pub struct Board {
@@ -483,7 +505,7 @@ fn widest(ctx: &mut Context, plays: impl Iterator<Item = u64>) -> f32 {
 fn hours(ms: u64) -> String {
     format!("{}:{:02}", ms / 3_600_000, ms / 60_000 % 60)
 }
-fn iso(day: i64) -> String {
+pub fn iso(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -555,14 +577,19 @@ impl Desk {
             state(ui, Icon::Chart, tr("Nothing played yet"), tr("Songs you play from now on are counted here, and only on this computer."), None);
             return;
         }
-        let labels = [tr("Last 7 days"), tr("Last 30 days"), tr("All time")];
+        let then = d.then.as_ref().map(|(years, _)| once::title(*years));
+        let labels: Vec<&str> = [tr("Last 7 days"), tr("Last 30 days"), tr("All time")].into_iter().chain(then.as_deref()).collect();
         let widest = labels.iter().map(|l| ui.ctx.measure(l, 14., Weight::Semibold).x).fold(0., f32::max);
-        let mut period = self.v.stats.period.min(2);
-        if ui.add(Segmented::new(&mut period, &labels).width((3. * (widest + 32.)).min(ui.available_width()))).changed() {
+        let mut period = self.v.stats.period.min(labels.len() - 1);
+        if ui.add(Segmented::new(&mut period, &labels).width((labels.len() as f32 * (widest + 32.)).min(ui.available_width()))).changed() {
             (self.v.stats.period, self.v.stats.at) = (period, ui.ctx.time)
         }
         ui.space(16.);
-        let (s, at) = (&d.periods[period], self.v.stats.at);
+        let at = self.v.stats.at;
+        let (s, date) = match &d.then {
+            Some((years, s)) if period == THEN => (s, Some(once::back(day_of(session::now_ms() / 1000), *years))),
+            _ => (&d.periods[period], (period < 2).then(|| day_of(session::now_ms() / 1000))),
+        };
 
         let w = ui.available_width();
         let a = row(ui, 312.);
@@ -589,9 +616,10 @@ impl Desk {
             let beside = w >= 780.;
             let column = if beside { (w - 28.) * 0.5 } else { w };
             let tall = |n: usize| HEAD + n as f32 * ROW;
-            let (songs, fans) = (tall(s.top.len()), tall(s.fans.len()));
+            let (songs, fans) = (tall(s.top.len().min(TOP)), tall(s.fans.len()));
             let a = row(ui, if beside { songs.max(fans) } else { songs + 22. + fans });
-            self.top_songs(ui, sub(a, 0., 0., column, songs), &s.top, at);
+            self.top_songs(ui, sub(a, 0., 0., column, songs), &s.top[..s.top.len().min(TOP)], at);
+            self.top_song_buttons(ui, sub(a, 0., 0., column, 32.), &s.top, date.map(|d| pages::day(&iso(d), true)));
             let b = if beside { sub(a, column + 28., 0., column, fans) } else { sub(a, 0., songs + 22., column, fans) };
             self.top_artists(ui, b, &s.fans, at)
         }
@@ -652,11 +680,13 @@ impl Desk {
             let (y, m, d) = civil_from_days(day);
             if months { format!("{y}-{m:02}") } else { i18n::format_date(None, m as usize, d as usize) }
         };
+        // The day of today, which is in the middle where the days around it are shown.
+        let own = if self.v.stats.period == THEN && !months { count - once::AROUND as usize } else { count };
         // As many as have room, and always the last one.
         let every = ((ui.ctx.measure(&label(s.bars[0].0), 11.5, Weight::Medium).x + 14.) / slot).ceil().max(1.) as usize;
         for (n, (day, _)) in s.bars.iter().enumerate().filter(|(n, _)| (count - 1 - n) % every == 0) {
             let x = plot.left() + slot * (n as f32 + 0.5);
-            center(ui, rect(x - 32., plot.bottom() + 6., 64., 18.), &label(*day), 11.5, Weight::Medium, if n + 1 == count { WHITE } else { MUTED })
+            center(ui, rect(x - 32., plot.bottom() + 6., 64., 18.), &label(*day), 11.5, Weight::Medium, if n + 1 == own { WHITE } else { MUTED })
         }
         self.stats_bubble(ui.ctx, on.map(|n| {
             let (day, ms) = s.bars[n];
@@ -712,13 +742,15 @@ impl Desk {
             let (r, _) = hit(ui, id, b, item_title(&t.uri, &t.title));
             let carried = self.carry_song(ui, &r, &list, n, 42.);
             let inside = ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b));
+            let (tasted, there) = self.taste_row(ui, id, &t.uri, b, 10.);
+            ui.opacity *= there;
             let (room, h) = self.stats_line(ui, id, b, n, (plays, most, size), (inside, true), at);
             let on = self.current(&t.uri);
             let index = sub(b, 0., 0., 42., b.height());
             if h > 0.01 {
                 ui.painter().icon(index.center(), 15., if on && self.audio.is_on() { Icon::Pause } else { Icon::Play }, WHITE.fade(h))
             }
-            self.cover(ui, sub(b, 44., 8., 40., 40.), &t.art, false, Icon::Music);
+            self.cover(ui, sub(b, 44., 8., 40., 40.).expand(3. * tasted), &t.art, false, Icon::Music);
             text(ui, sub(b, 96., 8., room - 96., 21.), item_title(&t.uri, &t.title), 14.5, Weight::Semibold, if on { accent_color() } else { WHITE });
             let on_artist = self.artist_line(ui, id.with("by"), sub(b, 96., 29., room - 96., 18.), t, 12.5);
             if r.secondary_clicked && !on_artist {
@@ -921,6 +953,22 @@ mod tests {
         assert_eq!(whole.fans[0].who.name, "x");
         assert!(whole.fans.iter().all(|f| f.who.name != "host"));
         assert_eq!(sums(std::iter::empty(), today).periods[2].bars.len(), 6);
+    }
+    #[test]
+    fn the_days_around_this_one_come_back_in_a_later_year() {
+        let today = days_from_civil(2026, 3, 10);
+        let around = |year: i64, songs: usize| {
+            let day = days_from_civil(year, 3, 10);
+            (0..songs).map(move |n| song(&format!("{year}-{n}"), "x", day - 3 + n as i64 % 7, 100_000 + n as u64, true))
+        };
+        // Two songs of last year are too few.
+        let d = sums(around(2025, 2).chain(around(2024, 9)).chain(around(2020, 9)).chain(around(2026, 9)), today);
+        let (years, s) = d.then.expect("a year with enough songs");
+        assert_eq!((years, s.plays, s.bars.len(), s.bars[3].0), (2, 9, 7, days_from_civil(2024, 3, 10)));
+        assert_eq!(s.top[0].uri, "2024-8");
+        assert!(sums(around(2025, 4), today).then.is_none());
+        let many = sums((0..80).map(|n| song(&format!("{n:02}"), "x", today, 100_000, true)), today);
+        assert_eq!((many.periods[0].songs, many.periods[0].top.len()), (80, MIX));
     }
     #[test]
     fn the_lines_of_the_chart_are_at_round_times() {

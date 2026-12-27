@@ -777,23 +777,30 @@ fn capsule(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, i: Icon) -> bool {
 }
 /// A bar that fills up, without a knob. It grows under the pointer. Returns the value the pointer
 /// picks while it is held, and whether it was let go.
-fn slim(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, thick: f32, label: &str) -> (Option<f32>, bool) {
-    let (to, done, _) = slim_in(ui, key, a, value, label, |h| Rect::from_center_size(a.center(), vec2(a.width(), thick * (1. + 0.5 * h))));
+/// The wave of the song may take its place.
+fn slim(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, thick: f32, label: &str, wave: &wave_bar::Wave) -> (Option<f32>, bool) {
+    let high = |tall: f32| Rect::from_center_size(a.center(), vec2(a.width(), tall));
+    let (to, done, _) = slim_in(ui, key, a, value, label, |h| high(thick * (1. + 0.5 * h)), Some((wave, &|h| high(lerp(18., 23., h)))));
     (to, done)
 }
 /// That bar where `line` says for how much the pointer is on it, which is returned as well. `a` is
-/// what takes the pointer.
-fn slim_in(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, label: &str, line: impl Fn(f32) -> Rect) -> (Option<f32>, bool, f32) {
+/// what takes the pointer. A wave takes the place of the line, where the function next to it says.
+fn slim_in(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, label: &str, line: impl Fn(f32) -> Rect, wave: Option<(&wave_bar::Wave, &dyn Fn(f32) -> Rect)>) -> (Option<f32>, bool, f32) {
     let id = ui.make_id(key);
     let r = ui.interact(id, a, Sense::Drag);
     let h = ui.ctx.animate_bool(id.with("hover"), r.hovered || r.held, Tuning::SNAP).clamp(0., 1.);
     let line = line(h);
     let value = value.clamp(0., 1.);
-    ui.painter().fill(line, Corner::Capsule, Color::white(0.2));
+    let mut bare = 1.;
+    if let Some((wave, high)) = wave {
+        wave.paint(ui, high(h), value, [Color::white(0.7 + 0.3 * h), Color::white(0.27)], (h, 0.));
+        bare -= wave.shown()
+    }
+    ui.painter().fill(line, Corner::Capsule, Color::white(0.2 * bare));
     // As a part of the whole bar, so that both ends keep its shape.
     let clip = ui.clip;
     ui.clip = clip.intersect(rect(line.left(), line.top() - 1., line.width() * value, line.height() + 2.));
-    ui.painter().fill(line, Corner::Capsule, Color::white(0.62 + 0.38 * h));
+    ui.painter().fill(line, Corner::Capsule, Color::white((0.62 + 0.38 * h) * bare));
     ui.clip = clip;
     if let Some(n) = ui.access(id, Role::Slider, a) {
         n.label(label).numeric((value * 100.).into(), 0., 100., None);
@@ -1918,7 +1925,7 @@ impl Desk {
     /// The seek line in `a`. Returns where it stands, from 0 to 1.
     pub fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
         let now = self.seek_at(ui.ctx);
-        let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"));
+        let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"), &self.v.wave);
         self.seek_to(to, done, now)
     }
     fn seek_at(&self, ctx: &Context) -> f32 {
@@ -1982,7 +1989,7 @@ impl Desk {
                 self.away_pressed(ui, r.rect, r.clicked())
             }
             let line = rect(b.left() + 16. + away, mid - 4., w - 58. - away, 8.);
-            let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), self.audio.volume, tr("Volume"), |_| line);
+            let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), self.audio.volume, tr("Volume"), |_| line, None);
             ui.opacity = opacity;
             let mut to = to;
             if ui.ctx.shows_focus(ui.make_id("volume")) {
@@ -2106,7 +2113,9 @@ impl Desk {
         if t.narration.is_none() {
             let (x, wide, now) = (a.left() + left, right - left, self.seek_at(ui.ctx));
             let zone = Rect { min: vec2(x, a.top() + lerp(42., 28., was)), max: vec2(x + wide, a.bottom()) };
-            let (to, done, h) = slim_in(ui, "seek", zone, now, tr("Seek"), |h| rect(x, a.top() + lerp(47.3, 36.5, h), wide, lerp(2.2, 8., h)));
+            let line = |h| rect(x, a.top() + lerp(47.3, 36.5, h), wide, lerp(2.2, 8., h));
+            let high = |h| rect(x, a.top() + lerp(43., 35.5, h), wide, lerp(8., 15., h));
+            let (to, done, h) = slim_in(ui, "seek", zone, now, tr("Seek"), line, Some((&self.v.wave, &high)));
             ui.ctx.set(id, h);
             let past = (self.audio.duration_ms as f32 * self.seek_to(to, done, now)) as u64;
             if h > 0.01 {
@@ -2580,7 +2589,7 @@ impl Desk {
             }
             let track = rect(vol_pill.left() + 14. + away, vol_pill.center().y - 2.5, vol_w - 50. - away, 5.);
             let vol_hit = rect(track.left() - 6., vol_pill.top(), track.width() + 12., vol_pill.height());
-            let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, self.audio.volume, tr("Volume"), |_| track);
+            let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, self.audio.volume, tr("Volume"), |_| track, None);
             if let Some(v) = to {
                 self.set_volume_active(v)
             }
@@ -3226,7 +3235,10 @@ impl Desk {
         let (r, _) = hit(ui, ("song", i, &t.uri), b, name);
         let h = ui.ctx.animate_bool(r.id.with("inside"), r.hovered || self.over(ui, b), Tuning::SNAP).clamp(0., 1.);
         let on = self.current(&t.uri);
-        let art = sub(b, 0., 4., 48., 48.);
+        let (tasted, there) = self.taste_row(ui, r.id, &t.uri, b, 6.);
+        let whole = ui.opacity;
+        ui.opacity *= there;
+        let art = sub(b, 0., 4., 48., 48.).expand(3. * tasted);
         self.cover(ui, art, &t.art, false, Icon::Music);
         self.cover_play(ui, art, h, on);
         let x = 60.;
@@ -3264,6 +3276,7 @@ impl Desk {
         } else if r.clicked() {
             self.play_index(list.name, list.uri, list.tracks, i, ui.ctx.time)
         }
+        ui.opacity = whole
     }
     /// What a small cover shows under the pointer, and while its song plays.
     pub fn cover_play(&mut self, ui: &mut Ui, art: Rect, h: f32, on: bool) {
@@ -3543,7 +3556,8 @@ impl Desk {
                 self.v.key_row = Some((ui.ctx.frame, b.center()))
             }
             let carried = live && self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
-            ui.opacity = opacity * way.opacity() * self.row_there(ui, r.id, carried);
+            let (tasted, there) = if live { self.taste_row(ui, id, &t.uri, b, 6.) } else { (0., 1.) };
+            ui.opacity = opacity * way.opacity() * there * self.row_there(ui, r.id, carried);
             let menu = matches!(&self.v.menu, Some(Menu::Song(song, _) | Menu::Short(song, _)) if song.uri == t.uri);
             let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);
@@ -3567,6 +3581,7 @@ impl Desk {
             let spot = Rect::from_center_size(vec2(b.left() + 20., mid), vec2(34., 30.));
             let art = sub(b, 40., (h - 40.) * 0.5, 40., 40.);
             if list.art {
+                let art = art.expand(3. * tasted);
                 self.cover(ui, art, &t.art, false, Icon::Music);
                 if hover > 0.01 && !choosing {
                     let i = if on && self.audio.is_on() { Icon::Pause } else { Icon::Play };

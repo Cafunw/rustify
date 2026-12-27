@@ -5,8 +5,12 @@ use crate::canvas::CanvasInfo;
 use crate::catalog::{image_set_from_sources, parse_track, ArtistRef, ImageSet, Track};
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
+use crate::mix::entries;
 use crate::pathfinder::{ensure_no_errors, Pathfinder};
+use crate::proto::{first_bytes, parse_fields};
+use crate::SpClient;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 /// Most songs asked for at once, as in the client of Spotify.
 const PAGE: u64 = 25;
@@ -171,6 +175,24 @@ pub async fn load_feed(pf: &Pathfinder, uri: &str, offset: u64, seen: &[String])
     Ok((songs, next.filter(|n| *n > offset)))
 }
 
+/// The address of the preview in what Spotify knows of a song.
+fn preview_of(song: &[u8]) -> Option<String> {
+    let song = parse_fields(song).ok()?;
+    let file = parse_fields(first_bytes(&song, 15)?).ok()?;
+    let id = first_bytes(&file, 1).filter(|id| id.len() == 20)?;
+    Some(id.iter().fold("https://p.scdn.co/mp3-preview/".to_owned(), |url, b| url + &format!("{b:02x}")))
+}
+/// Songs per request of [`SpClient::previews`].
+pub const PREVIEWS_BATCH: usize = 100;
+impl SpClient {
+    /// Where the previews of up to [`PREVIEWS_BATCH`] songs are, by URI. Songs without one are left out.
+    pub async fn previews(&self, uris: &[String]) -> Result<HashMap<String, String>, SpotifyError> {
+        // The kind of `extended-metadata` that has all Spotify knows of a song.
+        let raw = self.extended_metadata(uris, 10).await?;
+        Ok(entries(&raw)?.into_iter().filter_map(|(uri, song)| Some((uri, preview_of(song)?))).collect())
+    }
+}
+
 /// The sound of a preview, an MP3 file that everybody can get.
 pub async fn load_preview(api: &ApiClient, url: &str) -> Result<Vec<u8>, SpotifyError> {
     let bytes = api.get_public_bytes(url, &[]).await?;
@@ -184,6 +206,22 @@ pub async fn load_preview(api: &ApiClient, url: &str) -> Result<Vec<u8>, Spotify
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_song_knows_where_its_preview_is() {
+        use crate::proto::{field_bytes, field_string, field_varint};
+        let song = |id: &[u8]| {
+            let (mut file, mut song) = (Vec::new(), Vec::new());
+            field_bytes(&mut file, 1, id);
+            field_varint(&mut file, 2, 5);
+            field_string(&mut song, 2, "Undertow");
+            field_bytes(&mut song, 15, &file);
+            song
+        };
+        let id: Vec<u8> = (0..20).map(|n| n * 13).collect();
+        assert_eq!(preview_of(&song(&id)).as_deref(), Some("https://p.scdn.co/mp3-preview/000d1a2734414e5b6875828f9ca9b6c3d0ddeaf7"));
+        // Something else than the number of a file is no address.
+        assert_eq!((preview_of(&song(b"abc")), preview_of(b""), preview_of(&[1, 2, 3])), (None, None, None));
+    }
     #[test]
     fn pages_say_whether_they_have_previews() {
         let page = |uri: &str| json!({ "watchFeedEntrypoint": { "entrypointUri": uri, "thumbnailImage": { "data": { "__typename": "ImageV2", "imageId": "https://i.scdn.co/image/a" } } } });

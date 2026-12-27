@@ -14,6 +14,7 @@ pub mod loudness;
 mod mix;
 pub mod ogg;
 pub mod others;
+mod outline;
 pub mod outputs;
 mod pitch;
 pub mod playback;
@@ -50,6 +51,7 @@ pub use loudness::Loudness;
 pub use mix::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use ogg::{decode_ogg_vorbis, vorbis_info, DecodedAudio};
 pub use others::{Others, Program};
+pub use outline::outline;
 pub use playback::Player;
 
 /// Detects Ogg/FLAC by magic and decodes into interleaved f32 PCM.

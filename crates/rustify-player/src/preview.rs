@@ -112,6 +112,7 @@ impl Engine {
 
     pub(super) fn before_command(&mut self, command: &PlayerCommand) {
         self.before_clip(command);
+        self.before_taste(command);
         self.keep_past(command);
         self.keep_room(command);
         self.keep_rest(command);
@@ -134,7 +135,8 @@ impl Engine {
             | PlayerCommand::EditMix { .. }
             | PlayerCommand::PreviewMix { .. }
             | PlayerCommand::StopMixPreview
-            | PlayerCommand::HoldMixPreview => {}
+            | PlayerCommand::HoldMixPreview
+            | PlayerCommand::EndTaste => {}
             _ => self.stop_preview(),
         }
     }
@@ -263,7 +265,7 @@ impl Engine {
     /// Also driven by the idle loop, so minimizing or closing the editor cannot leave
     /// a timer running against a different song. Progress comes from the audio clock.
     pub(super) fn preview_tick(&mut self) -> bool {
-        let clip = self.clip_tick();
+        let clip = self.clip_tick() | self.taste_tick();
         let Some(preview) = &mut self.preview else {
             return clip;
         };

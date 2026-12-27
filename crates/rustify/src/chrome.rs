@@ -669,10 +669,24 @@ unsafe extern "system" fn full_frame(
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(full_frame), id);
     }
-    if msg == WM_NCCALCSIZE && wp.0 != 0 {
+    if msg == WM_NCCALCSIZE && wp.0 != 0 || alt_is_done(msg, wp, lp) {
         return LRESULT(0);
     }
     DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+/// Alt has let songs be heard. When it is let go Windows would open the menu of the window for it, and that takes
+/// the next key.
+#[cfg(windows)]
+static ALT_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(windows)]
+pub fn alt_used(on: bool) {
+    ALT_USED.store(on, std::sync::atomic::Ordering::Relaxed)
+}
+#[cfg(windows)]
+fn alt_is_done(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    // With Alt and a letter there is a second value.
+    msg == WM_SYSCOMMAND && wp.0 as u32 & 0xfff0 == SC_KEYMENU && lp.0 == 0 && ALT_USED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Where the maximize button is, in pixels of the page.
@@ -748,6 +762,9 @@ unsafe extern "system" fn test_frame(
     }
     if let Some(answer) = maximize_button(hwnd, msg, wp, lp) {
         return answer;
+    }
+    if alt_is_done(msg, wp, lp) {
+        return LRESULT(0);
     }
     if msg == WM_NCHITTEST {
         let mut r = RECT::default();
