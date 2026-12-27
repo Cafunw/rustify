@@ -443,6 +443,7 @@ impl Desk {
             lab: Default::default(),
         };
         d.v.connect = d.connect.snapshot();
+        d.read_heard();
         if language_first || discord_migrated || new_id || search_history_migrated {
             d.save();
         }
@@ -1833,9 +1834,9 @@ impl Desk {
         } else if let Some(p) = self.pages.get(&Route::item(LIKED)).cloned() {
             if let Page::List(l) = p.as_ref() {
                 let ts = self.playlist_tracks_ordered(l);
-                self.start(&l.title, &l.uri, &ts, 0)
+                self.start_list(&l.title, &l.uri, &ts)
             } else if let Some((l, u, ts)) = p.playback() {
-                self.start(l, u, ts, 0)
+                self.start_list(l, u, ts)
             }
         }
     }
@@ -1901,7 +1902,7 @@ impl Desk {
                 self.v.restore = Some(other)
             }
         } else if let Some((l, u, ts)) = data.filter(|x| !x.2.is_empty()) {
-            self.start(&l, &u, &ts, 0)
+            self.start_list(&l, &u, &ts)
         } else {
             ctx.toast(
                 Some(Icon::Info),
@@ -1975,6 +1976,7 @@ impl Desk {
         self.remember_played();
         self.remember_heard();
         self.count_listening();
+        self.follow_heard();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);

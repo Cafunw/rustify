@@ -1801,7 +1801,11 @@ impl Desk {
                                     selected = Some(Do::Change(Change::Delete(u.clone())))
                                 }
                                 Block(u, n) => selected = Some(Do::Person(u.clone(), n.clone(), PersonChange::Block(true))),
-                                ClearStats => _ = self.v.meter.clear(),
+                                ClearStats => {
+                                    if self.v.meter.clear() {
+                                        self.forget_heard()
+                                    }
+                                }
                                 _ => self.jobs.cache(true),
                             }
                             close = true

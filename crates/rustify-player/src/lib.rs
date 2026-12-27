@@ -3,10 +3,12 @@
 //! read immutable snapshots.
 
 mod ab_repeat;
+mod fresh;
 mod loader;
 mod preview;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
+pub use fresh::{Freshness, Heard};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
@@ -240,6 +242,8 @@ pub enum PlayerCommand {
     SetTranspose(Transpose),
     ToggleShuffle,
     SetShuffle(bool),
+    /// How songs that were heard lately are treated. `anew` orders what is still to come again.
+    SetFreshness { to: Freshness, anew: bool },
     CycleRepeat,
     SetRepeat(RepeatMode),
     SetAutoAdvance(bool),
@@ -463,6 +467,7 @@ pub struct QueueModel {
     pub repeat: RepeatMode,
     shuffle_order: Vec<usize>,
     shuffle_pos: usize,
+    freshness: Freshness,
     pub up_next: Vec<Track>,
     pub auto_advance: bool,
     autoplay_tracks: Vec<Track>,
@@ -488,6 +493,7 @@ impl Default for QueueModel {
             repeat: RepeatMode::Off,
             shuffle_order: Vec::new(),
             shuffle_pos: 0,
+            freshness: Freshness::default(),
             up_next: Vec::new(),
             auto_advance: true,
             autoplay_tracks: Vec::new(),
@@ -512,23 +518,9 @@ fn time_seed(extra: usize) -> u64 {
     nanos ^ ((extra as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ 0xA5A5_5A5A_1234_5678
 }
 
-fn shuffle_with_seed(len: usize, first: usize, mut seed: u64) -> Vec<usize> {
-    if len == 0 {
-        return Vec::new();
-    }
-    let first = first.min(len - 1);
-    let mut rest: Vec<usize> = (0..len).filter(|i| *i != first).collect();
-    for i in (1..rest.len()).rev() {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        let j = (seed as usize) % (i + 1);
-        rest.swap(i, j);
-    }
-    let mut order = Vec::with_capacity(len);
-    order.push(first);
-    order.extend(rest);
-    order
+/// The time in seconds since 1970.
+pub fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 impl QueueModel {
@@ -623,12 +615,31 @@ impl QueueModel {
 
     fn reset_shuffle(&mut self, first: usize) {
         if self.shuffle && !self.context_tracks.is_empty() {
-            self.shuffle_order =
-                shuffle_with_seed(self.context_tracks.len(), first, time_seed(first));
+            let len = self.context_tracks.len();
+            let first = first.min(len - 1);
+            self.shuffle_order = vec![first];
+            self.shuffle_order.extend(self.shuffled((0..len).filter(|i| *i != first).collect(), &[first]));
             self.shuffle_pos = 0;
         } else {
             self.shuffle_order.clear();
             self.shuffle_pos = 0;
+        }
+    }
+
+    /// These places of the context in the order they are played in, after those `before`.
+    fn shuffled(&self, places: Vec<usize>, before: &[usize]) -> Vec<usize> {
+        let seed = time_seed(places.len());
+        self.freshness.order(&self.context_tracks, places, before, now_secs(), seed)
+    }
+
+    /// What was heard, and what the listener wants of it. `anew` puts what is still to come in another order.
+    pub fn set_freshness(&mut self, to: Freshness, anew: bool) {
+        self.freshness = to;
+        if anew && self.shuffle && self.shuffle_order.len() == self.context_tracks.len() {
+            let rest = self.shuffle_order.split_off((self.shuffle_pos + 1).min(self.shuffle_order.len()));
+            let before = &self.shuffle_order[self.shuffle_order.len().saturating_sub(2)..];
+            let rest = self.shuffled(rest, before);
+            self.shuffle_order.extend(rest)
         }
     }
 
@@ -670,8 +681,7 @@ impl QueueModel {
         }
         if self.shuffle {
             if self.shuffle_order.len() != len {
-                self.shuffle_order = shuffle_with_seed(len, self.context_index.min(len - 1), time_seed(1));
-                self.shuffle_pos = 0;
+                self.reset_shuffle(self.context_index);
             }
             let mut n = self.shuffle_pos + 1;
             while n < self.shuffle_order.len() {
@@ -683,10 +693,14 @@ impl QueueModel {
                 n += 1;
             }
             if self.repeat == RepeatMode::Context {
-                let start = (time_seed(2) as usize) % len;
-                self.shuffle_order = shuffle_with_seed(len, start, time_seed(start));
+                let now = self.context_index;
+                self.shuffle_order = self.shuffled((0..len).collect(), &[now]);
+                // The song that just ended does not play twice in a row.
+                if self.shuffle_order[0] == now {
+                    self.shuffle_order.rotate_left(1)
+                }
                 self.shuffle_pos = 0;
-                return Some(start);
+                return Some(self.shuffle_order[0]);
             }
             None
         } else {
@@ -1111,7 +1125,15 @@ impl QueueModel {
                     None
                 }
             }
-            UpcomingSource::Context(idx) => self.play_context_index(idx),
+            UpcomingSource::Context(idx) => {
+                // Further on in the same order, so that nothing comes again that played already.
+                let later = self.shuffle_order.iter().skip(self.shuffle_pos + 1).position(|i| *i == idx);
+                let (true, Some(more)) = (self.shuffle, later) else { return self.play_context_index(idx) };
+                self.shuffle_pos += 1 + more;
+                self.context_index = idx;
+                self.autoplay_current = None;
+                self.context_tracks.get(idx).cloned()
+            }
             UpcomingSource::Autoplay(idx) => {
                 if idx >= self.autoplay_tracks.len() {
                     return None;
@@ -2192,6 +2214,13 @@ impl Engine {
                 self.sync_queue_state();
                 self.publish();
             }
+            PlayerCommand::SetFreshness { to, anew } => {
+                self.queue.set_freshness(to, anew);
+                if anew {
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
             PlayerCommand::CycleRepeat => {
                 self.queue.cycle_repeat();
                 self.sync_queue_state();
@@ -3142,6 +3171,38 @@ mod tests {
         assert!(q.next_track(true).is_none());
         seen.sort();
         assert_eq!(seen, (0..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_shuffled_context_goes_on_in_its_order() {
+        let mut q = QueueModel::new();
+        q.set_shuffle(true);
+        q.repeat = RepeatMode::Context;
+        q.set_context("ctx".into(), "c".into(), (0..9).map(|i| track(&i.to_string())).collect(), 4);
+        let uris = |q: &QueueModel| q.upcoming(20).iter().take(8 - q.shuffle_pos).map(|u| u.track.uri.clone()).collect::<Vec<_>>();
+        let before = uris(&q);
+        // One from further down plays, and what comes after it stays as it was.
+        assert_eq!(q.select_upcoming(2).unwrap().uri, before[2]);
+        assert_eq!(uris(&q), before[3..]);
+        assert_eq!(q.previous_track().unwrap().uri, before[1]);
+        // Another way to treat what was heard only changes what is still to come.
+        let played = q.shuffle_order[..=q.shuffle_pos].to_vec();
+        let mut heard = Heard::default();
+        let last = q.context_tracks[q.shuffle_order[q.shuffle_pos + 1]].clone();
+        heard.note(&last.uri, "", "", now_secs());
+        let fresh = Freshness { heard: Arc::new(heard), ..Default::default() };
+        q.set_freshness(fresh.clone(), false);
+        assert_eq!(uris(&q)[0], last.uri);
+        q.set_freshness(fresh, true);
+        assert_eq!(q.shuffle_order[..=q.shuffle_pos], played);
+        assert_eq!(*uris(&q).last().unwrap(), last.uri);
+        // Over and over, no song plays twice in a row.
+        let mut song = q.current_track().unwrap().uri;
+        for _ in 0..200 {
+            let next = q.next_track(true).unwrap().uri;
+            assert_ne!(next, song);
+            song = next
+        }
     }
 
     #[test]

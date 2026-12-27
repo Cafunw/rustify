@@ -2756,15 +2756,14 @@ impl Desk {
                     if on {
                         self.toggle_shuffle_active()
                     } else {
-                        self.player.set_shuffle(true);
-                        self.start(name, uri, shown().as_deref().unwrap_or(raw), ui.ctx.frame as usize % count)
+                        self.start_shuffled(name, uri, shown().as_deref().unwrap_or(raw))
                     }
                 }
                 x += step
             }
             x -= 18.;
             if capsule(ui, "context", rect(x, a.top(), play_w, 36.), label, if playing { Icon::Pause } else { Icon::Play }) {
-                if on { self.toggle() } else { self.start(name, uri, shown().as_deref().unwrap_or(raw), 0) }
+                if on { self.toggle() } else { self.start_list(name, uri, shown().as_deref().unwrap_or(raw)) }
             }
             x += play_w + gap + 18.
         }
@@ -2901,7 +2900,7 @@ impl Desk {
                 ui.painter().icon(c.center() + vec2(if playing { 0. } else { 1. }, 0.), 44., if playing { Icon::Pause } else { Icon::Play }, Color::hex(0x1c1c1e))
             }
             if r.clicked() {
-                if on { self.toggle() } else { self.start(&a.name, &a.uri, ts, 0) }
+                if on { self.toggle() } else { self.start_list(&a.name, &a.uri, ts) }
             }
         }
         if round(ui, "about", vec2(mid - 84., y), 48., Icon::InfoMark, tr("About the artist"), false) {
@@ -4172,13 +4171,12 @@ impl Desk {
                     if on {
                         self.toggle_shuffle_active()
                     } else {
-                        self.player.set_shuffle(true);
-                        self.start(&a.name, &a.uri, &a.top_tracks, ui.ctx.frame as usize % a.top_tracks.len())
+                        self.start_shuffled(&a.name, &a.uri, &a.top_tracks)
                     }
                 }
                 let playing = on && self.audio.is_on();
                 if round(ui, ("play", &i.uri), vec2(end - 72., mid), 25., if playing { Icon::Pause } else { Icon::Play }, if playing { tr("Pause") } else { tr("Play") }, false) {
-                    if on { self.toggle() } else { self.start(&a.name, &a.uri, &a.top_tracks, 0) }
+                    if on { self.toggle() } else { self.start_list(&a.name, &a.uri, &a.top_tracks) }
                 }
             }
         }

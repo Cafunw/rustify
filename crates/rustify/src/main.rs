@@ -18,6 +18,7 @@ mod equalizer;
 mod feed;
 mod find;
 mod folders;
+mod fresh;
 mod glass;
 mod glide;
 mod hotkeys;

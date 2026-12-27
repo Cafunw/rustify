@@ -832,6 +832,8 @@ pub struct Extras {
     pub colors: crate::css::ThemeColors,
     pub glass: glass::GlassStyle,
     pub skip_dj_speech: bool,
+    /// Shuffle is plain chance, and does not go by what was heard lately.
+    pub plain_shuffle: bool,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
@@ -1139,6 +1141,7 @@ pub struct View {
     pub key_at: Option<f32>,
     pub local_filter: String,
     pub meter: stats::Meter,
+    pub fresh: fresh::Record,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

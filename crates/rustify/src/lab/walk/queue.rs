@@ -1,1 +1,85 @@
 //! Walks: the queue and shuffle.
+use super::*;
+
+/// The songs of the kitchen, and a file that says how long ago some of them were heard.
+fn heard(w: &mut Walk, tag: &str, ago: impl Fn(usize) -> Option<u64>) -> Vec<Track> {
+    let tracks = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+        Some(Page::List(l)) => l.tracks.clone(),
+        _ => panic!("no list"),
+    };
+    let now = session::now_ms() / 1000;
+    let mut lines = String::from("half a line from a crash\n");
+    for (n, t) in tracks.iter().enumerate() {
+        if let Some(ago) = ago(n) {
+            let by: Vec<_> = t.artists.iter().map(|a| (a.uri.clone(), a.name.clone())).collect();
+            lines += &format!("{}\n", serde_json::json!({"at": now - ago, "ms": 90_000, "play": true, "uri": t.uri, "title": t.title, "by": by, "len": t.duration_ms}))
+        }
+    }
+    let file = std::env::temp_dir().join(format!("heard-{tag}-{}.jsonl", std::process::id()));
+    std::fs::write(&file, lines).expect("a file");
+    w.desk().v.meter.file = Some(file);
+    w.desk().read_heard();
+    for _ in 0..20 {
+        w.frames(1);
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    tracks
+}
+/// The songs that come, by their titles.
+fn coming(w: &mut Walk) -> Vec<String> {
+    w.frames(2);
+    w.desk().audio.upcoming.iter().map(|u| u.track.title.clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn shuffle_begins_with_what_was_not_heard_lately() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("90-fresh-{tag}-{s}");
+        let songs = heard(&mut w, tag, |n| (n % 2 == 0).then_some(1_800));
+        let old = |title: &str| songs.iter().position(|t| t.title == title).is_some_and(|n| n % 2 == 0);
+        let button = w.top("Shuffle");
+        w.press(button);
+        w.wait().await;
+        let state = w.desk().audio.clone();
+        let begin = state.now_playing.as_ref().expect("a song").title.clone();
+        assert!(state.shuffle && !old(&begin), "{tag}: it begins with {begin}");
+        let next = coming(&mut w);
+        assert_eq!(next.len(), songs.len() - 1);
+        let new = songs.len() / 2 - 1;
+        // A song may move a little to keep those of one artist apart.
+        let late = next[..new].iter().filter(|t| old(t)).count();
+        assert!(late <= new / 4, "{tag}: {late} of {next:?}");
+
+        // Pressed again from its page, it does not begin with the same song each time.
+        let mut begins = HashSet::new();
+        for _ in 0..6 {
+            w.desk().player.stop();
+            let ts = songs.clone();
+            w.desk().start_list("Kitchen", list("m_kitchen").uri(), &ts);
+            w.wait().await;
+            begins.insert(w.desk().audio.now_playing.as_ref().expect("a song").uri.clone());
+        }
+        assert!(begins.len() > 1, "{tag}");
+
+        // The listener wants plain chance. What is still to come gets another order at once.
+        w.desk().v.pane = Pane::None;
+        w.go(Route::Settings).await;
+        w.scroll_to("Fewer repeats", 300.).await;
+        w.save(&shot("fewer"));
+        let before = coming(&mut w);
+        w.click("Standard");
+        w.frames(40);
+        w.save(&shot("standard"));
+        assert!(w.desk().extra.plain_shuffle, "{tag}");
+        let after = coming(&mut w);
+        assert!(before != after && before.iter().collect::<HashSet<_>>() == after.iter().collect::<HashSet<_>>(), "{tag}");
+        w.click("Fewer repeats");
+        w.frames(4);
+        assert!(!w.desk().extra.plain_shuffle, "{tag}");
+        let next = coming(&mut w);
+        assert!(next[..new].iter().filter(|t| old(t)).count() <= new / 4 + 1, "{tag}: {next:?}");
+    }
+    css::set_skin(Skin::Glass);
+}
