@@ -202,9 +202,9 @@ async fn the_own_past_comes_back() {
 
         // Who does not want that turns it off, and it is gone at once.
         w.go(Route::Settings).await;
-        w.scroll_to("Your own past on Home", 300.).await;
+        w.scroll_to("Your memories on Home", 300.).await;
         w.save(&shot("5-settings"));
-        w.click("Your own past on Home");
+        w.click("Your memories on Home");
         w.go(Route::home()).await;
         assert!(w.desk().extra.no_past, "{tag}");
         match w.desk().pages.get(&Route::home()).map(AsRef::as_ref) {
@@ -334,9 +334,9 @@ async fn songs_are_heard_under_the_pointer() {
 
         // Who does not want it turns it off.
         w.go(Route::Settings).await;
-        w.scroll_to("Listen under the pointer", 300.).await;
+        w.scroll_to("Preview under the pointer", 300.).await;
         w.save(&shot("5-settings"));
-        w.click("Listen under the pointer");
+        w.click("Preview under the pointer");
         assert!(w.desk().extra.no_taste);
         w.go(list("m_kitchen")).await;
         let a = row(&w, &first);

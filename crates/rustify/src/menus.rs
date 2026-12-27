@@ -843,7 +843,7 @@ impl Desk {
         let mut list = Vec::new();
         let n = self.copied();
         if n > 0 && (own || uri == LIKED) {
-            let label = if n == 1 { tr("Paste song").to_owned() } else { tf("Paste {count} songs", &[("count", &n.to_string())]) };
+            let label = if n == 1 { tr("Paste song").to_owned() } else { i18n::tn("Paste {count} song", "Paste {count} songs", n as u64) };
             list.push(Entry::new(Icon::Plus, label, Do::Paste(uri.to_owned())))
         }
         if own || uri == LIKED {

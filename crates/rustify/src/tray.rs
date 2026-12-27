@@ -384,7 +384,7 @@ mod imp {
                 4 => tr("Previous track"),
                 5 => tr("Quit Rustify"),
                 8 => tr("Lyrics over other windows"),
-                9 => tr("Let the pointer through"),
+                9 => tr("Click through the lyrics"),
                 _ => "",
             };
             if id == 8 || id == 9 {
@@ -882,7 +882,7 @@ mod imp {
         );
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         let words = menu_item(&menu, mtm, crate::i18n::tr("Lyrics over other windows"), sel!(toggleLyrics:), target);
-        let lock = menu_item(&menu, mtm, crate::i18n::tr("Let the pointer through"), sel!(lockLyrics:), target);
+        let lock = menu_item(&menu, mtm, crate::i18n::tr("Click through the lyrics"), sel!(lockLyrics:), target);
         let line = NSMenuItem::separatorItem(mtm);
         menu.addItem(&line);
         let lyrics = [words, lock, line];
@@ -918,7 +918,7 @@ mod imp {
     fn sync_lyrics([words, lock, line]: &[Retained<NSMenuItem>; 3]) {
         let n = super::lyrics_now();
         words.setTitle(&NSString::from_str(crate::i18n::tr("Lyrics over other windows")));
-        lock.setTitle(&NSString::from_str(crate::i18n::tr("Let the pointer through")));
+        lock.setTitle(&NSString::from_str(crate::i18n::tr("Click through the lyrics")));
         for (item, there, on) in [(words, n > 0, n > 1), (lock, n > 1, n > 2), (line, n > 0, false)] {
             let _: () = unsafe { msg_send![&**item, setHidden: !there] };
             let _: () = unsafe { msg_send![&**item, setState: on as isize] };
@@ -1183,7 +1183,7 @@ mod imp {
             menu_separator(menu);
             menu_switch(menu, 6, tr("Lyrics over other windows"), lyrics > 1);
             if lyrics > 1 {
-                menu_switch(menu, 7, tr("Let the pointer through"), lyrics > 2)
+                menu_switch(menu, 7, tr("Click through the lyrics"), lyrics > 2)
             }
         }
         menu_separator(menu);

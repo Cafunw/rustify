@@ -103,7 +103,7 @@ impl Order {
             Self::Plays => tr("Most played by you first"),
             Self::Stars => tr("Most stars first"),
             Self::Released => tr("Newest releases first"),
-            Self::Mixed => tr("Another mix every day"),
+            Self::Mixed => tr("A new order every day"),
         }
     }
 }
@@ -204,7 +204,7 @@ impl Plan {
     }
     fn told(&self) -> String {
         let one = |n: usize, one, many| (n > 0).then(|| i18n::tn(one, many, n as u64));
-        let all: Vec<String> = [one(self.comes.len(), "{count} song comes", "{count} songs come"), one(self.goes.len(), "{count} song goes", "{count} songs go")].into_iter().flatten().collect();
+        let all: Vec<String> = [one(self.comes.len(), "{count} song to add", "{count} songs to add"), one(self.goes.len(), "{count} song to remove", "{count} songs to remove")].into_iter().flatten().collect();
         match (all.is_empty(), self.moves) {
             (true, true) => tr("Only the order changes").into(),
             (true, false) => tr("Nothing changes").into(),
@@ -214,8 +214,8 @@ impl Plan {
     /// The same afterwards.
     fn done(&self, name: &str) -> String {
         let one = |n: usize, one, many| (n > 0).then(|| i18n::tn(one, many, n as u64));
-        let all: Vec<String> = [one(self.comes.len(), "{count} song came", "{count} songs came"), one(self.goes.len(), "{count} song went", "{count} songs went")].into_iter().flatten().collect();
-        let what = if all.is_empty() { tr("sorted anew").to_owned() } else { all.join(", ") };
+        let all: Vec<String> = [one(self.comes.len(), "{count} song added", "{count} songs added"), one(self.goes.len(), "{count} song removed", "{count} songs removed")].into_iter().flatten().collect();
+        let what = if all.is_empty() { tr("new order").to_owned() } else { all.join(", ") };
         tf("“{name}”: {what}", &[("name", &ellipsize(name, 30)), ("what", &what)])
     }
     /// Another number for something else that comes and goes.
@@ -1000,7 +1000,7 @@ impl Desk {
             self.v.smart.run = None
         }
         self.save();
-        ctx.toast_action(Some(Icon::Check), tr("It no longer fills itself"), tr("Undo"), number)
+        ctx.toast_action(Some(Icon::Check), tr("It no longer updates by itself"), tr("Undo"), number)
     }
     /// Takes that back, if it is what `number` stands for, or, without one, if it was the last thing done.
     pub fn undo_smart(&mut self, ctx: &mut Context, number: Option<u64>) -> bool {
@@ -1048,7 +1048,7 @@ impl Desk {
                 smart.order = Order::ALL[n]
             }
         });
-        let count = |n: usize| if n == 0 { tr("All of them").to_owned() } else { i18n::tn("{count} song", "{count} songs", n as u64) };
+        let count = |n: usize| if n == 0 { tr("All songs").to_owned() } else { i18n::tn("{count} song", "{count} songs", n as u64) };
         o.parts.part(ui, Part::Other("most"), tr("How many songs"), &count(smart.most), |ui, _| {
             let all: Vec<usize> = COUNTS.into_iter().chain([0]).collect();
             let labels: Vec<String> = all.iter().map(|n| count(*n)).collect();
@@ -1065,7 +1065,7 @@ impl Desk {
             let top = ui.next_pos();
             let a = rect(top.x, top.y, ui.available_width(), SWITCH * t);
             (ui.clip, ui.opacity, ui.enabled) = (clip.intersect(a.expand2(vec2(8., 0.))), old * t, enabled && o.stays);
-            ui.in_rect("asks-in", rect(a.left(), a.top(), a.width(), SWITCH), |ui| switch(ui, "asks", tr("Ask before it changes"), tr("Otherwise only when more than half of it would go"), &mut o.smart.asks));
+            ui.in_rect("asks-in", rect(a.left(), a.top(), a.width(), SWITCH), |ui| switch(ui, "asks", tr("Ask before it changes"), tr("Otherwise it asks only when more than half would be removed"), &mut o.smart.asks));
             (ui.clip, ui.opacity, ui.enabled) = (clip, old, enabled);
             row(ui, SWITCH * t);
         }
@@ -1098,7 +1098,7 @@ impl Desk {
             }
         }
         ui.space(10.);
-        para(ui, tr("Songs of all these together, each only once. To have only what two playlists share, choose one here and the other below, in “In playlists”."))
+        para(ui, tr("All songs from these together, each only once. To get only the songs that two playlists share, choose one here and the other below, in “In playlists”."))
     }
     /// The songs that come and go, or all of a new one.
     fn smart_songs(&mut self, ui: &mut Ui, o: &mut Open, plan: Option<&Plan>, h: f32) {
@@ -1122,7 +1122,7 @@ impl Desk {
                     continue;
                 }
                 if !new {
-                    caption(ui, if goes { tr("These go") } else { tr("These come") })
+                    caption(ui, if goes { tr("Will be removed") } else { tr("Will be added") })
                 }
                 let all = row(ui, songs.len() as f32 * LINE);
                 let from = ((ui.clip.top() - all.top()) / LINE).floor().max(0.) as usize;
@@ -1174,7 +1174,7 @@ impl Desk {
         let status = match &held {
             _ if runs => tr("Updating…").to_owned(),
             Some(told) => told.clone(),
-            None if at > 0 => tf("Updated {when}", &[("when", &format_added_at(&session::iso(at * 1000)).to_lowercase())]),
+            None if at > 0 => tf("Updated {when}", &[("when", &added_at_within(&session::iso(at * 1000)))]),
             None => tr("Not updated yet").to_owned(),
         };
         let (size, small, left, end) = (14., 13., 42., 42.);

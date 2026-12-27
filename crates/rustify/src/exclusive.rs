@@ -30,7 +30,7 @@ const ALL: [Says; 7] = [
 pub fn why(no: Refusal) -> &'static str {
     match no {
         Refusal::InUse => tr("Another program is using this output, so it stays shared for now."),
-        Refusal::Forbidden => tr("Windows does not allow it for this output. Its properties in the sound settings can."),
+        Refusal::Forbidden => tr("Windows does not allow it for this output. You can change that in the sound settings, in the properties of the output."),
         Refusal::NoFormat => tr("This output takes none of the formats, so it stays shared."),
         Refusal::Failed => tr("This output did not open, so it stays shared."),
     }

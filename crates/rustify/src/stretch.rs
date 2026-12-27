@@ -29,7 +29,7 @@ enum Found {
     There(Arc<Places>),
     /// The song is not on this computer yet. It is looked through once it plays.
     Later,
-    /// No place sounds like another, or nobody can read the song.
+    /// No place sounds like another, or nobody can read the song. The words are in English until they are shown.
     Never(&'static str),
 }
 
@@ -173,7 +173,7 @@ impl Desk {
     fn never(&self, longer: bool) -> Option<&'static str> {
         let duration = self.audio.duration_ms as f64;
         match &self.v.stretch.found {
-            Found::Never(why) => Some(why),
+            Found::Never(why) => Some(tr(why)),
             Found::There(p) if longer && !p.can_grow() => Some(tr("This song can only get shorter.")),
             Found::There(p) if !longer && p.lengths().first().is_none_or(|l| *l as f64 >= duration) => Some(tr("This song can only get longer.")),
             _ => None,
@@ -230,9 +230,9 @@ impl Desk {
         }
         self.v.stretch.found = match places {
             Some(p) if !p.lengths().is_empty() => Found::There(p),
-            Some(_) => Found::Never(tr("No two places of this song sound alike.")),
+            Some(_) => Found::Never("No two places of this song sound alike."),
             None if self.local.source.is_none() => Found::Later,
-            None => Found::Never(tr("This song could not be looked through.")),
+            None => Found::Never("This song could not be analyzed."),
         };
         if let Some(length) = self.v.stretch.wanted.take() {
             self.set_song_length(ctx, Some(length))
@@ -320,7 +320,7 @@ impl Desk {
         let near = |ms: u64| self.lengths().iter().map(|l| *l as u64).min_by_key(|l| l.abs_diff(ms)).unwrap_or(ms);
         let mut out = vec![(tr("As recorded"), None, format_ms(duration), now.is_none())];
         if let Found::Never(why) = self.v.stretch.found {
-            return (out, Some(why));
+            return (out, Some(tr(why)));
         }
         let short = near(duration * 13 / 20);
         if short + 10_000 < duration && self.never(false).is_none() {
@@ -334,7 +334,7 @@ impl Desk {
         }
         // The one it was pulled to.
         if let Some(Length::Ms(ms)) = now.filter(|_| !out.iter().any(|l| l.3)) {
-            out.push((tr("As pulled"), now, near_ms(ms), true))
+            out.push((tr("Your length"), now, near_ms(ms), true))
         }
         if self.never(true).is_none() {
             out.push((tr("Endless"), Some(Length::Endless), "∞".into(), now == Some(Length::Endless)))

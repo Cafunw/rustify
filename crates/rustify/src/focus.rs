@@ -526,7 +526,7 @@ impl Desk {
         let shown = ui.ctx.animate_bool(ui.make_id("filter-ready"), ready, Tuning::SMOOTH).clamp(0., 1.);
         let (enabled, old) = (ui.enabled, ui.opacity);
         (ui.enabled, ui.opacity) = (enabled && ready, old * lerp(OFF, 1., shown));
-        let labels = [tr("Clear"), if kept.is_some() { tr("Forget filter") } else { tr("Save filter") }, tr("Make a playlist")];
+        let labels = [tr("Clear"), if kept.is_some() { tr("Delete filter") } else { tr("Save filter") }, tr("Make a playlist")];
         let mut widths = [0, 1, 2].map(|n| button_width(ui, labels[n], 14., if n == 0 { 30. } else { 51. }, 76.).ceil());
         let room = a.width() - 16.;
         let over = widths.iter().sum::<f32>() / room;
@@ -563,7 +563,7 @@ impl Desk {
         // Enter takes the focus from the field before it gets here.
         let entered = std::mem::replace(&mut o.typing, field.focused) && ui.ctx.input.take_key(Key::Enter);
         ui.space(8.);
-        para(ui, tr("You find it above your Liked Songs, and in this window for every playlist. It always shows what fits now."));
+        para(ui, tr("The filter is above your Liked Songs, and in this window for every playlist. It always shows what fits at the moment."));
         ui.space(10.);
         let a = row(ui, 40.);
         let w = button_width(ui, tr("Save"), 14., 51., 86.).ceil();
@@ -591,7 +591,7 @@ impl Desk {
         self.v.undo_number += 1;
         let gone = self.extra.filters.remove(n);
         self.save();
-        ctx.toast_action(Some(Icon::Trash), tf("“{name}” forgotten", &[("name", &ellipsize(&gone.name, 30))]), tr("Undo"), number);
+        ctx.toast_action(Some(Icon::Trash), tf("“{name}” deleted", &[("name", &ellipsize(&gone.name, 30))]), tr("Undo"), number);
         self.v.focus.back = Some((number, n, gone))
     }
     /// The number of the filter that was forgotten last, while it can be brought back.

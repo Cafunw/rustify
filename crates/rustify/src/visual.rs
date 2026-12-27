@@ -712,7 +712,7 @@ impl Desk {
         }
         if self.v.visual.deaf {
             let line = rect(a.left(), a.top() - 34., a.width(), 22.);
-            center(ui, line, tr("This device cannot be heard here, so the picture stays calm."), 13., Weight::Medium, Color::white(0.85))
+            center(ui, line, tr("Rustify cannot hear this device, so the picture stays calm."), 13., Weight::Medium, Color::white(0.85))
         }
         let inner = if flat { sub(a, 8., 0., a.width() - 16., a.height()) } else { sub(a, 16., 0., a.width() - 32., a.height()) };
         self.visual_song(ui, inner, song.as_ref());
@@ -770,7 +770,7 @@ impl Desk {
         }
         let full = self.v.fullscreen;
         let tools = [
-            ("pictures", Icon::Photo, tr("Pictures"), matches!(self.v.menu, Some(Menu::Pictures))),
+            ("pictures", Icon::Photo, tr("Style"), matches!(self.v.menu, Some(Menu::Pictures))),
             ("words", if css::apple() { Icon::Quote } else { Icon::Lyrics }, tr("Lyrics"), self.extra.visual.words),
             ("full", if full { Icon::ArrowsIn } else { Icon::ArrowsOut }, if full { tr("Leave full screen") } else { tr("Full screen") }, false),
         ];

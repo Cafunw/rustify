@@ -712,7 +712,7 @@ impl Desk {
             }
             Some(Trouble::Over) => tr("Access was not allowed in the browser. Try it again.").into(),
             Some(_) => tf("{service} could not be reached. Try it again.", &name),
-            None if s == LastFm => tr("Last.fm needs an API key of your own for this. Name it as you like, and leave the callback address empty.").into(),
+            None if s == LastFm => tr("Last.fm needs an API key of your own for this. Name it as you like, and leave the callback URL empty.").into(),
             None => String::new(),
         };
         para(ui, &said)

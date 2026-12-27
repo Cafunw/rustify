@@ -494,7 +494,7 @@ async fn settings_stand_under_their_headings() {
         for label in ["Shuffle", "Auto-advance", "Remember my place in lists", "Media keys", "Spotify Connect (beta)"] {
             assert!(at(label) < loads, "{tag}: {label} is no download")
         }
-        for label in ["Waveform as the progress bar", "Your own past on Home", "Recommended songs below my playlists", "Canvas in Now Playing"] {
+        for label in ["Waveform as the progress bar", "Your memories on Home", "Recommended songs below my playlists", "Canvas in Now Playing"] {
             assert!(at(label) > looks, "{tag}: {label} is how it looks")
         }
     }

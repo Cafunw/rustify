@@ -42,7 +42,7 @@ const GIVES_UP: f64 = 5.;
 /// What the plate says about the way from one song into the other.
 fn says(a: &Tempo, b: &Tempo, fit: Fit) -> String {
     let [from, to] = [a, b].map(|t| (t.bpm.round() as u32).to_string());
-    let tempo = if from == to { tf("{bpm} BPM", &[("bpm", &from)]) } else { tf("{from} to {to} BPM", &[("from", &from), ("to", &to)]) };
+    let tempo = if from == to { tf("{bpm} BPM", &[("bpm", &from)]) } else { tf("{from} → {to} BPM", &[("from", &from), ("to", &to)]) };
     let key = match fit.keys {
         _ if !fit.beats => tr("tempos clash"),
         Some(0) => tr("same key"),
@@ -202,10 +202,10 @@ mod tests {
         assert_eq!(pull(&[of(&a, &near), of(&near, &far)]), 0.);
         assert_eq!(pull(&[None, None]), 0.);
         let text = |a: &Tempo, b: &Tempo| says(a, b, fit(a, b));
-        assert_eq!(text(&a, &near), "124 to 126 BPM, keys fit");
+        assert_eq!(text(&a, &near), "124 → 126 BPM, keys fit");
         assert_eq!(text(&a, &same), "124 BPM, same key");
-        assert_eq!(text(&a, &off), "124 to 125 BPM, keys clash");
-        assert_eq!(text(&a, &far), "124 to 98 BPM, tempos clash");
+        assert_eq!(text(&a, &off), "124 → 125 BPM, keys clash");
+        assert_eq!(text(&a, &far), "124 → 98 BPM, tempos clash");
         assert_eq!(text(&a, &t(124., "")), "124 BPM")
     }
 }

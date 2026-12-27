@@ -297,7 +297,7 @@ impl Desk {
                 n.label(tr("DJ X here. What can I play for you?"));
             }
         }
-        let offer = if self.dj.set.kept.is_some() { (tr("Open playlist"), Icon::NoteList) } else { (tr("Save as playlist"), Icon::Plus) };
+        let offer = if self.dj.set.kept.is_some() { (tr("Open playlist"), Icon::NoteList) } else { (tr("Save as a playlist"), Icon::Plus) };
         if self.dj.thread.draw(&mut ui, view, &laid, talk, corner, offer, self.dj.set.since) {
             self.dj_save(ui.ctx)
         }

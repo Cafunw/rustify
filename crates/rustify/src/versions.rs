@@ -255,8 +255,8 @@ impl Versions {
     /// What is different about a version, in words.
     fn differs(&self, v: &Seen) -> String {
         let songs = i18n::tn("{count} song", "{count} songs", (v.songs.len() - v.new) as u64);
-        let gone = (v.gone > 0).then(|| i18n::tn("{count} is gone now", "{count} are gone now", v.gone as u64));
-        let new = (v.new > 0).then(|| i18n::tn("{count} came later", "{count} came later", v.new as u64));
+        let gone = (v.gone > 0).then(|| i18n::tn("{count} removed since|one", "{count} removed since", v.gone as u64));
+        let new = (v.new > 0).then(|| i18n::tn("{count} added since|one", "{count} added since", v.new as u64));
         let order = (v.gone + v.new == 0).then(|| tr("Another order").to_owned());
         [Some(songs), gone, new, order].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }

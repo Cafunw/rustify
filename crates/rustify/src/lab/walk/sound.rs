@@ -121,7 +121,7 @@ async fn signal_path() {
             w.strip(&format!("sound-path-{tag}-opens"), rect(0., (s.height() - 520.).max(0.), 420., 520.), 48, 6);
             w.wait().await;
             w.save(&format!("sound-path-{tag}-lossless"));
-            assert!(w.node("Limiter, At rest").is_some() && w.node("Equalizer").is_none());
+            assert!(w.node("Limiter, Not active").is_some() && w.node("Equalizer").is_none());
             // Everything at once, while it is open.
             let d = w.desk();
             (d.extra.eq_enabled, d.extra.eq_gains, d.extra.eq_effect, d.extra.eq_crossfeed, d.extra.eq_balance) = (true, [6., 3., 0., 0., 2., 4.], 5, 2, -0.2);

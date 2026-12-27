@@ -284,7 +284,7 @@ impl Desk {
         } else if allowed {
             tr("You allowed this artist, so nothing is hidden.")
         } else {
-            tr("Not hidden, because you follow or like them.")
+            tr("Not hidden, because you follow or like this artist.")
         };
         let button = if allowed { tr("Hide again") } else { tr("Allow this artist") };
         let whole = ui.available_width();

@@ -51,7 +51,7 @@ async fn a_picture_fills_the_window_and_moves_with_the_song() {
         assert!(!w.desk().v.visual.alone(), "{tag}: it moved");
         w.desk().player.seek_ms(2000);
         // The menu with the pictures, by its button and by the key.
-        w.click("Pictures");
+        w.click("Style");
         w.wait().await;
         w.frames(20);
         w.save(&shot("5-menu"));
@@ -236,7 +236,7 @@ async fn a_path_leads_from_one_song_to_another() {
         until(&mut w, "shuffle", |d| d.local.context_label == "Songs" && d.local.shuffle).await;
         w.wait().await;
         assert!((w.top("Play").y - play.y).abs() < 2., "{tag}");
-        w.click("Save as playlist");
+        w.click("Save as a playlist");
         w.wait().await;
         w.frames(30);
         w.save(&shot("7-saves"));
