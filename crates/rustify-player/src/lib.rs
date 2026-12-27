@@ -3745,7 +3745,7 @@ mod blends {
 
     const CONTEXT: &str = "spotify:playlist:p";
 
-    fn blend(leave_ms: u64) -> Blend {
+    pub(crate) fn blend(leave_ms: u64) -> Blend {
         Blend {
             leave_ms, enter_ms: 500, length_ms: 800, speed: 1.,
             volume: VolumeBlend::Smooth, eq: EqBlend::None, filter: FilterBlend::None,

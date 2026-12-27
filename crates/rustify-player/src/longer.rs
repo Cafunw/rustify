@@ -55,6 +55,8 @@ pub(super) struct Lengthening {
     /// Gone as soon as nobody waits for the places of that song any more.
     wanted: Option<Arc<()>>,
     seed: u64,
+    /// The output could not take the plan, as another song still faded out.
+    waits: bool,
 }
 
 impl Engine {
@@ -81,7 +83,8 @@ impl Engine {
     /// Makes what plays as long as that, from where it is. `None` gives it back its own length.
     pub(super) fn set_length(&mut self, generation: u64, places: Arc<Places>, length: Option<Length>, without: Vec<Leap>) {
         let Some(track) = self.state.now_playing.as_ref().filter(|t| !is_speech(t) && t.narration.is_none()) else { return };
-        if generation != self.state.playback_generation || self.player.is_none() {
+        // A speaker in the network has the whole file, and plays it as it is.
+        if generation != self.state.playback_generation || self.player.is_none() || self.is_away() {
             return;
         }
         let uri = track.uri.clone();
@@ -114,7 +117,9 @@ impl Engine {
     pub(super) fn plan_length(&mut self, first: Option<Leap>) {
         let Some(player) = &self.player else { return };
         let (Some(longer), Some(places)) = (&mut self.state.longer, &self.lengthening.places) else {
-            return player.set_leaps(&[]);
+            self.lengthening.waits = false;
+            player.set_leaps(&[]);
+            return;
         };
         let at = first.map_or((player.position_ms() + AHEAD_MS) as f64, |l| l.to);
         let mut plan = Vec::from_iter(first);
@@ -128,7 +133,7 @@ impl Engine {
                 places.wander(at, KNOWN, self.lengthening.seed, &longer.without)
             }
         });
-        player.set_leaps(&plan);
+        self.lengthening.waits = !player.set_leaps(&plan);
         (longer.plan, longer.taken) = (Arc::new(plan), 0)
     }
     /// The listener went somewhere else in the song. `anew` if it begins again from there.
@@ -142,6 +147,10 @@ impl Engine {
     }
     /// Keeps up with the jumps in the output.
     pub(super) fn follow_leaps(&mut self) {
+        if self.lengthening.waits && self.player.as_ref().is_some_and(|p| !p.is_mixing()) {
+            self.plan_length(None);
+            self.publish()
+        }
         let (Some(player), Some(longer)) = (&self.player, &mut self.state.longer) else { return };
         let taken = player.leaps_taken().min(longer.plan.len());
         if taken <= longer.taken {
@@ -169,7 +178,7 @@ impl Engine {
     /// Another song has the length it has.
     pub(super) fn end_length(&mut self) {
         self.state.longer = None;
-        (self.lengthening.places, self.lengthening.wanted) = (None, None)
+        (self.lengthening.places, self.lengthening.wanted, self.lengthening.waits) = (None, None, false)
     }
 }
 
@@ -242,6 +251,24 @@ pub(super) mod tests {
             assert!(s.longer.is_none() && s.joining.is_none());
             assert_eq!(waited.get(), !close, "close to a jump: {close}")
         }
+    }
+
+    #[test]
+    fn a_length_that_is_set_in_a_transition_counts_after_it() {
+        let (player, tracks) = play(0);
+        // It is known by now where it can jump.
+        let (places, _) = found(&player);
+        let long = long();
+        // The first jump comes soon, as the end is near.
+        let blend = Blend { enter_ms: 16_000, ..crate::blends::blend(1_500) };
+        player.send(PlayerCommand::SetMix { context_uri: "mix".into(), blends: [((tracks[0].uri.clone(), URI.to_owned()), blend)].into() });
+        player.play_context("Mix".into(), "mix".into(), vec![tracks[0].clone(), long], 0);
+        let s = until(&player, "the transition", |s| s.mixing && s.now_playing.as_ref().is_some_and(|t| t.uri == URI));
+        player.send(PlayerCommand::SetLength { generation: s.playback_generation, places, length: Some(Length::Ms(60_000)), without: Vec::new() });
+        let during = until(&player, "a plan", |s| s.longer.is_some());
+        assert!(during.mixing, "it is not over yet");
+        let s = until(&player, "the first jump", |s| s.longer.as_ref().is_some_and(|l| l.taken > 0));
+        assert!(!s.mixing && s.now_playing.as_ref().is_some_and(|t| t.uri == URI));
     }
 
     #[test]
