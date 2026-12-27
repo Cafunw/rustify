@@ -68,7 +68,7 @@ fn follow(skin: Skin, now: f32, to: f32, dt: f32) -> f32 {
 }
 /// The levels at `ms` of a song that is `length` long, from what Spotify drew of its sound. As with the sound
 /// itself, every part is measured by the loudest of it in the last seconds.
-fn drawn(wave: &[[u8; 3]], ms: u64, length: u64) -> Option<[f32; BANDS]> {
+pub fn drawn(wave: &[[u8; 3]], ms: u64, length: u64) -> Option<[f32; BANDS]> {
     if wave.is_empty() || length == 0 {
         return None;
     }

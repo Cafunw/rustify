@@ -236,7 +236,7 @@ impl Desk {
         // Large and on the left, everything but the line that is sung faint.
         let music = big && css::apple();
         // Black text needs a cover that is bright enough, and the big player is dark at the bottom.
-        let dark = self.v.expanded || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
+        let dark = self.v.expanded || self.v.visual.open || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
         let size = if flat {
             (laid_width * 0.034).clamp(24., 48.)
         } else if music {

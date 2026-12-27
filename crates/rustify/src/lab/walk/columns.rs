@@ -388,7 +388,7 @@ async fn the_playing_song_is_shown_in_its_list() {
 
 /// Twenty seconds with a drum twice a second, a hiss between two of them, a soft voice, and nothing at all in the
 /// tenth to the fourteenth. The second song of `album` is made of it.
-async fn play_drums(w: &mut Walk, album: &str) -> Route {
+pub(super) async fn play_drums(w: &mut Walk, album: &str) -> Route {
     let uri = "spotify:local:drums";
     let path = local_files::registry_path().with_file_name("drums.wav");
     let (rate, len) = (44_100u32, 44_100 * 20u32);
@@ -427,7 +427,7 @@ async fn play_drums(w: &mut Walk, album: &str) -> Route {
 }
 /// Frames of `at` as long after each other as on a screen, for what follows the real sound. Says how many differ
 /// from the one before.
-async fn live_strip(w: &mut Walk, name: &str, at: Rect, count: usize) -> usize {
+pub(super) async fn live_strip(w: &mut Walk, name: &str, at: Rect, count: usize) -> usize {
     let (x, y, wide, tall) = (at.left() as u32, at.top() as u32, at.width() as u32, at.height() as u32);
     let mut all = Vec::new();
     for _ in 0..count {
