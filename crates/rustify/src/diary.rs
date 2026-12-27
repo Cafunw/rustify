@@ -17,13 +17,13 @@ const PRIVACY: &str = "https://www.spotify.com/account/privacy/";
 #[derive(Default)]
 pub struct Diary {
     /// Something is read or written.
-    busy: bool,
+    pub busy: bool,
     /// Spotify is asked for more about the songs, or it has told all it knows.
     asks: Option<tokio::task::JoinHandle<()>>,
     known: bool,
     /// How many plays came from Spotify, and the days of the first and the last one.
     there: Option<(u64, i64, i64)>,
-    saved: Option<PathBuf>,
+    pub saved: Option<PathBuf>,
     /// What was left of files that were removed is gone.
     tidy: bool,
 }

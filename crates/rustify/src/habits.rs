@@ -1,7 +1,6 @@
 //! When the listener hears music and how it sounds, as cards on the page with the listening stats. And on the page of a
 //! song what the listener has had with it so far.
 use super::*;
-use rust_glass::animation::Spring;
 use rust_glass::geometry::lerp;
 use stats::{arrives, card, iso, played, Shown};
 use std::sync::mpsc;
@@ -298,12 +297,4 @@ impl Desk {
         let says = self.v.stats.says.take();
         self.stats_bubble(ui.ctx, says)
     }
-}
-/// A number that begins at `from` whenever `key` is another one, and runs to `to`.
-pub fn runs(ctx: &mut Context, id: Id, key: u64, from: f32, to: f32, tuning: Tuning) -> f32 {
-    if ctx.get::<u64>(id.with("key")) != key {
-        ctx.set(id.with("key"), key);
-        ctx.set(id, Spring::new(from))
-    }
-    ctx.animate(id, to, tuning)
 }

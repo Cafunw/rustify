@@ -672,7 +672,7 @@ impl Desk {
         let part = ((now as f64 / was as f64 - 1.) * 100.).round() as i64;
         let id = Id::new(("stats-more", key));
         let part = ui.ctx.animate(id, part as f32, Tuning::new(0.5, 1.)).round() as i64;
-        let words = if part.abs() >= 1000 { format!("{}×", i18n::format_count((now as f64 / was as f64).round() as u64)) } else { format!("{} %", part.abs()) };
+        let words = if part.abs() >= 1000 { format!("{}×", i18n::format_count((now as f64 / was as f64).round() as u64)) } else { tf("{count}%", &[("count", &part.abs().to_string())]) };
         let c = if part > 0 { accent_color() } else { MUTED };
         if part != 0 {
             ui.painter().icon(vec2(a.left() + size * 0.42, a.center().y), size * 0.86, if part > 0 { Icon::ArrowUp } else { Icon::ArrowDown }, c)

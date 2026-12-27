@@ -85,6 +85,17 @@ impl Desk {
         let data = self.v.stats.recap.data.clone();
         let mut next = self.recap_head(ui, span, (first, year), data.as_deref());
         ui.space(14.);
+        let there = data.as_ref().filter(|r| r.now.plays > 0);
+        // Goals are for the year that runs.
+        let runs = there.is_some_and(|r| r.runs && r.span.month.is_none());
+        if let Some(r) = there {
+            self.recap_buttons(ui, r, runs && !self.has_goals(), today);
+            ui.space(16.)
+        }
+        if let Some(r) = there.filter(|_| runs && self.has_goals()) {
+            self.goals_card(ui, &r.now, today);
+            ui.space(12.)
+        }
         match &data {
             None => {
                 let a = row(ui, 260.);
@@ -107,6 +118,30 @@ impl Desk {
         if let Some(next) = next {
             self.v.stats.recap.span = Some(next);
             ui.ctx.request_repaint()
+        }
+    }
+    /// What can be done with it: seeing it as a show, keeping it as a picture, and setting goals.
+    fn recap_buttons(&mut self, ui: &mut Ui, r: &Arc<Recap>, goals: bool, today: i64) {
+        let mut all = vec![(tr("Watch recap"), Icon::Play), (tr("Save as picture"), Icon::Download)];
+        if goals {
+            all.push((tr("Set goals"), Icon::Plus))
+        }
+        let widths: Vec<f32> = all.iter().map(|b| button_width(ui, b.0, 14., 51., 96.)).collect();
+        let at = flow(&widths, 8., ui.available_width());
+        let a = row(ui, 36. + 44. * at.last().map_or(0, |p| p.1) as f32);
+        for (n, (label, i)) in all.into_iter().enumerate() {
+            let b = sub(a, at[n].0, at[n].1 as f32 * 44., widths[n], 36.);
+            if n == 1 && self.v.diary.busy {
+                sized_spinner(ui, b.center(), 0.8, 8.);
+                continue;
+            }
+            if pill(ui, label, b, label, Some(i), n == 0) {
+                match n {
+                    0 => self.open_reel(ui.ctx, r.clone()),
+                    1 => self.keep_recap(ui.ctx, r.clone()),
+                    _ => self.open_goals(ui.ctx, &r.now, today),
+                }
+            }
         }
     }
     /// The year with a way to those around it, and the months in which something was heard. Returns what was chosen.

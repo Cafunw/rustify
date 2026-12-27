@@ -727,6 +727,7 @@ impl Desk {
         let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
         self.v.menu = None;
         self.v.cover_view = None;
+        self.v.reel = None;
         self.v.visual.open = false;
         self.v.selecting = false;
         self.v.selected_tracks.clear();

@@ -16,6 +16,7 @@ pub enum What {
     Clean(clean::Clean),
     /// What was listened to, as files.
     Diary,
+    Goals(goals::Open),
     Stars(stars::Open),
     Focus(focus::Open),
     Smart(Box<smart::Open>),
@@ -28,6 +29,7 @@ impl What {
             What::Versions(v) => v.head(deep),
             What::Clean(c) => c.head(),
             What::Diary => diary::head(),
+            What::Goals(o) => o.head(),
             What::Stars(o) => o.head(),
             What::Focus(o) => o.head(deep),
             What::Smart(o) => o.head(deep),
@@ -187,6 +189,10 @@ impl Desk {
             What::Clean(c) => self.clean(ui, c),
             What::Diary => {
                 self.diary(ui);
+                false
+            }
+            What::Goals(o) => {
+                self.goals_sheet(ui, o);
                 false
             }
             What::Stars(o) => {

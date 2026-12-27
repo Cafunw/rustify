@@ -42,6 +42,192 @@ fn there(w: &Walk, label: &str) -> bool {
     w.host.ctx.access_nodes().iter().any(|n| n.label == label)
 }
 
+/// A new folder with the history of three years in it, and where the plays of this computer would be.
+async fn years(w: &mut Walk, dir: &std::path::Path) -> std::path::PathBuf {
+    let tracks: Vec<Track> = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+        Some(Page::List(l)) => l.tracks.clone(),
+        _ => panic!("no list"),
+    };
+    _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let (file, export) = (dir.join("listening.jsonl"), dir.join("Streaming_History_Audio_2023-2026_0.json"));
+    spotify_file(&export, &tracks, stats::day_of(session::now_ms() / 1000));
+    w.desk().v.meter.file = Some(file.clone());
+    w.go(Route::Stats).await;
+    w.desk().add_history(vec![export.to_string_lossy().into_owned()]);
+    rests(w).await;
+    file
+}
+/// The names of the pictures of a recap that are there to be pressed.
+fn lines(w: &Walk) -> Vec<String> {
+    let top = |n: &&rust_glass::accessibility::Node| n.rect.height() == 32. && n.rect.top() < 50. && !["Pause", "Continue", "Close"].contains(&n.label.as_str());
+    w.host.ctx.access_nodes().iter().filter(top).map(|n| n.label.clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_year_is_told_in_pictures() {
+    let dir = std::env::temp_dir().join(format!("rustify-year-{}", std::process::id()));
+    for (skin, tag) in skins() {
+        let shot = |s: &str| format!("recap-{tag}-{s}");
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let file = years(&mut w, &dir).await;
+        w.click("Recap");
+        w.frames(4);
+        w.save(&shot("0-comes"));
+        rests(&mut w).await;
+        w.save(&shot("1-year"));
+        w.scroll_to("Top songs", 130.).await;
+        w.save(&shot("2-lists"));
+        w.scroll_up().await;
+
+        // A year without goals offers to set some. The first one is where the year leads.
+        w.click("Set goals");
+        rests(&mut w).await;
+        w.save(&shot("3-goals"));
+        for name in ["Hours", "Songs", "Artists", "Albums"] {
+            w.click(&format!("Higher goal: {name}"));
+            w.frames(20)
+        }
+        while w.desk().extra.goals[3] > 0 {
+            w.click("Lower goal: Albums");
+            w.frames(4)
+        }
+        w.click("Higher goal: Hours");
+        w.frames(40);
+        w.save(&shot("3-set"));
+        let goals = w.desk().extra.goals;
+        assert!(goals[0] > 0 && goals[1] > 0 && goals[2] > 0 && goals[3] == 0, "{tag}: {goals:?}");
+        w.tap(Key::Escape);
+        rests(&mut w).await;
+        w.save(&shot("4-goals"));
+        assert!(there(&w, "Change goals") && w.find("Set goals").is_none(), "{tag}");
+
+        // Another year, and a month of it.
+        w.click("Year before");
+        rests(&mut w).await;
+        w.save(&shot("5-before"));
+        assert!(w.find("Change goals").is_none(), "{tag}: goals are for the year that runs");
+        w.click("Mar");
+        rests(&mut w).await;
+        w.save(&shot("6-month"));
+        w.desk().v.meter.file = None;
+
+        // In a small window everything has its place too.
+        let mut w = Walk::new(SMALL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().v.meter.file = Some(file.clone());
+        w.desk().extra.goals = goals;
+        w.go(Route::Stats).await;
+        rests(&mut w).await;
+        w.click("Recap");
+        rests(&mut w).await;
+        w.save(&shot("small-0"));
+        w.scroll_to("Watch recap", 130.).await;
+        w.save(&shot("small-1"));
+        w.click("Watch recap");
+        for _ in 0..3 {
+            w.tap(Key::Right);
+            w.frames(20)
+        }
+        w.wait().await;
+        w.frames(100);
+        w.save(&shot("small-2"));
+        w.desk().v.meter.file = None
+    }
+    _ = std::fs::remove_dir_all(&dir);
+    css::set_skin(Skin::Glass);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_pictures_of_a_year_go_by() {
+    let dir = std::env::temp_dir().join(format!("rustify-reel-{}", std::process::id()));
+    for (skin, tag) in skins() {
+        let shot = |s: &str| format!("recap-{tag}-{s}");
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        years(&mut w, &dir).await;
+        w.click("Recap");
+        rests(&mut w).await;
+        w.click("Year before");
+        rests(&mut w).await;
+        w.click("Mar");
+        rests(&mut w).await;
+        w.click("Watch recap");
+        w.frames(110);
+        w.save(&shot("6-opens"));
+        w.tap(Key::Escape);
+        w.frames(40);
+        // Whoever was heard for the first time in a year has a picture of their own.
+        w.click("Year before");
+        rests(&mut w).await;
+        w.click("Watch recap");
+        w.frames(10);
+        w.click("New to you");
+        w.wait().await;
+        w.frames(100);
+        w.save(&shot("6-found"));
+        w.tap(Key::Escape);
+        w.frames(40);
+        w.click("Year after");
+        rests(&mut w).await;
+        w.click("Year after");
+        rests(&mut w).await;
+
+        // The pictures go by on their own, and wait when they are told to.
+        w.click("Watch recap");
+        w.frames(8);
+        w.save(&shot("a-opens"));
+        rests(&mut w).await;
+        w.tap(Key::Space);
+        w.frames(90);
+        w.save(&shot("a-0"));
+        let all = lines(&w);
+        assert!(all.len() >= 8, "{tag}: {all:?}");
+        for n in 1..all.len() {
+            w.tap(Key::Right);
+            if n == 2 {
+                w.frames(9);
+                w.save(&shot("a-turns"))
+            }
+            w.wait().await;
+            w.frames(90);
+            w.save(&shot(&format!("a-{n}")))
+        }
+        w.save(&shot("a-last"));
+        assert!(w.find("Next").is_none() || !w.host.ctx.wants_repaint(), "{tag}: the last one stays");
+        // One of them as a file.
+        w.desk().save_shown(dir.clone());
+        for _ in 0..100 {
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if w.desk().v.diary.saved.is_some() {
+                break;
+            }
+        }
+        w.frames(30);
+        w.save(&shot("b-saved"));
+        let card = w.desk().v.diary.saved.clone().expect("a picture");
+        let img = image::open(&card).expect("a PNG");
+        assert_eq!((img.width(), img.height()), (1080, 1350), "{tag}");
+        std::fs::copy(&card, w.out.join(shot("b-card") + ".png")).unwrap();
+        w.tap(Key::Left);
+        w.frames(5);
+        w.tap(Key::Escape);
+        w.frames(40);
+        assert!(w.desk().v.reel.is_none(), "{tag}");
+        // Alone they go on.
+        w.click("Watch recap");
+        w.frames(60 * 7);
+        assert_eq!(w.desk().v.reel.as_ref().map(|r| r.at), Some(1), "{tag}");
+        assert!(w.desk().v.reel.is_some(), "{tag}");
+        w.save(&shot("c-alone"));
+        w.desk().v.meter.file = None
+    }
+    _ = std::fs::remove_dir_all(&dir);
+    css::set_skin(Skin::Glass);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn the_years_before_come_from_a_file() {
