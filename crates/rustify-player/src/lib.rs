@@ -2771,7 +2771,7 @@ impl Engine {
         // Level DJ narration before master volume, outside music EQ/effects.
         level_narration(&mut audio.samples);
         let output = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels,
-            self.output.as_deref(), Arc::new(EqShared::new()), self.state.volume, &stream_title(&track));
+            self.output.as_deref(), Arc::new(self.eq.for_speech()), self.state.volume, &stream_title(&track));
         let source = Source { codec: "", rate: audio.sample_rate, channels: audio.channels as u32, ..Default::default() };
         self.start_output(output, track.duration_ms, format, source);
     }
