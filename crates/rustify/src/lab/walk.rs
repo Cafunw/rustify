@@ -9574,20 +9574,29 @@ async fn apple_theme_page() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn the_mark_runs_between_filters() {
-    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify), ("am", Skin::Apple)] {
         let mut w = Walk::playing(NORMAL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.appearance = Appearance::Dark;
         w.go(Route::Search("vera".into())).await;
-        // Where the mark is, by the color that only it has in the line.
+        // The library beside the page has filters with the same names.
+        let edge = w.margin().x - 14.;
+        let filter = |w: &Walk, name: &str| {
+            let all = w.host.ctx.access_nodes().iter().filter(|x| x.label == name && x.role != Role::Heading && x.rect.left() > edge).map(|x| x.rect);
+            all.min_by(|a, b| a.top().total_cmp(&b.top())).expect("a filter")
+        };
+        // Where the mark is, by the color that only it has in the line: that of a main button in this look.
+        let main = main_button(&css::active(), false)[0];
+        let main = [main.r, main.g, main.b].map(|c| (c * 255.) as i32);
         let mark = |w: &Walk, y: f32| {
             let (px, wide) = (w.host.pixels(), w.size.0 as usize);
             let line = &px[(y as usize - 12) * wide * 4..][..wide * 4];
-            let blue: Vec<usize> = (0..wide).filter(|x| line[x * 4 + 2] > 200 && line[x * 4] < 90).collect();
-            (blue.first().copied().unwrap_or(0) as f32, blue.last().copied().unwrap_or(0) as f32)
+            let own: Vec<usize> = (edge as usize..wide).filter(|x| (0..3).all(|c| (line[x * 4 + c] as i32 - main[c]).abs() < 40)).collect();
+            (own.first().copied().unwrap_or(0) as f32, own.last().copied().unwrap_or(0) as f32)
         };
-        let mut before = w.node("All").expect("a filter").rect;
+        let mut before = filter(&w, "All");
         for (n, name) in ["Albums", "Tracks", "Playlists", "Tracks"].iter().enumerate() {
-            let a = w.node(name).expect("a filter").rect;
+            let a = filter(&w, name);
             w.at(a.center());
             w.frames(8);
             w.events(&[E::PointerDown]);
@@ -9596,19 +9605,21 @@ async fn the_mark_runs_between_filters() {
             for f in 0..8 {
                 w.save(&format!("filter-{tag}-{n}-{f}"));
                 w.frames(2);
-                if tag == "glass" && f == 1 {
+                if f == 1 {
                     let (l, r) = mark(&w, a.center().y);
                     let mid = (l + r) * 0.5;
-                    assert!((mid - before.center().x) * (mid - a.center().x) < 0., "{name}: it is on its way, {l} {r}");
+                    assert!((mid - before.center().x) * (mid - a.center().x) < 0., "{tag}, {name}: it is on its way, {l} {r}");
                 }
             }
             w.wait().await;
             w.save(&format!("filter-{tag}-{n}-end"));
-            if tag == "glass" {
-                let (l, r) = mark(&w, a.center().y);
-                assert!(l > a.left() - 4. && r < a.right() + 4. && r - l > a.width() * 0.6, "{name}: it has arrived, {l} {r} in {a:?}");
-            }
+            let (l, r) = mark(&w, a.center().y);
+            assert!(l > a.left() - 4. && r < a.right() + 4. && r - l > a.width() * 0.6, "{tag}, {name}: it has arrived, {l} {r} in {a:?}");
             before = a;
+        }
+        if skin == Skin::Apple {
+            // Its home page has no filters.
+            continue;
         }
         w.go(Route::home()).await;
         for (n, name) in ["Audiobooks", "Podcasts", "All"].iter().enumerate() {
@@ -9671,17 +9682,22 @@ async fn partial_frames_match_full_ones() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn select_fields_flow_back() {
-    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp")] {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp"), (Skin::Apple, "am")] {
         let mut w = Walk::playing(NORMAL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.appearance = Appearance::Dark;
         w.go(Route::Settings).await;
-        let fields = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::ComboBox).map(|n| n.rect).collect::<Vec<_>>();
-        // Below the language is the quality of the stream.
-        let at = w.page().left() + 2.;
-        w.at(vec2(at, 200.));
-        w.events(&[E::Scroll(vec2(0., -300.))]);
+        // The quality of the stream, wherever the page has it, with room for its choices below. That of downloads
+        // comes later.
+        let quality = |w: &Walk| {
+            let all = w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::ComboBox && n.label == "Automatic").map(|n| n.rect);
+            all.min_by(|a, b| a.top().total_cmp(&b.top())).expect("a field")
+        };
+        w.at(w.margin());
+        w.events(&[E::Scroll(vec2(0., 200. - quality(&w).top()))]);
         w.wait().await;
-        let field = fields(&w)[1];
+        let field = quality(&w);
+        assert!((field.top() - 200.).abs() < 2., "{tag}: {field:?}");
         w.press(field.center());
         for n in 0..10 {
             w.save(&format!("field-{tag}-open-{n}"));
