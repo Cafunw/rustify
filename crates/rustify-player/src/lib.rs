@@ -3951,9 +3951,11 @@ mod blends {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(player.snapshot().position_ms, from, "it waits for the speaker");
         CLOCK.hold(false);
-        CLOCK.differs(1000);
-        let state = until(&player, "the place of the speaker", |s| s.position_ms > from + 1000);
-        assert!(title(&state) == "a" && state.position_ms < from + 1900, "{}", state.position_ms);
+        // On a busy computer the song may be far along by now, and it is short.
+        let far = 3000u64.saturating_sub(from).min(2000) / 2;
+        CLOCK.differs(far as i64);
+        let state = until(&player, "the place of the speaker", |s| title(s) != "a" || s.position_ms > from + far);
+        assert!(title(&state) == "a" && state.position_ms < from + far + 900, "{from}, {far}, {}", state.position_ms);
         // A song of Spotify cannot follow, and the queue goes past it.
         let song = |uri: &str| Track { uri: uri.into(), title: uri.into(), playable: true, duration_ms: 3000, ..Default::default() };
         player.play_next(song("spotify:track:x"));
