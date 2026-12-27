@@ -350,3 +350,106 @@ async fn the_years_before_come_from_a_file() {
     _ = std::fs::remove_dir_all(&dir);
     css::set_skin(Skin::Glass);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_has_a_map() {
+    let all = lab::fixture::all_tracks();
+    for (skin, tag) in skins() {
+        let shot = |s: &str| format!("recap-{tag}-map-{s}");
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        // The way there is the window with the credits.
+        w.app.0.open_credits(&mut w.host.ctx, all[8].clone());
+        rests(&mut w).await;
+        w.save(&shot("0-credits"));
+        w.click("Song map");
+        w.frames(7);
+        w.save(&shot("1-comes"));
+        rests(&mut w).await;
+        w.save(&shot("2-people"));
+        assert!(there(&w, "Related songs") && w.desk().v.credits.is_none(), "{tag}");
+        w.click("Look for related songs");
+        w.frames(10);
+        w.save(&shot("3-asks"));
+        rests(&mut w).await;
+        rests(&mut w).await;
+        w.save(&shot("4-songs"));
+        assert!(there(&w, "Samples") && there(&w, "Covers") && !there(&w, "Related songs"), "{tag}");
+        // The list of covers opens in full, and closes again.
+        let covers = "Covers: Show all 9";
+        w.scroll_to("Covers", 200.).await;
+        w.click(covers);
+        w.frames(5);
+        w.save(&shot("5-opens"));
+        rests(&mut w).await;
+        w.save(&shot("6-all"));
+        w.scroll_to("Covers: Show less", 500.).await;
+        w.click("Covers: Show less");
+        rests(&mut w).await;
+        assert!(w.node(covers).is_some(), "{tag}");
+        // A cover of a line plays the song from there, and the map stays.
+        w.scroll_up().await;
+        w.click(&format!("Play {}", all[4].title));
+        rests(&mut w).await;
+        w.save(&shot("7-plays"));
+        assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.uri.clone()), Some(all[4].uri.clone()), "{tag}");
+        assert!(w.desk().v.sheet.is_some(), "{tag}");
+        // The line itself leads to the song. Seen again, the map has everything at once.
+        w.click(&format!("{}, {}, 1974", all[4].title, all[4].artist_names));
+        rests(&mut w).await;
+        assert!(w.desk().v.sheet.is_none() && w.desk().route.uri() == all[4].uri, "{tag}: {:?}", w.desk().route);
+        w.app.0.open_credits(&mut w.host.ctx, all[8].clone());
+        w.wait().await;
+        w.click("Song map");
+        rests(&mut w).await;
+        assert!(there(&w, "Samples") && !there(&w, "Related songs"), "{tag}");
+        // One that is not on Spotify is searched for.
+        w.click("Platform Nine at Night, The Lost Property Office, 1968");
+        rests(&mut w).await;
+        assert!(matches!(&w.desk().route, Route::Search(q) if q.starts_with("Platform Nine")), "{tag}");
+        if skin == Skin::Apple {
+            w.desk().extra.appearance = Appearance::Light;
+            w.go(Route::home()).await;
+            w.app.0.open_credits(&mut w.host.ctx, all[8].clone());
+            w.wait().await;
+            w.click("Song map");
+            rests(&mut w).await;
+            w.save(&shot("7-light"));
+            w.tap(Key::Escape);
+            w.frames(40);
+            w.desk().extra.appearance = Appearance::Dark
+        }
+        // Without an answer it can be asked again, and there may be nothing to tell.
+        for (song, says, name) in [(&all[2], "Retry", "8-no-answer"), (&all[1], "Related songs", "9-nothing")] {
+            w.app.0.open_credits(&mut w.host.ctx, song.clone());
+            w.wait().await;
+            w.click("Song map");
+            rests(&mut w).await;
+            w.click("Look for related songs");
+            rests(&mut w).await;
+            rests(&mut w).await;
+            w.save(&shot(name));
+            assert!(there(&w, says) && w.find("Look for related songs").is_none(), "{tag}: {name}");
+            w.tap(Key::Escape);
+            w.frames(40)
+        }
+
+        // Below each other where the window is small.
+        let mut w = Walk::new(SMALL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        w.app.0.open_credits(&mut w.host.ctx, all[8].clone());
+        rests(&mut w).await;
+        w.save(&shot("small-0"));
+        w.click("Song map");
+        rests(&mut w).await;
+        w.save(&shot("small-1"));
+        w.scroll_to("Look for related songs", 200.).await;
+        w.click("Look for related songs");
+        rests(&mut w).await;
+        rests(&mut w).await;
+        w.scroll_to("Samples", 130.).await;
+        w.save(&shot("small-2"))
+    }
+    css::set_skin(Skin::Glass);
+}

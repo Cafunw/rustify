@@ -1365,6 +1365,8 @@ pub struct View {
     pub sleep: Option<SleepTimer>,
     pub credits: Option<credits::Modal>,
     pub cover_view: Option<cover_view::CoverView>,
+    /// The relatives of songs that were asked for, and where their encyclopedia has them.
+    pub origins: HashMap<String, origins::Known>,
     /// The recap that runs.
     pub reel: Option<reel::Reel>,
     pub logout: bool,

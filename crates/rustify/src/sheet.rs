@@ -17,12 +17,17 @@ pub enum What {
     /// What was listened to, as files.
     Diary,
     Goals(goals::Open),
+    Origins(Box<origins::Map>),
     Stars(stars::Open),
     Focus(focus::Open),
     Smart(Box<smart::Open>),
     Arrange(arrange::Arrange),
 }
 impl What {
+    /// The width that it has where the window is wide enough.
+    fn wide(&self) -> f32 {
+        if matches!(self, What::Origins(_)) { origins::WIDE } else { 560. }
+    }
     /// What stands above it: a title, what it is about, and how tall the window is.
     fn head(&self, deep: bool) -> (String, String, f32) {
         match self {
@@ -30,6 +35,7 @@ impl What {
             What::Clean(c) => c.head(),
             What::Diary => diary::head(),
             What::Goals(o) => o.head(),
+            What::Origins(m) => m.head(),
             What::Stars(o) => o.head(),
             What::Focus(o) => o.head(deep),
             What::Smart(o) => o.head(deep),
@@ -122,7 +128,7 @@ impl Desk {
         let (title, about, tall) = s.what.head(s.deep);
         let id = Id::new(("sheet", s.opened.to_bits()));
         let tall = ctx.animate(id.with("tall"), tall.min(screen.height() - 40.), turn());
-        let area = Rect::from_center_size(screen.center(), vec2((screen.width() - 40.).min(560.), tall));
+        let area = Rect::from_center_size(screen.center(), vec2((screen.width() - 40.).min(s.what.wide()), tall));
         let block = ctx.layer(Id::new("sheet-scrim"), Order::Modal);
         ctx.interact(Id::new("sheet-block"), screen, screen, block, Sense::Click);
         let mut p = ctx.painter(block, screen);
@@ -191,6 +197,7 @@ impl Desk {
                 self.diary(ui);
                 false
             }
+            What::Origins(m) => self.origins(ui, m),
             What::Goals(o) => {
                 self.goals_sheet(ui, o);
                 false

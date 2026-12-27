@@ -51,6 +51,7 @@ pub enum Event {
     Tags(HashMap<String, Vec<String>>),
     /// What was played before this app counted it.
     Past(history::News),
+    Origins(origins::News),
     Suggestions(rustify_core::catalog::Suggestions),
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),

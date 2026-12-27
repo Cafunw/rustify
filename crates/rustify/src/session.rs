@@ -2451,10 +2451,14 @@ impl Desk {
                         ctx.request_repaint()
                     }
                 }
+                Event::Origins(news) => self.origins_news(ctx, news),
                 Event::Credits(uri, result) => {
                     if self.v.side_credits.0 == uri {
                         self.v.side_credits.1 = result.as_ref().ok().cloned();
                         ctx.request_repaint()
+                    }
+                    if let Ok(data) = &result {
+                        self.origins_credits(&uri, data)
                     }
                     if let Some(m) = self.v.credits.as_mut().filter(|m| m.track.uri == uri) {
                         match result {
