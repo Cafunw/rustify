@@ -56,7 +56,7 @@ impl Desk {
             self.extra.exclusive_outputs.remove(&output);
         }
         self.v.refused = None;
-        self.player.send(PlayerCommand::SetOutput(self.extra.output_id()));
+        self.send_output();
         self.save()
     }
     /// What the output gets while it is ours alone.

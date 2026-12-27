@@ -1353,6 +1353,16 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
     r.clicked()
 }
 
+/// One of several of those that can be on at the same time.
+pub fn chip_switch(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, on: bool) -> bool {
+    let id = ui.make_id(&key);
+    let pressed = chip(ui, key, a, s, 13.5, on);
+    if let Some(n) = ui.ctx.access_edit(id) {
+        n.toggled(on);
+    }
+    pressed
+}
+
 /// How a line of choices looks.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Choices {

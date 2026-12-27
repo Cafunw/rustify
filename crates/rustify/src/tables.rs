@@ -288,7 +288,8 @@ impl Desk {
             for i in self.library() {
                 match i.kind {
                     LibraryKind::Playlist if i.uri.starts_with("spotify:playlist:") => work.lists.push(list(&i.uri, &i.name)),
-                    LibraryKind::Album => work.albums.push(i.clone()),
+                    // One that is not out yet has no songs to write down.
+                    LibraryKind::Album if !rustify_core::prerelease::is_uri(&i.uri) => work.albums.push(i.clone()),
                     _ => {}
                 }
             }

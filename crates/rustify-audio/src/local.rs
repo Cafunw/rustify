@@ -389,6 +389,11 @@ impl StreamDecoder {
             .map_or(&[], |buf| &buf.samples()[self.skip..])
     }
 
+    /// Leaves out so many frames of what is decoded.
+    pub(crate) fn pass(&mut self, frames: usize) {
+        self.skip += (frames * self.channels).min(self.samples().len())
+    }
+
     pub(crate) fn seek(&mut self, frame: u64) -> Result<bool, String> {
         guarded(|| self.seek_frame(frame))
     }

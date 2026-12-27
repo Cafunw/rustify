@@ -72,19 +72,24 @@ fn steady(rows: &[usize]) -> Vec<bool> {
     }
     stays
 }
+/// The row of `l` that each of the songs `want` has there, and the rows that none of them has.
+fn kept_rows(l: &PlaylistPage, want: &[Track]) -> (Vec<Option<usize>>, Vec<usize>) {
+    let mut free: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
+    for (i, t) in l.tracks.iter().enumerate() {
+        free.entry(&t.uri).or_default().push_back(i)
+    }
+    let kept = want.iter().map(|t| free.get_mut(t.uri.as_str())?.pop_front()).collect();
+    let mut goes: Vec<usize> = free.into_values().flatten().collect();
+    goes.sort_unstable();
+    (kept, goes)
+}
 /// What has to be done so that the list `l` has the songs `want` and no others, in this order. Rows whose song stays are
 /// kept, so that they do not lose the day they were added. Nothing if the rows have no ids.
 pub fn steps_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
     if l.uids.len() != l.tracks.len() || l.uids.iter().any(String::is_empty) {
         return Vec::new();
     }
-    let mut free: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
-    for (i, t) in l.tracks.iter().enumerate() {
-        free.entry(&t.uri).or_default().push_back(i)
-    }
-    let kept: Vec<Option<usize>> = want.iter().map(|t| free.get_mut(t.uri.as_str())?.pop_front()).collect();
-    let mut goes: Vec<usize> = free.into_values().flatten().collect();
-    goes.sort_unstable();
+    let (kept, goes) = kept_rows(l, want);
     let mut steps = Vec::new();
     if !goes.is_empty() {
         steps.push(Step::Remove(goes.into_iter().map(|i| l.uids[i].clone()).collect()))
@@ -129,8 +134,58 @@ pub fn steps_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
     }
     steps
 }
+/// How many songs a playlist moves in one request.
+const MOVES_AT_ONCE: usize = 100;
+/// Brings rows that lie in the order `rows` shall have, but by their numbers, to that order by putting some of them behind
+/// all others again and again, like cards that are sorted by one digit after the other. In a long list that is mixed up as
+/// a whole that takes far fewer requests than putting each row in its place. Nothing for a list where it does not.
+fn deals(rows: &[usize], most: usize) -> Vec<Vec<usize>> {
+    let n = rows.len();
+    let mut now: Vec<usize> = (0..n).collect();
+    now.sort_by_key(|i| rows[*i]);
+    // From here on a row is its place in the new order.
+    let plan = |base: usize| {
+        let (mut now, mut unit, mut out) = (now.clone(), 1, Vec::new());
+        while unit < n {
+            let mut digits = vec![Vec::new(); base];
+            now.iter().for_each(|i| digits[i / unit % base].push(*i));
+            now = digits.concat();
+            out.extend(digits.into_iter().skip(1).filter(|d| !d.is_empty()));
+            unit *= base
+        }
+        out
+    };
+    let requests = |d: &[Vec<usize>]| d.iter().map(|d| d.len().div_ceil(MOVES_AT_ONCE)).sum::<usize>();
+    let bases = 2..=((n as f32).sqrt() as usize + 1);
+    let best = bases.map(plan).min_by_key(|d| requests(d)).filter(|d| requests(d) < most);
+    best.unwrap_or_default().into_iter().map(|d| d.into_iter().map(|i| rows[i]).collect()).collect()
+}
+/// The same as [`steps_to`] in as few requests as that can be done.
+pub fn sent_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
+    let steps = steps_to(l, want);
+    let moves = steps.iter().filter(|s| matches!(s, Step::Move(..))).count();
+    if moves < 5 {
+        return steps;
+    }
+    let rows = kept_rows(l, want).0.into_iter().flatten().collect::<Vec<_>>();
+    let deals = deals(&rows, moves);
+    if deals.is_empty() {
+        return steps;
+    }
+    let (mut out, mut last): (Vec<Step>, Vec<Step>) = steps.into_iter().filter(|s| !matches!(s, Step::Move(..))).partition(|s| matches!(s, Step::Remove(_)));
+    out.extend(deals.into_iter().map(|d| Step::Move(d.into_iter().map(|i| l.uids[i].clone()).collect(), Position::Bottom)));
+    out.append(&mut last);
+    out
+}
+/// Makes the page look as if that was done, all at once.
+pub fn show_as(l: &mut PlaylistPage, want: &[Track]) {
+    if l.uids.len() == l.tracks.len() && !l.uids.iter().any(String::is_empty) {
+        let kept = kept_rows(l, want).0;
+        (l.uids, l.tracks) = want.iter().zip(kept).map(|(t, row)| row.map_or_else(|| (String::new(), t.clone()), |i| (l.uids[i].clone(), l.tracks[i].clone()))).unzip()
+    }
+}
 /// When a version began, by the clock of this computer.
-fn when(at: u64) -> String {
+pub fn when(at: u64) -> String {
     let local = stats::local(at);
     let now = stats::local(session::now_ms() / 1000);
     let year = |s: u64| session::iso(s * 1000)[..4].to_owned();
@@ -309,8 +364,32 @@ mod tests {
         let want: Vec<Track> = want.chars().map(song).collect();
         let steps = steps_to(l, &want);
         let n = steps.len();
+        // Both ways to say it to Spotify come to the same, and so does the picture of it.
+        let (mut sent, mut shown) = (l.clone(), l.clone());
+        sent_to(l, &want).into_iter().for_each(|s| s.show(&mut sent));
+        show_as(&mut shown, &want);
         steps.into_iter().for_each(|s| s.show(l));
+        assert_eq!((named(&sent), &sent.uids), (named(l), &l.uids));
+        assert_eq!((named(&shown), &shown.uids), (named(l), &l.uids));
         n
+    }
+    #[test]
+    fn a_long_list_that_is_mixed_up_needs_few_requests() {
+        for (n, most) in [(12, 12), (100, 20), (500, 60), (3000, 100)] {
+            let track = |i: usize| Track { uri: format!("song{i}"), ..Default::default() };
+            let mut l = PlaylistPage { tracks: (0..n).map(track).collect(), uids: (0..n).map(|i| i.to_string()).collect(), ..Default::default() };
+            // 7919 is a prime, so each song comes once.
+            let want: Vec<Track> = (0..n).map(|i| track(i * 7919 % n)).collect();
+            let steps = sent_to(&l, &want);
+            let requests: usize = steps.iter().map(|s| if let Step::Move(ids, _) = s { ids.len().div_ceil(MOVES_AT_ONCE) } else { 1 }).sum();
+            println!("{n} songs: {requests} requests instead of {}", steps_to(&l, &want).len());
+            assert!(requests <= most, "{n} songs: {requests}");
+            steps.into_iter().for_each(|s| s.show(&mut l));
+            assert!(l.tracks.iter().map(|t| &t.uri).eq(want.iter().map(|t| &t.uri)), "{n}")
+        }
+        // One song that moves is still one request.
+        let l = list("abcdefghij");
+        assert_eq!(sent_to(&l, &"jabcdefghi".chars().map(song).collect::<Vec<_>>()).len(), 1);
     }
     #[test]
     fn a_list_becomes_what_it_was() {

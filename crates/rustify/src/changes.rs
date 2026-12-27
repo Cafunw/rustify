@@ -287,6 +287,7 @@ impl Change {
             Like(_, false) | Likes(_, false) => tr("Removed from Liked Songs"),
             Save(i, true) if i.kind == LibraryKind::Artist => tr("Following|done"),
             Save(i, false) if i.kind == LibraryKind::Artist => tr("Unfollowed"),
+            Save(i, on) if rustify_core::prerelease::is_uri(&i.uri) => if *on { tr("Pre-saved") } else { tr("Pre-save removed") },
             Save(_, true) => tr("Saved to Your Library"),
             Save(_, false) => tr("Removed from Your Library"),
             Follow(_, true) => tr("Following|done"),
@@ -319,6 +320,7 @@ impl Change {
                     if on { actions::like_tracks(a, part).await? } else { actions::unlike_tracks(a, part).await? }
                 }
             }
+            Save(i, on) if rustify_core::prerelease::is_uri(&i.uri) => rustify_core::prerelease::pre_save(a, &i.uri, on).await?,
             Save(i, on) => match (i.kind, on) {
                 (LibraryKind::Playlist, true) => {
                     actions::add_to_rootlist(a, user, &[i.uri], Root::Top).await?
@@ -368,7 +370,8 @@ impl Change {
                 if l.uids.len() != l.tracks.len() {
                     return Err(SpotifyError::Status { status: 0, body: format!("the rows of {u} have no ids") });
                 }
-                for step in self.steps(&l) {
+                let steps = if let Put(_, ts, _) = &self { versions::sent_to(&l, ts) } else { self.steps(&l) };
+                for step in steps {
                     step.send(a, u).await?
                 }
             }
@@ -459,6 +462,7 @@ impl Change {
                         l.title = n.clone();
                         l.description = d.clone()
                     }
+                    Put(_, ts, _) => versions::show_as(l, ts),
                     _ => self.steps(l).into_iter().for_each(|step| step.show(l)),
                 }
                 l.total_tracks = l.tracks.len() as u64;
@@ -485,7 +489,7 @@ impl Desk {
     /// Takes back the edit with this number, or the last one, or what was played instead of it. One that is still being saved is taken back
     /// when it is.
     pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
-        if self.undo_clear(ctx, number) || self.undo_play(ctx, number) {
+        if self.undo_filter(ctx, number) || self.undo_smart(ctx, number) || self.undo_stars(ctx, number) || self.undo_note(ctx, number) || self.undo_forget(ctx, number) || self.undo_clear(ctx, number) || self.undo_play(ctx, number) {
             return;
         }
         if self.pending.is_some() {
@@ -584,7 +588,6 @@ impl Desk {
         });
     }
     pub fn finish_change(&mut self, ctx: &mut Context, res: Result<Option<String>, &'static str>) {
-        #[cfg_attr(not(feature = "lab"), allow(unused_mut))]
         let Some(mut undo) = self.pending.take() else {
             return;
         };
@@ -593,6 +596,7 @@ impl Desk {
         match res {
             Err(msg) => {
                 self.v.create_add_track = None;
+                self.smart_failed();
                 if let Some((u, value)) = undo.membership {
                     self.v.membership.insert(u, value);
                 }
@@ -617,7 +621,14 @@ impl Desk {
             }
             Ok(new) => {
                 self.keep_edit(ctx, &undo.what);
+                self.keep_coming(&undo.what);
+                // Without its songs a playlist that was just made would be nothing.
+                if self.v.smart.brings() {
+                    undo.back = None
+                }
+                let said = self.smart_saved(&undo.what).unwrap_or_else(|| undo.message.to_owned());
                 self.open_brought(&undo.what);
+                self.prompt_made(&undo.what);
                 self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
                     let n = self.v.undo_number;
@@ -626,9 +637,9 @@ impl Desk {
                         self.v.undos.remove(0);
                     }
                     self.v.undos.push((n, back));
-                    ctx.toast_action(Some(Icon::Check), undo.message, tr("Undo"), n)
-                } else {
-                    ctx.toast(Some(Icon::Check), undo.message)
+                    ctx.toast_action(Some(Icon::Check), said, tr("Undo"), n)
+                } else if !said.is_empty() {
+                    ctx.toast(Some(Icon::Check), said)
                 }
                 if let Some(u) = undo.delete {
                     self.pages.remove(&Route::item(&u));
@@ -638,6 +649,7 @@ impl Desk {
                     }
                 }
                 if let Some(u) = new {
+                    self.smart_born(&u);
                     if let Some(tracks) = self.v.create_add_track.take() {
                         add_after = Some((u, tracks));
                     } else {

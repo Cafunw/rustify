@@ -107,6 +107,7 @@ impl Engine {
         let (Some(track), Some(now), Some(player)) = (&self.pending, &self.state.now_playing, &self.player) else { return false };
         if skims || !self.state.is_playing() || self.state.mixing || self.state.ab_repeat != AbRepeat::Off || self.pending_seek.is_some()
             || track.uri == now.uri || track.narration.is_some() || is_speech(track) || self.preview.is_some() || player.is_lost()
+            || self.jumps_within(player.position_ms(), LONGEST_WAIT + LATE + LEAD)
         {
             return false;
         }

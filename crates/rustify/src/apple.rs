@@ -408,7 +408,7 @@ fn makes_room(route: &Route, page: Option<&Page>) -> Option<bool> {
     match Place::of(route) {
         Some(place) => Some(place == Place::Songs),
         None if *route == Route::Settings => Some(false),
-        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Files(_))),
+        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Coming(_) | Page::Files(_))),
     }
 }
 /// The best match of a search and the songs next to it on a page of this width: how wide the first one is
@@ -758,7 +758,7 @@ pub fn stage_glass(ui: &mut Ui, key: &str, a: Rect, material: Material, seen: f3
     ui.painter().glass(&g)
 }
 /// The white button that plays a page.
-fn capsule(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, i: Icon) -> bool {
+pub fn capsule(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, i: Icon) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let d = press(ui, &r);
     if matches!(i, Icon::Pause) {
@@ -876,7 +876,7 @@ impl Desk {
         }
         if !away {
             // The small sheets with devices are only there until something else is pressed.
-            let stays = matches!(self.v.pane, Pane::Queue | Pane::Details) || self.v.pane == Pane::Lyrics && !self.song_first();
+            let stays = matches!(self.v.pane, Pane::Queue | Pane::Details | Pane::Friends) || self.v.pane == Pane::Lyrics && !self.song_first();
             self.v.pane_back = stays.then_some(self.v.pane);
             if self.extra.side_open != self.v.pane_back {
                 self.extra.side_open = self.v.pane_back;
@@ -1066,6 +1066,7 @@ impl Desk {
             Page::Track(t) => &t.art,
             Page::Show(s, _) => &s.show.art,
             Page::Episode(e) => &e.art,
+            Page::Coming(a) => &a.art,
             _ => return None,
         };
         p.color().or_else(|| self.art.color(art)).map(page_color)
@@ -1208,7 +1209,7 @@ impl Desk {
             ui.ctx.set_negative(was);
         }
         // What is written there is only a trace of each line, as nobody could read it.
-        let small = if c.round && foot.is_none() { String::new() } else { i18n::subtitle(&strip_html(&c.subtitle)).to_string() };
+        let small = if c.round && foot.is_none() { String::new() } else { coming::card_words(&c.uri, &c.subtitle) };
         let (first, second) = if foot.is_some() { (27., 46.) } else { (16., 32.) };
         for (words, y, ink) in [(item_title(&c.uri, &c.title), first, 0.3), (&small, second, 0.18)] {
             let wide = ui.ctx.measure(words, 12.5, Weight::Medium).x.min(cover.width());
@@ -1626,6 +1627,7 @@ impl Desk {
             Some(Page::List(l)) => Some((&l.uri, &l.title, &l.art)),
             Some(Page::Show(s, _)) => Some((&s.show.uri, &s.show.name, &s.show.art)),
             Some(Page::Episode(e)) => Some((&e.uri, &e.name, &e.art)),
+            Some(Page::Coming(a)) => Some((&a.uri, &a.title, &a.art)),
             _ => None,
         };
         // Spotify has previews of the songs for some pages.
@@ -1775,7 +1777,7 @@ impl Desk {
                     let item = LibraryItem { kind: LibraryKind::Playlist, subtitle: l.owner.clone(), ..item };
                     Menu::Whole { item, own: l.owner == "You", tracks: songs(&self.playlist_tracks_ordered(l)) }
                 }
-                Some(Page::Show(..)) => Menu::Details(uri.clone(), name.clone(), false),
+                Some(Page::Show(..) | Page::Coming(_)) => Menu::Details(uri.clone(), name.clone(), false),
                 Some(Page::Episode(e)) => Menu::track(e.as_track(), None),
                 _ => Menu::artist(ArtistRef { uri: uri.clone(), name: name.clone() }),
             };
@@ -1834,6 +1836,10 @@ impl Desk {
             None => find(),
         };
         found.retain(|i| !loved || self.saved(&tracks[*i].uri));
+        if !by.rules.is_empty() {
+            let fits = self.fitting(ctx, &by.rules, tracks);
+            found.retain(|i| fits.has(*i))
+        }
         Some(found)
     }
 
@@ -2121,7 +2127,8 @@ impl Desk {
             if h > 0.01 {
                 let line = rect(x, a.top() + 18., wide, 18.);
                 text(ui, line, &format_ms(past), 13., Weight::Medium, WHITE.fade(h));
-                ui_kit::right(ui, line, &format!("−{}", format_ms(self.audio.duration_ms.saturating_sub(past))), 13., Weight::Medium, WHITE.fade(h))
+                let left = self.left_label(past);
+                ui_kit::right(ui, line, &left, stretch::label_size(&left, 13.), Weight::Medium, WHITE.fade(h))
             }
         }
     }
@@ -2232,6 +2239,7 @@ impl Desk {
             Pane::Details => tr("Song details"),
             Pane::Connect => tr("Devices"),
             Pane::AudioOutput => tr("Audio output"),
+            Pane::Friends => tr("Friend activity"),
             _ => "",
         };
         // The lyrics have the sheet for themselves, as in Music. Their button in the player closes them.
@@ -2249,6 +2257,7 @@ impl Desk {
                 Pane::Details => self.details(ui),
                 Pane::Connect => self.connect_pane(ui),
                 Pane::AudioOutput => self.devices(ui),
+                Pane::Friends => self.friends(ui),
                 _ => match self.audio.now_playing.clone() {
                     Some(t) => self.verse(ui, ui.available(), &t, self.audio.position_ms, false),
                     None => {
@@ -2673,7 +2682,10 @@ impl Desk {
             let duration = self.audio.duration_ms;
             let past = (duration as f32 * now) as u64;
             text(ui, sub(a, 0., 72., 80., 16.), &format_ms(past), 11., Weight::Medium, MUTED);
-            right(ui, sub(a, w - 80., 72., 80., 16.), &format!("−{}", format_ms(duration.saturating_sub(past))), 11., Weight::Medium, MUTED)
+            let line = Rect::from_center_size(vec2(a.center().x, a.top() + 62.), vec2(w, lerp(5., 10., self.v.wave.shown())));
+            let seen = self.stretch_bar(ui, line, line.right());
+            let left = self.left_label(past);
+            right(ui, sub(a, w - 80., 72., 80., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, MUTED.fade(seen))
         }
         let m = vec2(a.center().x, a.top() + 116.);
         let far = (w * 0.5 - 12.).min(176.);
@@ -2819,7 +2831,8 @@ impl Desk {
         let random = count > 1 && !uri.starts_with("spotify:show:");
         let more = !self.more_on_top(uri);
         let mixes = !raw.is_empty() && self.pages.get(&self.route).is_some_and(|p| matches!(&**p, Page::List(_)));
-        let rounds = [random, h.saves.is_some(), h.download.is_some(), more].into_iter().filter(|there| *there).count();
+        let sorts = mixes && h.own && self.mixes(uri);
+        let rounds = [random, h.saves.is_some(), h.download.is_some(), more, sorts].into_iter().filter(|there| *there).count();
         let word = ui.ctx.measure(label, 14.5, Weight::Semibold).x;
         // At the other end, in line with the songs, where it has room for its name.
         let mix_w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
@@ -2873,6 +2886,10 @@ impl Desk {
             }
             x += step
         }
+        self.order_beside(ui, Rect::from_center_size(vec2(x, mid), Vec2::splat(36.)), uri, name, sorts);
+        if sorts {
+            x += step
+        }
         if mixes {
             let on = self.mixes(uri);
             let pressed = if mix_wide {
@@ -2910,6 +2927,10 @@ impl Desk {
                 },
             }
         }
+    }
+    /// How large the cover at the top of a page is.
+    pub fn page_cover(&self, w: f32) -> f32 {
+        self.v.apple.room.at(w, cover_size)
     }
     /// The page of an episode, laid out like that of an album. The podcast under its name leads to its page.
     pub fn episode_apple(&mut self, ui: &mut Ui, e: &podcast::Episode) {
@@ -2993,6 +3014,8 @@ impl Desk {
             self.change(ui.ctx, Change::Save(item, !saved))
         }
         ui.space(11.);
+        self.ai_line(ui, &a.uri);
+        self.coming_card(ui, a);
         let (w, room, gap) = (ui.available_width(), self.v.apple.room, self.look.space);
         let [shut, open] = room.columns(ui.ctx, "records", w, record_columns);
         let [alone, beside] = room.ends(w);
@@ -3537,7 +3560,7 @@ impl Desk {
             // Each disc counts its songs from one.
             let before = discs.partition_point(|at| *at <= i);
             let number = i + 1 - discs[..before].last().copied().unwrap_or(0);
-            let aside = if live { self.row_aside(ui, id, i, slot) } else { 0. };
+            let aside = if live { self.row_aside(ui, id, i, slot, false) } else { 0. };
             let b = sub(area, 0., way.y + disc_room(before) + aside, w, h);
             if !even && !b.intersects(&ui.clip) {
                 continue;
@@ -3557,7 +3580,7 @@ impl Desk {
             }
             let carried = live && self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
             let (tasted, there) = if live { self.taste_row(ui, id, &t.uri, b, 6.) } else { (0., 1.) };
-            ui.opacity = opacity * way.opacity() * there * self.row_there(ui, r.id, carried);
+            ui.opacity = opacity * way.opacity() * there * self.row_there(ui, r.id, carried) * own_files::shown(list.uri, t);
             let menu = matches!(&self.v.menu, Some(Menu::Song(song, _) | Menu::Short(song, _)) if song.uri == t.uri);
             let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);
@@ -3609,7 +3632,9 @@ impl Desk {
             let below = !t.artist_names.is_empty() && (list.art || shown < 0.5 && (!record || t.artist_names != usual));
             // Where the artist has a column the sign of a download stands there alone.
             let kept = self.kept(&t.uri) != offline::Kept::No;
-            let marks = if t.explicit { 18. } else { 0. };
+            let noted = self.note_on(&list, src).is_some();
+            let comes = self.note_comes(ui, id, noted);
+            let marks = if t.explicit { 18. } else { 0. } + 22. * comes.min(1.);
             let wide = ui.ctx.measure(name, 13., Weight::Medium).x.min(title_w - marks);
             let count = t.playcount.map(format_count).filter(|_| plays && !named);
             let lines = if below || kept { 1. } else if count.is_some() { down } else { 0. };
@@ -3617,6 +3642,10 @@ impl Desk {
             text(ui, top, name, 13., Weight::Medium, if t.is_playable() || !record { WHITE } else { FAINT });
             if t.explicit {
                 explicit(ui, top.right(), top.center().y);
+            }
+            if comes > 0.01 {
+                let color = if blue { Color::WHITE } else { MUTED };
+                self.note_mark(ui, id, vec2(top.right() + marks - 22. * comes.min(1.) + 3., top.center().y), comes, &list, src, color);
             }
             let kept = if kept { self.kept_mark(ui, &t.uri, b.left() + lead, mid + 9.5) } else { 0. };
             let (mut on_artist, mut on_name) = (false, false);
@@ -3867,7 +3896,7 @@ impl Desk {
             // All of the card under the pointer, and what is written on it stays bright.
             ui.painter().fill(b, 12., Color::black(0.16 * h));
             let title = clamp(ui, item_title(&c.uri, &c.title), 14., Weight::Semibold, z - 28., 2);
-            let small = i18n::subtitle(&strip_html(&c.subtitle)).to_string();
+            let small = coming::card_words(&c.uri, &c.subtitle);
             let tall = title.size.y + 18.;
             let y = z + (72. - tall) * 0.5;
             let mut x = b.center().x - title.size.x * 0.5;
@@ -4076,14 +4105,16 @@ impl Desk {
         }
         self.want_moods(&l.tracks);
         self.mood_chips(ui);
+        self.filter_strip(ui, &l.tracks);
         let sort = self.playlist_sort_for(&l.uri, true);
         let sorted = match sort.key {
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => Rc::new(self.song_order(&l.tracks, sort)),
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => Rc::new(self.song_order(&l.tracks, sort)),
             _ => remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort)),
         };
         let order = self.in_mood(&l.tracks, sorted.to_vec());
         let order = self.found_in_page(ui.ctx, &l.tracks, Some(&order)).unwrap_or(order);
-        self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, limit: usize::MAX, art: true })
+        self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, limit: usize::MAX, art: true });
+        self.nothing_found(ui, Some(&order), &l.tracks)
     }
     /// The artists in a column of their own, and next to it all of them as a grid, or the records of
     /// the one that is picked with their songs. Both scroll by themselves. `a` is the page without the
