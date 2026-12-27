@@ -12,6 +12,7 @@ pub mod local;
 pub mod loudness;
 mod mix;
 pub mod ogg;
+mod outline;
 mod pitch;
 pub mod playback;
 #[cfg(target_os = "linux")]
@@ -41,6 +42,7 @@ pub use local::{decode_file, decode_file_bytes, probe_info, AudioInfo, StreamDec
 pub use loudness::Loudness;
 pub use mix::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use ogg::{decode_ogg_vorbis, vorbis_info, DecodedAudio};
+pub use outline::outline;
 pub use playback::Player;
 
 /// Detects Ogg/FLAC by magic and decodes into interleaved f32 PCM.

@@ -615,6 +615,17 @@ pub fn grid(uri: &str) -> rustify_core::mix::Grid {
     });
     rustify_core::mix::Grid { beats, wave: wave.collect() }
 }
+/// A song with verses and choruses, for its wave. Those of one album have none.
+pub fn song(uri: &str) -> rustify_core::mix::Grid {
+    let seed = uri.bytes().fold(7usize, |s, b| s.wrapping_mul(31).wrapping_add(b as usize));
+    let noise = |n: usize| ((n.wrapping_mul(7_919) ^ seed).wrapping_mul(2_654_435_761) >> 7) % 1000;
+    let parts = [0.28, 0.5, 0.85, 0.55, 0.9, 0.35, 1., 0.3];
+    let wave = (0..if uri.contains("ferry") { 0 } else { 8_000 }).map(|n| {
+        let level = parts[(n / 1000 + (n % 1000 > 700 + seed % 200) as usize) % 8] * (0.72 + 0.28 * noise(n / 31) as f32 / 1000.);
+        [230., 170., 110.].map(|v: f32| (v * level) as u8)
+    });
+    rustify_core::mix::Grid { beats: Vec::new(), wave: wave.collect() }
+}
 /// Answers a route from the fixtures. `None` means fixtures are off and the network applies.
 pub async fn page(r: &Route) -> Option<Result<Page, SpotifyError>> {
     if !active() || *r == Route::Files {

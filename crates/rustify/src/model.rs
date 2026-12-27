@@ -880,6 +880,8 @@ pub struct Extras {
     pub no_places: bool,
     /// Neither Alt nor a drag of the line of the time lets songs be heard.
     pub no_taste: bool,
+    /// The line of the time is the waveform of the song.
+    pub wave_bar: bool,
     /// Home has no shelves with what was played in earlier years, and with birthdays of albums.
     pub no_past: bool,
     /// What moves with the music.
@@ -1234,6 +1236,7 @@ pub struct View {
     pub stats: stats::Board,
     pub once: once::Once,
     pub taste: taste::Taste,
+    pub wave: wave_bar::Wave,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,
     /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.

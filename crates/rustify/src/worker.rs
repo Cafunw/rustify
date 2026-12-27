@@ -74,6 +74,7 @@ pub enum Event {
     Translation(translate::News),
     Once(once::News),
     Taste(taste::News),
+    Wave(wave_bar::News),
     ConnectTracks(Vec<String>, Vec<Track>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),
@@ -566,6 +567,7 @@ impl Jobs {
                 if clear {
                     cover_cache::clear()?;
                     rustify_core::translate::clear()?;
+                    wave_bar::clear()?;
                 } else if let Ok(cover_bytes) = cover_cache::bytes() {
                     bytes = bytes.saturating_add(cover_bytes);
                 }

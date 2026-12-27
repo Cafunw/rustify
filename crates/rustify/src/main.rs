@@ -105,6 +105,7 @@ mod updater;
 mod upnext;
 mod versions;
 mod visual;
+mod wave_bar;
 mod worker;
 
 use motion::Move;

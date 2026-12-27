@@ -374,3 +374,112 @@ async fn the_line_of_the_time_is_heard() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// The progress bar can be the waveform of the song, where it has one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_bar_is_the_wave_of_the_song() {
+    async fn rest(w: &mut Walk) {
+        for _ in 0..40 {
+            w.frames(3);
+            tokio::time::sleep(Duration::from_millis(10)).await
+        }
+    }
+    for (skin, tag) in skins() {
+        let shot = |name: &str| format!("wave-{tag}-{name}");
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 80_000, false).await;
+        rest(&mut w).await;
+        assert!(!w.desk().extra.wave_bar && w.desk().v.wave.shown() == 0., "{tag}: the line is what everyone knows");
+        w.save(&shot("0-line"));
+
+        // It is a choice in the settings, which shows at once.
+        w.go(Route::Settings).await;
+        w.scroll_to("Waveform as the progress bar", 300.).await;
+        w.click("Waveform as the progress bar");
+        assert!(w.desk().extra.wave_bar);
+        let bar = w.node("Seek").expect("the bar").rect;
+        let around = Rect { min: bar.min - vec2(50., 30.), max: bar.max + vec2(50., 24.) };
+        for _ in 0..100 {
+            w.frames(1);
+            if w.desk().v.wave.shown() > 0. {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await
+        }
+        assert!(w.strip(&shot("1-comes"), around, 48, 3) > 6, "{tag}: it grows out of the line");
+        rest(&mut w).await;
+        assert_eq!(w.desk().v.wave.shown(), 1., "{tag}");
+        w.save(&shot("2-wave"));
+
+        // The pointer finds a place in it, and a drag goes there.
+        let at = |x: f32| vec2(bar.left() + bar.width() * x, bar.center().y);
+        w.at(at(0.62));
+        w.frames(30);
+        w.save(&shot("3-near"));
+        let before = w.desk().audio.position_ms;
+        w.at(at(0.3));
+        w.events(&[E::PointerDown]);
+        for n in 0..20 {
+            w.at(at(0.3 + 0.02 * n as f32));
+            w.frames(2)
+        }
+        w.save(&shot("4-held"));
+        w.events(&[E::PointerUp]);
+        rest(&mut w).await;
+        let s = w.desk().audio.clone();
+        assert!((s.position_ms as f32 / s.duration_ms as f32 - 0.68).abs() < 0.04 && s.position_ms > before, "{tag}: {} of {}", s.position_ms, s.duration_ms);
+        w.at(vec2(NORMAL.0 as f32 * 0.5, 300.));
+
+        // The keyboard moves it too, and it is told as a slider.
+        assert!(w.node("Seek").is_some_and(|n| n.role == Role::Slider));
+
+        // One wave turns into the next.
+        w.desk().skip(1);
+        for _ in 0..100 {
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(3)).await;
+            if w.desk().audio.position_ms < 2_000 {
+                break;
+            }
+        }
+        assert!(w.strip(&shot("5-next"), around, 60, 4) > 6, "{tag}");
+        rest(&mut w).await;
+        assert_eq!(w.desk().v.wave.shown(), 1., "{tag}: the next one has a wave too");
+        // Paused it lies down and is still.
+        w.desk().toggle();
+        rest(&mut w).await;
+        w.save(&shot("6-paused"));
+        w.frames(5);
+        assert!(!w.host.ctx.wants_repaint(), "{tag}: nothing moves");
+
+        // A song without one has the plain line.
+        w.play("ferry", 0, 40_000, false).await;
+        rest(&mut w).await;
+        assert_eq!(w.desk().v.wave.shown(), 0., "{tag}: no wave, so a line");
+        w.save(&shot("7-none"));
+
+        // The big player and a small window.
+        w.play("water", 1, 80_000, false).await;
+        w.desk().v.expanded = true;
+        rest(&mut w).await;
+        w.save(&shot("8-big"));
+        w.desk().v.expanded = false;
+
+        // A file of this computer is read once, and has its own.
+        play_sound(&mut w, "water").await;
+        rest(&mut w).await;
+        rest(&mut w).await;
+        let s = w.desk().v.wave.shown();
+        assert!(w.desk().audio.now_playing.as_ref().is_some_and(|t| t.uri == "spotify:local:sound") && s == 1., "{tag}: {s}");
+        w.save(&shot("a-file"));
+        let mut w = Walk::new(SMALL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.wave_bar = true;
+        w.play("water", 1, 80_000, false).await;
+        rest(&mut w).await;
+        w.save(&shot("9-small"));
+    }
+    css::set_skin(Skin::Glass);
+}

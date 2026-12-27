@@ -2025,6 +2025,7 @@ impl Desk {
         self.count_listening();
         self.look_back();
         self.taste_tick(ctx);
+        self.wave_tick(ctx);
         self.tell_song();
         self.tell_refusal(ctx);
         self.follow_heard();
@@ -2371,6 +2372,7 @@ impl Desk {
                 Event::Translation(news) => self.translation_news(ctx, news),
                 Event::Once(news) => self.past_news(ctx, news),
                 Event::Taste(news) => self.taste_news(ctx, news),
+                Event::Wave(news) => self.wave_news(ctx, news),
                 Event::Played(songs) => {
                     for i in self.extra.played.iter_mut().filter(|i| i.artists.is_empty()) {
                         if let Some(t) = songs.iter().find(|t| t.uri == i.uri) {

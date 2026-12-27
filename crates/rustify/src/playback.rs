@@ -360,6 +360,14 @@ impl Desk {
         let mut pos = displayed_progress(self.audio.position_ms, duration, self.v.seek);
         let pad = if duration >= 3600000 { 62. } else { 46. };
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
+        // The wave of the song takes the place of the line, and the thumb is there only while it is held.
+        let (id, shown) = (ui.make_id("wave"), self.v.wave.shown());
+        let (over, x) = ui.ctx.get::<(bool, f32)>(id);
+        let near = ui.ctx.animate_bool(id.with("near"), over, Tuning::SNAP).clamp(0., 1.);
+        let inset = Slider::inset(ui.ctx, 0.52);
+        let wave = Rect::from_center_size(b.center(), vec2(b.width() - 2. * inset, 18. + 4. * near));
+        let past = if css::spotify() { WHITE.lerp(ui.ctx.theme.accent, near) } else { WHITE };
+        self.v.wave.paint(ui, wave, pos, [past, Color::white(0.3)], (near, x));
         let r = ui.in_rect("seek", b, |ui| {
             ui.add(
                 Slider::new(&mut pos, 0.0..=1.0)
@@ -367,9 +375,15 @@ impl Desk {
                     .scale(0.52)
                     .width(b.width())
                     .tint(WHITE)
+                    .bare(shown)
                     .track_color(Color::white(0.18)),
             )
         });
+        let there = (shown > 0. && (r.hovered || r.held), r.pointer.map_or(x, |p| p.x));
+        if there.0 != over {
+            ui.ctx.request_repaint()
+        }
+        ui.ctx.set(id, there);
         ui.ctx.access_label(r.id, tr("Seek"));
         if r.held {
             self.v.seek = Some(pos)
