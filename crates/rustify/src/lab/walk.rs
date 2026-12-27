@@ -2008,6 +2008,9 @@ async fn apple_stage_menu() {
     }
     w.click("Exclude from your taste profile");
     w.wait().await;
+    // The list that the first menu asked for fails only now.
+    w.desk().jobs.send(Event::Ignored(None));
+    w.wait().await;
     w.click("More options");
     w.wait().await;
     assert!(w.node("Include in your taste profile").is_some(), "it is not remembered");
@@ -3266,9 +3269,25 @@ async fn apple_words_while_opening() {
     w.desk().extra.zoom = 1;
     w.play("water", 1, 0, true).await;
     let uri = w.desk().audio.now_playing.as_ref().unwrap().uri.clone();
-    w.desk().pages.insert(Route::Lyrics(uri), Arc::new(sung_page()));
+    // Every line is sung until the next one, half a minute and more. The song goes by the clock, however long the
+    // computer draws, and the line that comes next would move them all.
+    let Page::Lyrics(mut page) = sung_page() else { panic!("lyrics") };
+    let mut until = None;
+    for (n, line) in page.lines.iter_mut().enumerate().rev() {
+        let later = 30_000 * n as u64;
+        line.start_ms += later;
+        for s in &mut line.syllables {
+            s.start_ms += later;
+            s.end_ms = s.end_ms.map(|ms| ms + later)
+        }
+        if let Some(s) = line.syllables.last_mut() {
+            s.end_ms = until
+        }
+        until = Some(line.start_ms)
+    }
+    w.desk().pages.insert(Route::Lyrics(uri), Arc::new(Page::Lyrics(page)));
     // Each is opened again when the song is at another line than before.
-    for (big, ms, words) in [(false, 6_350, "Every lamp"), (false, 21_050, "꽃피는"), (true, 6_350, "Every lamp"), (true, 21_050, "꽃피는")] {
+    for (big, ms, words) in [(false, 6_350, "Every lamp"), (false, 111_050, "꽃피는"), (true, 6_350, "Every lamp"), (true, 111_050, "꽃피는")] {
         w.desk().player.seek_ms(ms);
         w.desk().player.send(PlayerCommand::SetPaused(false));
         tokio::time::sleep(Duration::from_millis(80)).await;
@@ -7022,6 +7041,10 @@ async fn apple_person() {
     assert!(!w.desk().v.people["loop"].blocked);
     // Known as hidden and blocked.
     w.desk().v.people.insert("loop".into(), Person { hidden: Some(true), blocked: true, known: true });
+    // What was asked when the page was opened is answered only now, or failed.
+    w.desk().jobs.send(Event::Person("loop".into(), Person { hidden: Some(false), blocked: false, known: true }));
+    w.desk().jobs.send(Event::Person("loop".into(), Person::default()));
+    w.wait().await;
     w.click("More options");
     w.wait().await;
     menu_order(&w, "a blocked listener", &["Follow", "Show their activity", "Unblock", "Report", "Copy link to profile"]);
@@ -9133,14 +9156,18 @@ async fn covers_land_without_a_jolt() {
             let p = w.host.ctx.access_nodes().iter().find(|n| n.label == name && n.rect.left() > 330.).expect("a card").rect.center();
             w.press(p);
             w.at(Vec2::ZERO);
-            let (mut old, mut landed): (Vec<u8>, _) = (Vec::new(), 0);
+            let (mut old, mut landed, mut aims): (Vec<u8>, _, _) = (Vec::new(), 0, Vec::new());
             for n in 0..90 {
                 w.frames(1);
                 tokio::time::sleep(Duration::from_millis(12)).await;
                 let v = &w.desk_ref().v;
                 let Some(hero) = v.hero_current.as_ref().map(|h| h.1) else { continue };
                 if let Some(to) = v.cover_morph.as_ref().map(|m| m.to) {
-                    assert!((hero.min - to.min).length() < 0.01 && (hero.size() - to.size()).length() < 0.01, "{skin:?} {ppp} {name}: {hero:?} {to:?}");
+                    // A page that came early is itself still on its way there, from the side.
+                    let by = hero.min.x - to.min.x;
+                    let was = aims.last().map_or(19., |a: &(Rect, f32)| a.1);
+                    assert!(by > -0.01 && by < was + 0.01 && (hero.min.y - to.min.y).abs() < 0.01, "{skin:?} {ppp} {name}, frame {n}: {hero:?} {to:?}");
+                    aims.push((to, by))
                 }
                 let now = w.host.pixels();
                 // Within the circle of an artist too.
@@ -9155,7 +9182,13 @@ async fn covers_land_without_a_jolt() {
                     assert!(most.unwrap_or(0) < 40, "{skin:?} {ppp} {name}, frame {n}: a jump of {most:?}")
                 }
             }
-            assert!(landed > 40 && w.desk().v.cover_morph.is_none(), "{skin:?} {ppp} {name}: {landed}")
+            assert!(landed > 40 && w.desk().v.cover_morph.is_none(), "{skin:?} {ppp} {name}: {landed}");
+            // It flew to where the page has it at rest, from the first frame of the page to the last of the flight.
+            let rest = w.desk().v.hero_current.as_ref().unwrap().1;
+            assert!(!aims.is_empty(), "{skin:?} {ppp} {name}: the page was there after the flight");
+            for (to, _) in aims {
+                assert!((rest.min - to.min).length() < 0.01 && (rest.size() - to.size()).length() < 0.01, "{skin:?} {ppp} {name}: {rest:?} {to:?}")
+            }
         }
     }
 }
@@ -9541,20 +9574,29 @@ async fn apple_theme_page() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn the_mark_runs_between_filters() {
-    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify), ("am", Skin::Apple)] {
         let mut w = Walk::playing(NORMAL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.appearance = Appearance::Dark;
         w.go(Route::Search("vera".into())).await;
-        // Where the mark is, by the color that only it has in the line.
+        // The library beside the page has filters with the same names.
+        let edge = w.margin().x - 14.;
+        let filter = |w: &Walk, name: &str| {
+            let all = w.host.ctx.access_nodes().iter().filter(|x| x.label == name && x.role != Role::Heading && x.rect.left() > edge).map(|x| x.rect);
+            all.min_by(|a, b| a.top().total_cmp(&b.top())).expect("a filter")
+        };
+        // Where the mark is, by the color that only it has in the line: that of a main button in this look.
+        let main = main_button(&css::active(), false)[0];
+        let main = [main.r, main.g, main.b].map(|c| (c * 255.) as i32);
         let mark = |w: &Walk, y: f32| {
             let (px, wide) = (w.host.pixels(), w.size.0 as usize);
             let line = &px[(y as usize - 12) * wide * 4..][..wide * 4];
-            let blue: Vec<usize> = (0..wide).filter(|x| line[x * 4 + 2] > 200 && line[x * 4] < 90).collect();
-            (blue.first().copied().unwrap_or(0) as f32, blue.last().copied().unwrap_or(0) as f32)
+            let own: Vec<usize> = (edge as usize..wide).filter(|x| (0..3).all(|c| (line[x * 4 + c] as i32 - main[c]).abs() < 40)).collect();
+            (own.first().copied().unwrap_or(0) as f32, own.last().copied().unwrap_or(0) as f32)
         };
-        let mut before = w.node("All").expect("a filter").rect;
+        let mut before = filter(&w, "All");
         for (n, name) in ["Albums", "Tracks", "Playlists", "Tracks"].iter().enumerate() {
-            let a = w.node(name).expect("a filter").rect;
+            let a = filter(&w, name);
             w.at(a.center());
             w.frames(8);
             w.events(&[E::PointerDown]);
@@ -9563,19 +9605,21 @@ async fn the_mark_runs_between_filters() {
             for f in 0..8 {
                 w.save(&format!("filter-{tag}-{n}-{f}"));
                 w.frames(2);
-                if tag == "glass" && f == 1 {
+                if f == 1 {
                     let (l, r) = mark(&w, a.center().y);
                     let mid = (l + r) * 0.5;
-                    assert!((mid - before.center().x) * (mid - a.center().x) < 0., "{name}: it is on its way, {l} {r}");
+                    assert!((mid - before.center().x) * (mid - a.center().x) < 0., "{tag}, {name}: it is on its way, {l} {r}");
                 }
             }
             w.wait().await;
             w.save(&format!("filter-{tag}-{n}-end"));
-            if tag == "glass" {
-                let (l, r) = mark(&w, a.center().y);
-                assert!(l > a.left() - 4. && r < a.right() + 4. && r - l > a.width() * 0.6, "{name}: it has arrived, {l} {r} in {a:?}");
-            }
+            let (l, r) = mark(&w, a.center().y);
+            assert!(l > a.left() - 4. && r < a.right() + 4. && r - l > a.width() * 0.6, "{tag}, {name}: it has arrived, {l} {r} in {a:?}");
             before = a;
+        }
+        if skin == Skin::Apple {
+            // Its home page has no filters.
+            continue;
         }
         w.go(Route::home()).await;
         for (n, name) in ["Audiobooks", "Podcasts", "All"].iter().enumerate() {
@@ -9638,17 +9682,22 @@ async fn partial_frames_match_full_ones() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn select_fields_flow_back() {
-    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp")] {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp"), (Skin::Apple, "am")] {
         let mut w = Walk::playing(NORMAL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.appearance = Appearance::Dark;
         w.go(Route::Settings).await;
-        let fields = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::ComboBox).map(|n| n.rect).collect::<Vec<_>>();
-        // Below the language is the quality of the stream.
-        let at = w.page().left() + 2.;
-        w.at(vec2(at, 200.));
-        w.events(&[E::Scroll(vec2(0., -300.))]);
+        // The quality of the stream, wherever the page has it, with room for its choices below. That of downloads
+        // comes later.
+        let quality = |w: &Walk| {
+            let all = w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::ComboBox && n.label == "Automatic").map(|n| n.rect);
+            all.min_by(|a, b| a.top().total_cmp(&b.top())).expect("a field")
+        };
+        w.at(w.margin());
+        w.events(&[E::Scroll(vec2(0., 200. - quality(&w).top()))]);
         w.wait().await;
-        let field = fields(&w)[1];
+        let field = quality(&w);
+        assert!((field.top() - 200.).abs() < 2., "{tag}: {field:?}");
         w.press(field.center());
         for n in 0..10 {
             w.save(&format!("field-{tag}-open-{n}"));

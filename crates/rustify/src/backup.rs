@@ -170,7 +170,9 @@ fn unpack(extra: &mut Extras, prefs: &mut user_data::Preferences, parts: &[Part]
         // The file may come from anybody, so only what belongs into this part is taken.
         new.extend(fields.filter(|(k, v)| all.contains_key(*k) && part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())));
     }
-    let read = |all: &Map<String, Value>| serde_json::from_value::<Extras>(Value::Object(all.clone())).ok();
+    // Through text, as the settings are read at the start. Reading them straight from the fields would put a second
+    // copy of all that code into the program, a megabyte for something that is done once in a year.
+    let read = |all: &Map<String, Value>| serde_json::from_slice::<Extras>(&serde_json::to_vec(all).ok()?).ok();
     let old = all.clone();
     all.extend(new.iter().cloned());
     if let Some(e) = read(&all) {

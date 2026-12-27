@@ -31,12 +31,7 @@ async fn an_output_of_its_own() {
             assert_eq!(w.desk().audio.exclusive, Some(Exclusive::Held { rate: 44_100, bits: 24, volume: 1. }));
             w.save(&format!("output-{tag}-3-plays"));
             // Another output has a switch of its own, and there somebody else was first.
-            if size == NORMAL {
-                w.click("Speakers")
-            } else {
-                // It is further down in the list.
-                w.desk().pick_output(Some("Speakers".into()))
-            }
+            w.click("Speakers");
             w.wait().await;
             assert!(!w.desk().extra.is_exclusive() && w.desk().audio.exclusive.is_none());
             let id = w.node(switch).unwrap().id;
@@ -45,6 +40,21 @@ async fn an_output_of_its_own() {
             let screen = w.host.ctx.screen;
             let side = rect(screen.right() - 420., screen.bottom() - 420., 420., 420.);
             w.strip(&format!("output-{tag}-4-refused"), side, 48, 6);
+            // A panel that is too low for the outputs and the card has its words below the edge.
+            assert_eq!(w.desk().v.exclusive_low, size == SMALL, "{tag}");
+            if size == SMALL {
+                let told = |w: &Walk| w.host.ctx.toast_texts().any(|t| t.starts_with("Another program is using this output"));
+                for _ in 0..200 {
+                    if told(&w) {
+                        break;
+                    }
+                    w.frames(1);
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                assert!(told(&w), "{tag}: nobody says why");
+                w.frames(20);
+                w.save(&format!("output-{tag}-4-told"))
+            }
             w.wait().await;
             w.wait().await;
             assert_eq!(w.desk().audio.exclusive, Some(Exclusive::Refused(Refusal::InUse)));
@@ -59,11 +69,7 @@ async fn an_output_of_its_own() {
             assert_eq!(w.desk().v.refused, Some(Refusal::InUse));
             w.desk().v.pane = Pane::AudioOutput;
             w.wait().await;
-            if size == NORMAL {
-                w.click("System default")
-            } else {
-                w.desk().pick_output(None)
-            }
+            w.click("System default");
             w.wait().await;
             w.wait().await;
             assert!(w.desk().extra.is_exclusive() && w.desk().extra.exclusive_outputs.len() == 2);
