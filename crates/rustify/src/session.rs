@@ -1984,6 +1984,7 @@ impl Desk {
         self.sync_connect(ctx);
         let local = self.player.snapshot();
         self.local = local.clone();
+        self.follow_sink();
         self.mix_tick();
         self.follow_rest();
         self.follow_beats();

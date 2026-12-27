@@ -115,7 +115,7 @@ impl Engine {
         let (chosen, fell) = (std::mem::take(&mut self.outputs.chosen), std::mem::take(&mut self.outputs.fell));
         let Some(sink) = player.sink().cloned() else { return };
         let other = self.outputs.sink.as_ref().is_none_or(|old| old.id != sink.id);
-        if other {
+        if self.state.sink.as_deref() != Some(sink.id.as_str()) {
             self.state.sink = Some(sink.id.as_str().into())
         }
         if other && !chosen {
@@ -361,8 +361,10 @@ mod tests {
             engine.player = Some(there)
         }
         assert_eq!((engine.state.volume, engine.state.volumes.get("Desk")), (0.1, Some(&0.6)));
+        assert_eq!(engine.state.sink.as_deref(), Some("Desk"), "the one here is still that one");
         engine.set_volume(0.6);
         engine.apply_meta_command(PlayerCommand::SetOutput(Some("Desk".into())));
+        assert!(engine.state.sink.is_none());
         assert_eq!(on(&mut engine, "Desk"), 0.6);
         for id in ["Over ears", "Desk", "Kitchen"] {
             pretend::unplug(id)

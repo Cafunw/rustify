@@ -87,9 +87,9 @@ impl Part {
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
 /// others in or sends something to them.
-const STAYS: [&str; 26] = [
+const STAYS: [&str; 28] = [
     "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
-    "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "playlist_covers", "download_dir", "custom", "pre_saved",
+    "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "eq_sink", "eq_ears", "playlist_covers", "download_dir", "custom", "pre_saved",
     "listenbrainz", "lastfm", "cast_used", "translate",
 ];
 /// The same for the settings of the player, all of which are among the settings.

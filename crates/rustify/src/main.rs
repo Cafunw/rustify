@@ -608,6 +608,7 @@ impl App for Rustify {
             let a = d.player.snapshot();
             d.poll_remote_ab_minimized(&a);
             d.local = a.clone();
+            d.follow_sink();
             d.mix_tick();
             d.follow_rest();
             d.follow_beats();
@@ -718,6 +719,7 @@ impl App for Rustify {
             d.local = d.player.snapshot();
             d.count_listening();
             d.tell_song();
+            d.follow_sink();
             d.mix_tick();
             d.follow_rest();
             d.follow_beats()

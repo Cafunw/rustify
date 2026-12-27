@@ -164,7 +164,8 @@ pub struct PlayerState {
     pub volume: f32,
     /// The volume of every output that was in use, by its id.
     pub volumes: Arc<HashMap<String, f32>>,
-    /// The id of the device here that the music plays on, or did last. The system may have chosen it.
+    /// The id of the device here that the music plays on, which the system may have chosen. None after another
+    /// output was picked, until something plays there.
     pub sink: Option<Arc<str>>,
     /// The output that went away, for which the music has stopped.
     pub gone: Option<Arc<Gone>>,
@@ -2558,12 +2559,14 @@ impl Engine {
             }
             PlayerCommand::SetOutput(id) => {
                 if self.output == id { return false; }
-                if is_away(id.as_deref()) && !self.is_away() {
+                let goes = is_away(id.as_deref());
+                if goes && !self.is_away() {
                     self.leave_home();
                     self.end_length()
                 }
                 self.output = id;
-                if self.state.exclusive.take().is_some() {
+                let sink = if goes { None } else { self.state.sink.take() };
+                if self.state.exclusive.take().is_some() || sink.is_some() {
                     self.publish()
                 }
                 if self.output_chosen() {
