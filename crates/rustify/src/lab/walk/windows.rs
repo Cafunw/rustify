@@ -293,6 +293,12 @@ async fn big_player_in_its_own_window() {
         assert!(w.side_strip(PLAYER, &shot("comes"), 24, 6).await > 1, "{tag}: it comes into sight");
         w.both(PLAYER).await;
         w.side_save(PLAYER, &shot("cover"));
+        w.side_click(PLAYER, "Music from the next room");
+        w.sides(PLAYER, 40);
+        w.side_save(PLAYER, &shot("away"));
+        assert!(w.side_find(PLAYER, "Next room").is_some() && w.find("Next room").is_none(), "{tag}");
+        w.side_key(PLAYER, Key::Escape, false);
+        w.sides(PLAYER, 40);
 
         // The main window goes elsewhere, and this one stays as it is.
         w.go(Route::item("spotify:album:arcade")).await;
@@ -322,6 +328,14 @@ async fn big_player_in_its_own_window() {
             w.side_click(PLAYER, "Devices");
             w.both(PLAYER).await;
             w.side_save(PLAYER, &shot("devices"));
+            w.side_key(PLAYER, Key::Escape, false);
+            w.sides(PLAYER, 40);
+            w.side_click(PLAYER, "More controls");
+            w.sides(PLAYER, 30);
+            w.side_click(PLAYER, "Signal path");
+            w.sides(PLAYER, 40);
+            w.side_save(PLAYER, &shot("signal"));
+            assert!(w.host.window_ctx(PLAYER).unwrap().popup_open(Desk::signal_id()), "{tag}");
             w.side_key(PLAYER, Key::Escape, false);
             w.sides(PLAYER, 40);
             w.side_click(PLAYER, "More controls");
