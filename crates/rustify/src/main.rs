@@ -49,6 +49,7 @@ mod offline;
 mod pace;
 mod pages;
 mod picking;
+mod places;
 mod playback;
 mod proxy;
 mod repeats;

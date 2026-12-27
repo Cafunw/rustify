@@ -2232,6 +2232,11 @@ impl Desk {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }
         ui.enabled = enabled;
+        if self.setting_switch(ui, tr("Remember my place in lists"), !self.extra.no_places) {
+            self.extra.no_places ^= true;
+            self.save()
+        }
+        note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
             self.save()

@@ -176,6 +176,8 @@ pub struct Starts {
     generation: u64,
     errors: u64,
     at: Instant,
+    /// Where in the song it begins.
+    ms: u64,
 }
 impl Starts {
     /// After this the player is believed, whatever it says.
@@ -197,7 +199,7 @@ impl Starts {
             audio_loading: true,
             playing: false,
             paused: false,
-            position_ms: 0,
+            position_ms: self.ms,
             duration_ms: self.track.duration_ms,
             format_label: String::new(),
             stream_format: None,
@@ -210,7 +212,7 @@ impl Starts {
 #[test]
 fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
     let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
-    let starts = Starts { track: track("b"), label: "List".into(), uri: "list".into(), generation: 4, errors: 1, at: Instant::now() };
+    let starts = Starts { track: track("b"), label: "List".into(), uri: "list".into(), generation: 4, errors: 1, at: Instant::now(), ms: 0 };
     let old = PlayerState { now_playing: Some(track("a")), paused: true, playback_generation: 4, error_serial: 1, ..Default::default() };
     let soon = Duration::from_millis(100);
     assert!(!old.is_on() && !starts.is_over(&old, soon));
@@ -1360,6 +1362,7 @@ impl Desk {
         state.context_len = remote.index_track as usize + 1 + upcoming.len();
         state.context_revision = cluster.changed_timestamp_ms.max(0) as u64;
         state.context_index = remote.index_track as usize;
+        state.context_song = if matches!(remote.track.provider.as_str(), "queue" | "autoplay") { String::new() } else { remote.track.uri.clone() };
         state.shuffle = remote.shuffle;
         state.repeat = if remote.repeat_track {
             RepeatMode::Track
@@ -1621,7 +1624,7 @@ impl Desk {
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
         self.v.starts.as_ref().map_or(state.clone(), |s| Arc::new(s.over(&state)))
     }
-    fn expect_start(&mut self, label: &str, uri: &str, track: &Track) {
+    fn expect_start(&mut self, label: &str, uri: &str, track: &Track, ms: u64) {
         let now = self.player.snapshot();
         self.v.starts = Some(Starts {
             track: track.clone(),
@@ -1630,9 +1633,14 @@ impl Desk {
             generation: now.playback_generation,
             errors: now.error_serial,
             at: Instant::now(),
+            ms,
         })
     }
     pub fn start(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize) {
+        self.start_at(label, uri, ts, idx, 0)
+    }
+    /// Plays these songs from the one at `idx`, and that one from `ms`.
+    pub fn start_at(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize, ms: u64) {
         if ts.is_empty() {
             return;
         }
@@ -1655,10 +1663,13 @@ impl Desk {
         }
         // By place, not by song: a list may have the same one twice.
         let start = ts.iter().take(idx).filter(|t| !self.track_blocked(t)).count().min(tracks.len() - 1);
-        self.expect_start(label, uri, &tracks[start]);
+        self.expect_start(label, uri, &tracks[start], ms);
         let first = tracks[start].uri.clone();
         self.player
             .play_context(label.into(), uri.into(), tracks, start);
+        if ms > 0 {
+            self.player.seek_ms(ms)
+        }
         self.go_on_from(&first)
     }
     pub fn single(&mut self, t: &Track) {
@@ -1671,7 +1682,7 @@ impl Desk {
         self.v.started = true;
         self.v.pending_play = None;
         self.v.restore = None;
-        self.expect_start("Single", "", t);
+        self.expect_start("Single", "", t, 0);
         self.player.play_track(t.clone());
         self.go_on_from(&t.uri)
     }
@@ -1932,7 +1943,7 @@ impl Desk {
     pub fn tick(&mut self, ctx: &mut Context) {
         self.art.away = false;
         if let Some(edit) = ctx.take_toast_action() {
-            self.undo(ctx, Some(edit))
+            if edit == places::BACK { self.place_back() } else { self.undo(ctx, Some(edit)) }
         }
         self.themes_tick(ctx);
         #[cfg(windows)]

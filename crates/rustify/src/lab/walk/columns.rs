@@ -193,3 +193,101 @@ async fn columns_in_a_small_window() {
     }
     css::set_skin(Skin::Glass);
 }
+/// A list that was left offers to go on there, and only as long as one wants it to.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn lists_remember_their_place() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("e5-place-{tag}-{s}");
+        let offer = |w: &Walk| w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Continue with ")).cloned();
+        let water = Route::item("spotify:album:water");
+        // The third song at 1:20, and then something else, while one looks at the page.
+        w.play("water", 2, 80_400, false).await;
+        w.go(water.clone()).await;
+        let all = songs(&mut w, &water);
+        w.desk().long_here();
+        w.frames(3);
+        assert_eq!(w.desk().extra.places.len(), 1, "{tag}");
+        assert!(offer(&w).is_none(), "{tag}: it plays already");
+        let ferry = Route::item("spotify:album:ferry");
+        w.desk().ensure(&ferry);
+        w.wait().await;
+        let (label, uri, others) = w.desk().pages[&ferry].playback().map(|(l, u, t)| (l.to_owned(), u.to_owned(), t.to_vec())).expect("songs");
+        w.desk().start(&label, &uri, &others, 0);
+        for n in 1..=24 {
+            w.frames(1);
+            if [3, 6, 10, 16].contains(&n) {
+                w.save(&shot(&format!("comes-{n:02}")))
+            }
+        }
+        w.wait().await;
+        w.at(vec2(900., 20.));
+        w.wait().await;
+        w.save(&shot("page"));
+        let n = offer(&w).unwrap_or_else(|| panic!("{tag}: no offer"));
+        let left = w.desk().extra.places.iter().find(|p| p.list == water.uri()).expect("a place").ms;
+        assert!((80_000..90_000).contains(&left), "{tag}: {left}");
+        assert!(n.label.contains(&all[2].title) && n.label.ends_with(&format_ms(left)), "{tag}: {}", n.label);
+        // Forgotten, and brought back by the button of the message.
+        w.click("Forget this place");
+        w.wait().await;
+        assert!(offer(&w).is_none() && w.desk().extra.places.is_empty(), "{tag}");
+        assert_eq!(w.desk().audio.context_uri, uri, "{tag}: nothing began");
+        w.save(&shot("forgotten"));
+        let button = undo_button(&w).expect("a button");
+        w.press(button);
+        w.wait().await;
+        assert!(offer(&w).is_some(), "{tag}: it is back");
+        // Whoever does not want it is not asked.
+        w.desk().extra.no_places = true;
+        w.wait().await;
+        assert!(offer(&w).is_none(), "{tag}");
+        w.desk().extra.no_places = false;
+        w.wait().await;
+        // With the keyboard. It goes on in the middle of the song, and the line leaves.
+        let mut found = false;
+        for _ in 0..80 {
+            w.tap(Key::Tab);
+            if w.on().starts_with("Continue with ") {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "{tag}: no way to it with the keyboard");
+        w.save(&shot("keys"));
+        w.tap(Key::Enter);
+        w.frames(1);
+        assert!(w.desk().audio.position_ms >= 80_000, "{tag}: it is shown where it begins");
+        for _ in 0..40 {
+            w.frames(3);
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            if w.desk().audio.is_playing() {
+                break;
+            }
+        }
+        w.wait().await;
+        let a = w.desk().audio.clone();
+        assert_eq!((a.context_uri.as_str(), a.now_playing.as_ref().map(|t| t.uri.as_str())), (water.uri(), Some(all[2].uri.as_str())), "{tag}");
+        assert!((80_000..110_000).contains(&a.position_ms), "{tag}: at {}", a.position_ms);
+        assert!(offer(&w).is_none(), "{tag}");
+        w.save(&shot("goes-on"));
+        // A playlist in a small window, with a long name.
+        let road = list("m_road");
+        let long = songs_of(&mut w, &road).await;
+        let n = (0..long.len()).max_by_key(|n| long[*n].title.len()).expect("songs");
+        w.desk().extra.places.push(places::Place { list: road.uri().into(), song: long[n].uri.clone(), n, ms: 3_000, at: 0 });
+        let mut small = Walk::new(SMALL).await;
+        small.app.0.set_skin(&mut small.host.ctx, skin);
+        small.desk().extra.places = w.desk().extra.places.clone();
+        small.go(road.clone()).await;
+        small.save(&shot("small"));
+        assert!(offer(&small).is_some(), "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}
+async fn songs_of(w: &mut Walk, r: &Route) -> Vec<Track> {
+    w.go(r.clone()).await;
+    songs(w, r)
+}

@@ -425,6 +425,7 @@ const HEAD: f32 = 40.;
 impl Desk {
     /// Counts what plays on this computer, also while the window is away.
     pub fn count_listening(&mut self) {
+        self.keep_place();
         self.v.meter.follow(&self.local, Instant::now(), session::now_ms() / 1000);
         self.know_songs();
         let open = |r: Option<&Route>| r == Some(&Route::Stats);

@@ -852,6 +852,10 @@ pub struct Extras {
     /// How far podcasts were played here, by the address of the episode.
     #[serde(default)]
     pub heard: HashMap<String, shows::Heard>,
+    /// Where playlists and albums were left, the last one first.
+    pub places: Vec<places::Place>,
+    /// Lists do not offer to go on where they were left.
+    pub no_places: bool,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -1155,6 +1159,7 @@ pub struct View {
     pub local_filter: String,
     pub meter: stats::Meter,
     pub facts: columns::Facts,
+    pub here: places::Here,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

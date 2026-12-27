@@ -99,6 +99,9 @@ pub struct PlayerState {
     pub context_len: usize,
     pub context_revision: u64,
     pub context_index: usize,
+    /// The song of the context that plays or was the last one. What comes out of the queue is another one, and
+    /// after the end of the context there is none.
+    pub context_song: String,
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub auto_advance: bool,
@@ -150,6 +153,7 @@ impl Default for PlayerState {
             context_len: 0,
             context_revision: 0,
             context_index: 0,
+            context_song: String::new(),
             shuffle: false,
             repeat: RepeatMode::Off,
             auto_advance: true,
@@ -1473,6 +1477,8 @@ impl Engine {
         self.state.context_len = self.queue.context_tracks.len();
         self.state.context_revision = self.queue.revision;
         self.state.context_index = self.queue.context_index;
+        let song = self.queue.context_tracks.get(self.queue.context_index).filter(|_| self.queue.autoplay_current.is_none());
+        self.state.context_song = song.map_or(String::new(), |t| t.uri.clone());
         self.state.shuffle = self.queue.shuffle;
         self.state.repeat = self.queue.repeat;
         self.state.auto_advance = self.queue.auto_advance;
