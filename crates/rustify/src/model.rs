@@ -15,6 +15,12 @@ pub enum Route {
     Stats,
     /// From one song to another.
     Journey,
+    /// What is on near the town of the listener.
+    Concerts,
+    /// One concert.
+    Concert(String),
+    /// Where this artist plays, and what of that is near this place.
+    Tour(String, String),
     Files,
     Themes,
     /// One theme, by the name of its file. Without a name it is the usual colors.
@@ -50,7 +56,7 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats | Self::Journey)
+        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats | Self::Journey | Self::Concerts)
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -83,7 +89,7 @@ impl Route {
         Self::link(&s.uri).filter(|r| matches!(r, Self::Genre(_) | Self::Section(_)))
     }
     pub fn link(raw: &str) -> Option<Self> {
-        const KINDS: [&str; 15] = ["author", "prerelease", "track", "playlist", "artist", "album", "episode", "show", "collection", "audiobook", "chapter", "user", "genre", "page", "section"];
+        const KINDS: [&str; 17] = ["author", "prerelease", "track", "playlist", "artist", "album", "episode", "show", "collection", "audiobook", "chapter", "user", "genre", "page", "section", "concert", "concerts"];
         let raw = raw.trim();
         let uri = if let Some(link) = raw.strip_prefix("https://open.spotify.com/") {
             // A language or the word "embed" may come first.
@@ -99,6 +105,9 @@ impl Route {
         let mut parts = uri.split(':');
         if parts.next() != Some("spotify") {
             return None;
+        }
+        if matches!(uri.as_str(), concerts::URI | "spotify:app:concerts") {
+            return Some(Self::Concerts);
         }
         let k = parts.next()?;
         let id = parts.next()?;
@@ -123,6 +132,8 @@ impl Route {
             ("artist", Some("appears-on")) => Self::Shelf(artist(), ArtistShelf::AppearsOn),
             ("artist", Some("featuring")) => Self::Shelf(artist(), ArtistShelf::Featuring),
             ("artist", Some("discography")) => Self::Records(artist()),
+            ("artist", Some("concerts")) => Self::Tour(artist(), String::new()),
+            ("concert", _) => Self::Concert(format!("spotify:concert:{id}")),
             ("audiobook", _) => Self::item(&format!("spotify:show:{id}")),
             ("chapter", _) => Self::item(&format!("spotify:episode:{id}")),
             ("track" | "playlist" | "artist" | "album" | "episode" | "show" | "collection" | "prerelease", _) => Self::item(&format!("spotify:{k}:{id}")),
@@ -169,6 +180,8 @@ pub enum Page {
     User(UserProfileView),
     Cards(CardPage),
     Records(ArtistPage),
+    Concert(Box<rustify_core::concerts::ConcertPage>),
+    Tour(rustify_core::concerts::Tour),
 }
 /// All the cards of one shelf on their own page.
 #[derive(Clone, Default)]
@@ -973,6 +986,9 @@ pub struct Extras {
     pub hidden_recent: Vec<String>,
     #[serde(default)]
     pub blocked_artists: Vec<String>,
+    /// Where the listener wants to know about concerts. It leaves this computer only with the question for them.
+    #[serde(default)]
+    pub town: Option<rustify_core::concerts::Town>,
     /// All songs are played at the same loudness.
     pub even_out: bool,
     /// A speaker in the network was played on once.
@@ -1283,6 +1299,7 @@ pub struct View {
     pub feel: beat::Feel,
     pub visual: visual::Visual,
     pub journey: journey::Journey,
+    pub concerts: concerts::Concerts,
     pub stretch: stretch::Stretch,
     pub fresh: fresh::Record,
     /// Which songs the player passes over.

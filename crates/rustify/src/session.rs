@@ -656,7 +656,7 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
-        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey) {
+        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey | Route::Concerts) {
             return;
         }
         if r == Route::Settings {
@@ -2502,6 +2502,7 @@ impl Desk {
                 Event::Care(news) => self.care_news(ctx, news),
                 Event::Cast(news) => self.cast_news(ctx, news),
                 Event::Journey(news) => self.journey_news(ctx, news),
+                Event::Concerts(news) => self.concert_news(ctx, news),
                 Event::Places(uri, places) => self.places_found(ctx, uri, places),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);

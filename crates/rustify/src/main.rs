@@ -22,6 +22,7 @@ mod debug_info;
 mod device_names;
 mod devices;
 mod compare;
+mod concerts;
 mod dials;
 mod focus;
 mod distance;

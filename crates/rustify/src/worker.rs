@@ -104,6 +104,7 @@ pub enum Event {
     Cast(cast::News),
     Sharing(collab::News),
     Journey(journey::News),
+    Concerts(concerts::News),
     /// Which places of a song sound alike, if somebody could look through it.
     Places(String, Option<Arc<rustify_player::Places>>),
 }
@@ -309,7 +310,7 @@ impl Jobs {
                 }
                 Page::Home(load_home(&pf, f).await?)
             }
-            Route::Search(q) if q.is_empty() => Page::Browse(load_browse(&pf).await?),
+            Route::Search(q) if q.is_empty() => Page::Browse(concerts::with_events(load_browse(&pf).await?)),
             Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Search(q) => {
                 Page::Search(load_search(&pf, q).await?)
@@ -367,6 +368,8 @@ impl Jobs {
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
             Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
+            Route::Concert(u) => Page::Concert(Box::new(rustify_core::concerts::load_concert(&pf, u).await?)),
+            Route::Tour(u, place) => Page::Tour(rustify_core::concerts::load_tour(&pf, u, place).await?),
             Route::Section(u) => {
                 let s = load_home_section(&pf, u).await?;
                 Page::Cards(CardPage { title: s.title, subtitle: s.subtitle, cards: s.cards, cut: s.cut, from: None })
@@ -375,7 +378,7 @@ impl Jobs {
                 let (name, cards) = load_artist_shelf(&pf, u, *shelf).await?;
                 Page::Cards(CardPage { title: pages::shelf_title(*shelf, &name), cards, ..Default::default() })
             }
-            Route::Cards(_) | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey => {
+            Route::Cards(_) | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey | Route::Concerts => {
                 return Err(SpotifyError::Status {
                     status: 200,
                     body: "card pages are local".into(),

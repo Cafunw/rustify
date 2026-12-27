@@ -483,6 +483,8 @@ pub struct ArtistPage {
     pub latest: Option<Card>,
     /// The one that comes next.
     pub coming: Option<Box<crate::prerelease::Announced>>,
+    /// Where they play, as far as Spotify says so together with the rest of the page.
+    pub concerts: Vec<crate::concerts::Concert>,
     /// Facts of all records on this page, by URI.
     pub releases: HashMap<String, ReleaseFacts>,
     /// Short previews of the songs, where Spotify has them.
@@ -1403,7 +1405,8 @@ fn browse_tile(item: &Value) -> Option<BrowseCard> {
         return Some(BrowseCard { uri, title: text(rep, "/title/transformedLabel")?, color: color(rep), art });
     }
     if data.get("__typename").and_then(Value::as_str) == Some("BrowseClientFeature") {
-        let uri = text(data, "/featureUri").filter(|u| u.starts_with("spotify:page:") || u.starts_with("spotify:genre:"))?;
+        let known = ["spotify:page:", "spotify:genre:", "spotify:concerts", "spotify:app:concerts"];
+        let uri = text(data, "/featureUri").filter(|u| known.iter().any(|k| u.starts_with(k)))?;
         let art = image_set_from_sources(data.get("artwork").or_else(|| data.get("iconOverlay")).unwrap_or(&Value::Null));
         return Some(BrowseCard { uri, title: text(data, "/title/transformedLabel")?, color: color(data), art });
     }
@@ -2182,6 +2185,7 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         appears_on,
         latest,
         coming,
+        concerts: crate::concerts::on_tour(a),
         releases,
         feed: crate::feed::link(a),
     }

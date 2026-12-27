@@ -408,7 +408,7 @@ fn makes_room(route: &Route, page: Option<&Page>) -> Option<bool> {
     match Place::of(route) {
         Some(place) => Some(place == Place::Songs),
         None if *route == Route::Settings => Some(false),
-        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Coming(_) | Page::Files(_))),
+        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Coming(_) | Page::Files(_) | Page::Concert(_) | Page::Tour(_))),
     }
 }
 /// The best match of a search and the songs next to it on a page of this width: how wide the first one is
@@ -1652,7 +1652,7 @@ impl Desk {
         let own = Tools { field: 0., gap: 0., share: shares, previews: previews.is_some() }.wide();
         let least = 44. * (searches as u8 + what.is_some() as u8) as f32 + if subject.is_some() { own + 8. } else { 0. };
         let room = right - least - history.right() - 52.;
-        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats | Route::Journey);
+        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats | Route::Journey | Route::Concerts);
         // While something is to be found on the page, the search of Spotify makes room for that.
         let gives = if searches && self.v.apple.find_asked { (room - 36.).clamp(0., FIELD - 36.) } else { 0. };
         let (least, fits) = (least + gives, room - gives >= LEAST);
@@ -3043,6 +3043,7 @@ impl Desk {
                 self.v.apple.kinds.insert(all, title);
             }
         }
+        self.tour_shelf(ui, a);
         self.shelf_strip_to(ui, "Appears on", None, &made.guest, size, Some((Route::Shelf(a.uri.clone(), ArtistShelf::AppearsOn), 0)));
         self.shelf_strip_to(ui, "Similar artists", None, &a.related, FACE, Some((Route::Shelf(a.uri.clone(), ArtistShelf::Related), 0)));
         self.shelf_strip_to(ui, &pages::shelf_title(ArtistShelf::Featuring, &a.name), None, &a.featuring, size, Some((Route::Shelf(a.uri.clone(), ArtistShelf::Featuring), 0)));

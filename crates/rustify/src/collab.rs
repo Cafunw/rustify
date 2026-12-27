@@ -87,7 +87,7 @@ impl Open {
     }
 }
 
-async fn asked<T>(work: impl Future<Output = Result<T, rustify_core::SpotifyError>>) -> Result<T, Trouble> {
+pub async fn asked<T>(work: impl Future<Output = Result<T, rustify_core::SpotifyError>>) -> Result<T, Trouble> {
     match worker::in_time(async { Ok::<_, ()>(work.await) }).await {
         Some(Ok(t)) => Ok(t),
         Some(Err(e)) if sharing::is_refused(&e) => Err(Trouble::Refused),
