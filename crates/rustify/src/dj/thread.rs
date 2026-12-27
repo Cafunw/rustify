@@ -53,6 +53,8 @@ pub(super) struct Laid {
     slots: Vec<(u32, Rect, Rc<TextLayout>)>,
     thinks: Option<Rect>,
     refill: Option<Rect>,
+    /// The button that makes a playlist of the set.
+    offer: Option<Rect>,
     pub height: f32,
 }
 
@@ -124,7 +126,7 @@ impl Thread {
     }
 
     /// Lays the talk out in a column `w` wide.
-    pub fn lay_out(&self, ui: &mut Ui, w: f32, refill: bool) -> Laid {
+    pub fn lay_out(&self, ui: &mut Ui, w: f32, refill: bool, offer: bool) -> Laid {
         let now = ui.ctx.time;
         let (mut y, mut before, mut slots) = (4., None, vec![]);
         for m in &self.list {
@@ -167,17 +169,21 @@ impl Thread {
         };
         let thinks = line(self.thinking.is_some(), THINKS);
         let refill = line(refill && self.thinking.is_none(), 28.);
-        Laid { slots, thinks, refill, height: (y + 6.).ceil() }
+        let offer = line(offer && self.thinking.is_none() && !self.list.is_empty(), 34.);
+        Laid { slots, thinks, refill, offer, height: (y + 6.).ceil() }
     }
 
     /// Draws the talk at the end of `view`. `tall` is how much of it there is by now, and `corner`
-    /// the place requests are measured from.
-    pub fn draw(&mut self, ui: &mut Ui, view: Rect, laid: &Laid, tall: f32, corner: Vec2) {
+    /// the place requests are measured from. Returns whether the button of the set was pressed, which has the words and
+    /// the sign of `offer` and is there `since` the set is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, ui: &mut Ui, view: Rect, laid: &Laid, tall: f32, corner: Vec2, offer: (&str, Icon), since: f64) -> bool {
         let (now, still) = (ui.ctx.time, ui.ctx.theme.reduce_motion);
         let paint = Paint::now();
         let content = view.height().max(tall);
         let jump = std::mem::take(&mut self.jump);
         let mut flying = vec![];
+        let mut pressed = false;
         ui.in_rect("thread", view, |ui| {
             ui.spacing = 0.;
             ScrollArea::new().id("said").height(view.height()).fade(18., 14.).follow_bottom(content, jump).show(ui, |ui| {
@@ -220,6 +226,21 @@ impl Thread {
                     let time = (now % 3600.) as f32;
                     thinks(ui, row.translate(origin), [label; 2], 20., time, 0.)
                 }
+                if let Some(row) = laid.offer {
+                    // It follows the answer.
+                    let t = if still { 1. } else { smoothstep(0.5, 0.85, (now - since) as f32) };
+                    if t < 1. {
+                        ui.ctx.request_repaint()
+                    }
+                    let w = button_width(ui, offer.0, 13.5, 54., 100.);
+                    let up = if css::spotify() { 0. } else { 8. * (1. - t) };
+                    let b = Rect { max: vec2(row.left() + w, row.bottom()), ..row }.translate(origin + vec2(2., up));
+                    let (opacity, enabled) = (ui.opacity, ui.enabled);
+                    ui.opacity *= t;
+                    ui.enabled &= t > 0.5;
+                    pressed = button(ui, "save-set", b, offer.0, Some(offer.1), 13.5, Tone::Main, false);
+                    (ui.opacity, ui.enabled) = (opacity, enabled)
+                }
             })
         });
         // Above the field and the ideas they come from, and past the edges of the talk.
@@ -231,6 +252,7 @@ impl Thread {
             let s = ui.ctx.animate(key, 1., Tuning::new(0.5, 0.78));
             fly(ui, &paint, from, to, &l, s)
         }
+        pressed
     }
 }
 

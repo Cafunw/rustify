@@ -185,7 +185,7 @@ pub fn show_as(l: &mut PlaylistPage, want: &[Track]) {
     }
 }
 /// When a version began, by the clock of this computer.
-fn when(at: u64) -> String {
+pub fn when(at: u64) -> String {
     let local = stats::local(at);
     let now = stats::local(session::now_ms() / 1000);
     let year = |s: u64| session::iso(s * 1000)[..4].to_owned();

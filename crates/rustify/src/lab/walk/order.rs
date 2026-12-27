@@ -438,3 +438,101 @@ async fn songs_have_notes() {
     }
     css::set_skin(Skin::Glass);
 }
+/// What DJ picks becomes a playlist that knows what was asked for, and is filled anew on request.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_dj_set_becomes_a_playlist() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("e7-dj-{tag}-{s}");
+        w.desk().open_dj();
+        w.frames(60);
+        assert!(w.node("Save as playlist").is_none(), "{tag}: there is nothing to save yet");
+        let field = w.find("Ask DJ for music…").expect("the field");
+        w.press(field);
+        w.text("late night synthwave, slow");
+        w.frames(2);
+        w.tap(Key::Enter);
+        for _ in 0..100 {
+            w.frames(2);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            if w.node("Save as playlist").is_some() { break }
+        }
+        let at = w.desk().dj.bounds;
+        assert!(w.strip(&shot("offer"), at, 40, 4) > 3, "{tag}");
+        w.wait().await;
+        w.save(&shot("offer-there"));
+        w.click("Save as playlist");
+        w.frames(40);
+        w.save(&shot("name"));
+        w.press(w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Create").expect("the button").rect.center());
+        w.frames(60);
+        w.wait().await;
+        w.frames(40);
+        // It opens, and says what was asked for.
+        assert_eq!(w.desk().route, list("saved"), "{tag}");
+        let first = titles(&mut w, "saved");
+        assert!(w.node("Refresh now").is_some() && serde_json::to_string(&w.desk().extra.prompts).unwrap().contains("late night synthwave, slow"), "{tag}");
+        w.at(Vec2::ZERO);
+        w.frames(200);
+        w.save(&shot("page"));
+        // Asked again: it says so while it waits, and the songs change before the eyes.
+        w.click("Refresh now");
+        w.frames(12);
+        w.save(&shot("busy"));
+        assert!(w.node("Refreshing…").is_some(), "{tag}");
+        for _ in 0..200 {
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            if titles(&mut w, "saved") != first { break }
+        }
+        w.frames(6);
+        w.save(&shot("turns"));
+        w.wait().await;
+        w.save(&shot("refreshed"));
+        let second = titles(&mut w, "saved");
+        assert!(second != first && !second.is_empty(), "{tag}");
+        control(&mut w, 'z');
+        w.wait().await;
+        assert_eq!(titles(&mut w, "saved"), first, "{tag}: it is as it was");
+        // With other words, by the keyboard. The fixture picks the first songs for them, which are there already.
+        let field = w.top("Let DJ pick");
+        w.press(field);
+        control(&mut w, 'a');
+        w.text("the same again");
+        w.frames(2);
+        w.tap(Key::Enter);
+        w.frames(4);
+        assert!(w.node("Refreshing…").is_some(), "{tag}");
+        w.wait().await;
+        w.wait().await;
+        assert_eq!(titles(&mut w, "saved"), first, "{tag}");
+        assert!(serde_json::to_string(&w.desk().extra.prompts).unwrap().contains("the same again"), "{tag}: the new words stay");
+        // It can be an ordinary playlist, and one with a request again.
+        w.click("Forget the request");
+        w.frames(40);
+        assert!(w.node("Refresh now").is_none(), "{tag}");
+        w.save(&shot("forgotten"));
+        control(&mut w, 'z');
+        w.frames(40);
+        assert!(w.node("Refresh now").is_some(), "{tag}");
+        // The panel leads there from now on.
+        w.go(list("m_rain")).await;
+        w.desk().open_dj();
+        w.frames(60);
+        w.click("Open playlist");
+        w.wait().await;
+        assert_eq!(w.desk().route, list("saved"), "{tag}");
+        // Without DJ there is nobody to ask, and no line that says otherwise.
+        w.desk().set_dj_access(false);
+        w.frames(4);
+        assert!(w.node("Refresh now").is_none(), "{tag}");
+
+        let (mut w, _) = kitchen(skin, SMALL, false).await;
+        w.desk().extra.prompts = serde_json::from_str(r#"{"spotify:playlist:saved":{"text":"Late night synthwave","at":1798000000}}"#).unwrap();
+        w.go(list("saved")).await;
+        w.save(&shot("small"));
+        assert!(w.node("Refresh now").is_some(), "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}

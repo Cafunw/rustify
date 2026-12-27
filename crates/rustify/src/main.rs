@@ -78,6 +78,7 @@ mod picking;
 mod pipe;
 mod places;
 mod playback;
+mod prompted;
 mod proxy;
 mod queue;
 mod repeats;

@@ -487,7 +487,7 @@ impl Desk {
     /// Takes back the edit with this number, or the last one. One that is still being saved is taken back
     /// when it is.
     pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
-        if self.undo_note(ctx, number) || self.undo_clear(ctx, number) {
+        if self.undo_note(ctx, number) || self.undo_forget(ctx, number) || self.undo_clear(ctx, number) {
             return;
         }
         if self.pending.is_some() {
@@ -620,6 +620,7 @@ impl Desk {
             Ok(new) => {
                 self.keep_edit(ctx, &undo.what);
                 self.open_brought(&undo.what);
+                self.prompt_made(&undo.what);
                 self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
                     let n = self.v.undo_number;

@@ -588,6 +588,9 @@ impl Desk {
             }
             Page::Track(t) => self.song(ui, t, h.rows),
             Page::List(l) => {
+                if own {
+                    self.prompt_line(ui, l)
+                }
                 let above = self.mix_beside(ui, l);
                 let picked = if css::apple() {
                     // The button next to the search field has the orders there.

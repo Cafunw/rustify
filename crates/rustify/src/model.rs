@@ -875,6 +875,8 @@ pub struct Extras {
     pub no_places: bool,
     /// The listener's notes on single songs, by the address of the playlist.
     pub row_notes: HashMap<String, Vec<notes::Note>>,
+    /// What DJ was asked for, by the address of the playlist that was made of it.
+    pub prompts: HashMap<String, prompted::Prompted>,
     /// Nothing is recommended below the listener's playlists.
     pub no_suggestions: bool,
     /// What moves with the music.
@@ -1123,6 +1125,7 @@ pub struct View {
     pub rows_part: f64,
     pub suggest: suggest::Suggest,
     pub note_gone: Option<notes::Gone>,
+    pub prompts: prompted::Prompts,
     /// The gap between two rows that songs are held over, where it can tell how they would sound there.
     pub magnet: Option<magnet::Magnet>,
     /// The plate with what is dragged as it was drawn last, and what that would lie on where it was taken from.
