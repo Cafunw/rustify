@@ -845,8 +845,13 @@ impl Desk {
             Song(t, src) => {
                 let track = (**t).clone();
                 let local = local_files::is_local_uri(&track.uri);
-                list.push(Entry::new(Icon::Play, tr("Play"), Do::PlayTrack));
-                list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
+                let away = self.route != Route::Files && own_files::is_away("", &track);
+                if away {
+                    list.push(Entry::new(Icon::Folder, tr("Local files"), Do::Open(Route::Files)))
+                } else {
+                    list.push(Entry::new(Icon::Play, tr("Play"), Do::PlayTrack));
+                    list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
+                }
                 // Another device keeps its own speed.
                 if rustify_player::is_speech(&track) && self.current(&track.uri) && self.remote_target().is_none() {
                     list.push(Entry::new(Icon::Sliders, tr("Playback speed"), Do::Next(Pace)).hint(pace_label(self.audio.pace)))
@@ -878,14 +883,14 @@ impl Desk {
                         tr("Add to queue"),
                         Do::Queue(false),
                     ));
-                } else {
+                } else if !away {
                     list.push(Entry::new(
                         Icon::Queue,
                         tr("Add to queue"),
                         Do::Queue(false),
                     ));
                 }
-                if let Some(label) = self.after_entry() {
+                if let Some(label) = self.after_entry().filter(|_| !away) {
                     list.push(Entry::new(Icon::MusicQueue, label, Do::After(Arc::from([track.clone()]))))
                 }
                 if !local && offline::can_download(&track) {

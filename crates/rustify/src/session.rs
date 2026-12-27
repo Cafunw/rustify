@@ -1647,9 +1647,7 @@ impl Desk {
     }
     /// Plays these songs from the one at `idx`, and that one from `ms`.
     pub fn start_at(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize, ms: u64) {
-        if ts.is_empty() {
-            return;
-        }
+        let Some(idx) = self.first_here(uri, ts, idx).filter(|_| !ts.is_empty()) else { return };
         let tracks: Vec<Track> = if self.extra.blocked_artists.is_empty() {
             ts.to_vec()
         } else {
@@ -1998,6 +1996,7 @@ impl Desk {
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
             Some(cast::HERE) => self.play_here(),
+            Some(own_files::FILES) => self.go(Route::Files),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2290,8 +2289,10 @@ impl Desk {
                     self.save();
                     self.jobs.send(Event::Scanned(!self.v.unsaved))
                 }
+                Event::OwnFiles(news) => self.own_files_news(ctx, news),
                 Event::Scanned(ok) => {
                     self.v.scanning = false;
+                    self.look_for_own_files();
                     if std::mem::take(&mut self.v.rescan) {
                         self.scan()
                     } else if ok {

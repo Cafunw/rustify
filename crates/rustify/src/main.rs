@@ -66,6 +66,7 @@ mod native;
 mod notices;
 mod offline;
 mod orders;
+mod own_files;
 mod pace;
 mod pages;
 mod picking;

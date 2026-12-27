@@ -286,3 +286,86 @@ async fn a_speaker_with_airplay() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// A playlist of Spotify with files of the listener: the one that is here plays from the disk, and the other says
+/// why it stays silent, until its folder is there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn own_files_in_a_playlist() {
+    use rustify_core::own_files as own;
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let tag = if size == SMALL { format!("{tag}-small") } else { tag.to_owned() };
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            mixed_list(&mut w).await;
+            // As if two files had been scanned, and only the first of them at the start.
+            let mut files = local_files::load_registry();
+            (files[0].title, files[0].artist) = ("Harbour demo".into(), "Vera Lund".into());
+            (files[1].title, files[1].artist) = ("Attic sketch".into(), "Somebody".into());
+            local_files::save_registry(&files[..1]).expect("a profile to write to");
+            let kitchen = list("m_kitchen");
+            w.go(kitchen.clone()).await;
+            let rows = [
+                serde_json::json!({"data": {"__typename": "LocalTrack", "uri": "spotify:local:Vera+Lund::Harbour+demo:60"}}),
+                serde_json::json!({"data": {"__typename": "UploadedAudio", "uri": "spotify:upload:1", "name": "Attic sketch", "artistName": "Mira", "durationMs": 40_300}}),
+            ];
+            let Some(Page::List(l)) = w.desk().pages.get_mut(&kitchen).map(Arc::make_mut) else { panic!("a playlist") };
+            for (n, row) in rows.iter().enumerate() {
+                l.tracks.insert(n + 1, own::read(row).expect("a file of the listener"));
+                l.uids.insert(n + 1, format!("own-{n}"))
+            }
+            own::look_here(&mut l.tracks);
+            let songs = l.tracks.clone();
+            assert_eq!([1, 2].map(|n| songs[n].playable), [true, false]);
+            w.go(Route::home()).await;
+            w.go(kitchen.clone()).await;
+            w.frames(40);
+            w.scroll_to("Harbour demo", 220.).await;
+            // In the Music version the first press only marks a song.
+            let start = |w: &mut Walk, title: &str| {
+                let p = song_row(w, title).min + if skin == Skin::Apple { vec2(160., 14.) } else { vec2(18., 20.) };
+                w.press(p);
+                if skin == Skin::Apple {
+                    w.press(p)
+                }
+            };
+            start(&mut w, "Harbour demo");
+            becomes(&mut w, "plays from the disk", |w| w.desk().audio.position_ms > 300).await;
+            assert_eq!(w.desk().audio.now_playing.as_ref().unwrap().title, "Harbour demo");
+            assert_eq!(w.desk().audio.duration_ms, 60_000);
+            // The other one is not here.
+            start(&mut w, "Attic sketch");
+            becomes(&mut w, "says why", |w| w.host.ctx.toast_texts().any(|t| t.starts_with("Attic sketch is not on this computer"))).await;
+            w.frames(30);
+            w.save(&format!("rooms-own-1-{tag}"));
+            assert_eq!(w.desk().audio.now_playing.as_ref().unwrap().title, "Harbour demo", "{tag}: the music goes on");
+            let p = song_row(&w, "Attic sketch").center();
+            w.right_press(p);
+            w.frames(40);
+            assert!(w.find("Play next").is_none() && w.find("Add to queue").is_none(), "{tag}: nothing that could not be done");
+            w.save(&format!("rooms-own-2-{tag}-menu"));
+            w.tap(Key::Escape);
+            w.frames(30);
+            // A list that begins with it begins with the next one.
+            w.desk().start("Kitchen radio", kitchen.uri(), &songs, 2);
+            becomes(&mut w, "passes over it", |w| w.desk().audio.now_playing.as_ref().is_some_and(|t| t.uri == songs[3].uri)).await;
+            // Now its folder is there as well.
+            local_files::save_registry(&files).expect("a profile to write to");
+            w.desk().look_for_own_files();
+            let here = |w: &mut Walk| matches!(w.desk().pages[&kitchen].as_ref(), Page::List(l) if l.tracks[2].playable);
+            becomes(&mut w, "is here", here).await;
+            w.frames(30);
+            start(&mut w, "Attic sketch");
+            becomes(&mut w, "plays as well", |w| w.desk().audio.now_playing.as_ref().is_some_and(|t| t.title == "Attic sketch") && w.desk().audio.position_ms > 300).await;
+            // The way to the local files.
+            w.desk().tell_away(&songs[2]);
+            becomes(&mut w, "asks again", |w| w.node("Local files: Attic sketch is not on this computer. It plays here once its folder is in your local files.").is_some()).await;
+            w.frames(20);
+            w.click("Local files: Attic sketch is not on this computer. It plays here once its folder is in your local files.");
+            w.wait().await;
+            assert_eq!(w.desk().route, Route::Files, "{tag}")
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
