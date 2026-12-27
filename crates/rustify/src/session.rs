@@ -2014,6 +2014,7 @@ impl Desk {
         self.count_listening();
         self.tell_song();
         self.follow_heard();
+        self.follow_ai();
         self.follow_rules();
         self.follow_queue(ctx);
         self.dj_tick(ctx);
@@ -2054,7 +2055,8 @@ impl Desk {
                     let key = (r, group);
                     self.v.search_loading.remove(&key);
                     match result {
-                        Ok(more) => {
+                        Ok(mut more) => {
+                            let gone = self.more_without_ai(&key.0, &mut more);
                             // Skip a reply for a page that was loaded again since.
                             if let Some(page) = self.pages.get_mut(&key.0).filter(|p| {
                                 matches!(p.as_ref(), Page::Search(s)
@@ -2062,6 +2064,7 @@ impl Desk {
                             }) {
                                 let page = Arc::make_mut(page);
                                 if let Page::Search(s) = page {
+                                    self.v.ai.hide(&key.0, gone);
                                     s.extend(group, more);
                                     if group == SearchGroup::Playlists && !self.extra.playlist_covers.is_empty() {
                                         apply_playlist_covers(page, &self.extra.playlist_covers);
@@ -2163,6 +2166,7 @@ impl Desk {
                             if !self.extra.playlist_covers.is_empty() {
                                 apply_playlist_covers(Arc::make_mut(&mut p), &self.extra.playlist_covers);
                             }
+                            let mut p = self.new_page_without_ai(&r, p);
                             let facets = if let Page::Home(h) = p.as_ref() {
                                 h.chips
                                     .iter()
@@ -2269,10 +2273,12 @@ impl Desk {
                     self.v.history_loading = false;
                     self.v.history_at = ctx.time;
                 }
-                Event::Suggestions(found) => {
+                Event::AiList(list) => self.took_ai_list(list),
+                Event::Suggestions(mut found) => {
                     // An answer to what is not in the field any more comes too late.
                     if found.query == self.v.query.trim() {
                         self.v.suggest_pick = None;
+                        self.suggestions_without_ai(&mut found);
                         self.v.suggestions = found
                     }
                 }

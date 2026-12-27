@@ -2240,6 +2240,7 @@ impl Desk {
         }
         self.fresh_settings(ui);
         self.skip_settings(ui);
+        self.ai_settings(ui);
         if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }

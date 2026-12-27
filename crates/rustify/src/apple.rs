@@ -2937,6 +2937,7 @@ impl Desk {
             self.change(ui.ctx, Change::Save(item, !saved))
         }
         ui.space(11.);
+        self.ai_line(ui, &a.uri);
         let (w, room, gap) = (ui.available_width(), self.v.apple.room, self.look.space);
         let [shut, open] = room.columns(ui.ctx, "records", w, record_columns);
         let [alone, beside] = room.ends(w);

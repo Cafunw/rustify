@@ -534,6 +534,9 @@ impl Desk {
         }
         self.head(ui, &h, order.as_deref());
         self.place_line(ui, p);
+        if let Page::Artist(a) = p {
+            self.ai_line(ui, &a.uri)
+        }
         ui.space(if css::apple() { 20. } else { 12. });
         // A playlist has its description in the head there.
         let told = css::spotify() && matches!(p, Page::List(_));
@@ -1850,6 +1853,7 @@ impl Desk {
         ui.spacing = 0.;
         let filter = self.v.search_filter.min(SEARCH_FILTERS.len() - 1);
         let route = self.route.clone();
+        self.ai_results(ui, &route);
         match filter {
             0 => {
                 let kinds: Vec<(&'static str, &Vec<Card>)> = [

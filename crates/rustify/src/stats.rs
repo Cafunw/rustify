@@ -478,7 +478,7 @@ fn widest(ctx: &mut Context, plays: impl Iterator<Item = u64>) -> f32 {
 fn hours(ms: u64) -> String {
     format!("{}:{:02}", ms / 3_600_000, ms / 60_000 % 60)
 }
-fn iso(day: i64) -> String {
+pub fn iso(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
     format!("{y:04}-{m:02}-{d:02}")
 }

@@ -866,6 +866,10 @@ pub struct Extras {
     /// own playlists.
     pub skip_kinds: u16,
     pub skip_own: bool,
+    /// Artists that make their music with AI are left out, except for these.
+    pub hide_ai: bool,
+    #[serde(default)]
+    pub ai_allowed: Vec<String>,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
@@ -1195,6 +1199,7 @@ pub struct View {
     pub fresh: fresh::Record,
     /// Which songs the player passes over.
     pub skips: skips::Told,
+    pub ai: ai_music::AiMusic,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,
     /// What was cleared in it, while it goes out of sight.

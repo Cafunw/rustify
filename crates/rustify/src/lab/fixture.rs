@@ -162,7 +162,7 @@ fn home(facet: &str) -> HomeData {
             section("Shows to try", shows),
         ],
     };
-    HomeData { greeting: "Good evening".into(), chips, sections }
+    HomeData { greeting: "Good evening".into(), chips, sections, makers: makers() }
 }
 fn library() -> LibraryV3 {
     let item = |uri: String, kind, name: &str, subtitle: &str, cover: &str, pinned| LibraryItem { uri, kind, name: name.into(), subtitle: subtitle.into(), art: if cover.is_empty() { ImageSet::default() } else { art(cover) }, pinned, ..Default::default() };
@@ -350,6 +350,10 @@ pub fn transcript() -> podcast::Transcript {
     });
     podcast::Transcript { by_author: false, parts: parts.collect() }
 }
+/// The artists that are said to use AI. Only one of them is in this catalog.
+pub fn ai_artists() -> Option<HashSet<String>> {
+    Some((0..2_554).map(|n| format!("spotify:artist:{n:0>22}")).chain(["spotify:artist:mikro".into()]).collect())
+}
 /// What the search field offers while one types.
 pub fn suggestions(q: &str) -> Option<rustify_core::catalog::Suggestions> {
     let q_low = q.to_lowercase();
@@ -359,6 +363,9 @@ pub fn suggestions(q: &str) -> Option<rustify_core::catalog::Suggestions> {
     let who = ARTISTS.iter().map(artist_card).filter(|c| near(&c.title)).map(|c| (RecentItem { subtitle: "Artist".into(), ..recent_item_from_card(&c) }, false));
     let songs = tracks.iter().filter(|t| near(&t.title)).map(|t| (RecentItem { subtitle: format!("Track · {}", t.artist_names), ..recent_item_from_track(t) }, t.explicit));
     Some(rustify_core::catalog::Suggestions { query: q.into(), words, items: who.chain(songs).take(9).collect() })
+}
+fn makers() -> HashMap<String, String> {
+    ALBUMS.iter().map(|a| (format!("spotify:album:{}", a.0), format!("spotify:artist:{}", a.2))).collect()
 }
 fn search(q: &str) -> Page {
     let q = q.to_lowercase();
@@ -376,6 +383,7 @@ fn search(q: &str) -> Page {
         playlists: if tracks.is_empty() { Vec::new() } else { PLAYLISTS.iter().map(list_card).collect() },
         artists,
         tracks,
+        makers: makers(),
         ..Default::default()
     };
     Page::Search(data)

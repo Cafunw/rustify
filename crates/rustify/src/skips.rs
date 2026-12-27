@@ -28,7 +28,8 @@ struct Sign {
     list: Option<bool>,
     kinds: u16,
     likes: (usize, usize),
-    artists: usize,
+    /// The artists on the list of those who use AI, and the ones that are spared.
+    artists: (usize, usize),
 }
 /// What the player was told last.
 #[derive(Default)]
@@ -60,10 +61,11 @@ impl Desk {
     }
     fn rules_sign(&self, uri: &str) -> Sign {
         let kinds = self.skipped_kinds();
-        if kinds.is_empty() {
+        let (artists, spared) = self.ai_rules();
+        if kinds.is_empty() && artists.is_empty() {
             return Sign::default();
         }
-        Sign { uri: uri.into(), list: self.skips_in(uri), kinds: kinds.0, likes: if kinds.has(Kinds::KNOWN) { self.likes_sign() } else { (0, 0) }, artists: 0 }
+        Sign { uri: uri.into(), list: self.skips_in(uri), kinds: kinds.0, likes: if kinds.has(Kinds::KNOWN) { self.likes_sign() } else { (0, 0) }, artists: (Arc::as_ptr(&artists) as usize, Arc::as_ptr(&spared) as usize) }
     }
     fn rules_of(&mut self, sign: &Sign) -> Rules {
         let kinds = Kinds(sign.kinds);
@@ -75,7 +77,8 @@ impl Desk {
         } else if !self.v.skips.known.is_empty() {
             (self.v.skips.known, self.v.skips.known_of) = Default::default()
         }
-        Rules { kinds, artists: Default::default(), known: self.v.skips.known.clone(), list: sign.list.map(|own| (sign.uri.clone(), own)) }
+        let (artists, spared) = self.ai_rules();
+        Rules { kinds, artists, spared, known: self.v.skips.known.clone(), list: sign.list.map(|own| (sign.uri.clone(), own)) }
     }
     /// Which songs of a list are passed over. This goes through all of them.
     pub fn left_out(&mut self, uri: &str, ts: &[Track]) -> HashSet<String> {
@@ -97,7 +100,7 @@ impl Desk {
     }
     /// The same whenever something that the rules go by has changed.
     pub fn follow_rules(&mut self) {
-        if self.extra.skip_kinds == 0 && self.v.skips.sign.kinds == 0 {
+        if self.extra.skip_kinds == 0 && !self.extra.hide_ai && self.v.skips.sign == Sign::default() {
             return;
         }
         if self.skipped_kinds().has(Kinds::KNOWN) && !self.pages.contains_key(&Route::item(LIKED)) {
@@ -187,7 +190,7 @@ impl Desk {
         let a = rect(b.left() + left, b.top(), b.width() - left - 8., 26.);
         if link_text_ex(ui, "queue-skipped", a, &s, 13., Weight::Medium, MUTED).0 && t > 0.9 {
             self.go(Route::Settings);
-            self.v.settings_query = tr(SETTING).to_owned()
+            self.v.settings_query = tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING }).to_owned()
         }
         ui.opacity = before
     }

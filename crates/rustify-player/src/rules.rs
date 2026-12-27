@@ -131,8 +131,9 @@ fn remark(s: &str) -> u16 {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rules {
     pub kinds: Kinds,
-    /// Songs any of these artists is on.
+    /// Songs that one of these artists is named first on, unless it is among the `spared` ones.
     pub artists: Arc<HashSet<String>>,
+    pub spared: Arc<HashSet<String>>,
     /// The songs that are liked. They go with [`Kinds::KNOWN`].
     pub known: Arc<HashSet<String>>,
     /// The list these rules are for, besides the similar songs behind any list, and whether it is one of the
@@ -144,7 +145,7 @@ impl Rules {
         kinds.has(Kinds::KNOWN) && self.known.contains(&t.uri) || kinds.0 & !Kinds::KNOWN.0 != 0 && Kinds::of(t).has(kinds)
     }
     fn by(&self, t: &Track) -> bool {
-        !self.artists.is_empty() && t.artists.iter().any(|a| self.artists.contains(&a.uri))
+        !self.artists.is_empty() && t.artists.first().is_some_and(|a| self.artists.contains(&a.uri) && !self.spared.contains(&a.uri))
     }
     /// Whether one of the similar songs is passed over.
     pub fn leave(&self, t: &Track) -> bool {
@@ -242,6 +243,19 @@ mod tests {
         assert_eq!(gone(&rules, &mixed[2..]), [] as [usize; 0], "nothing would be left");
         rules.list.as_mut().unwrap().1 = true;
         assert_eq!(gone(&rules, &mixed), [1, 3], "the listener chose the artists of their own list");
+    }
+    #[test]
+    fn songs_of_some_artists_are_left_out_of_the_lists_of_others() {
+        let mut rules = Rules { artists: Arc::new(["spotify:artist:a".to_owned(), "spotify:artist:b".to_owned()].into()), list: Some(("spotify:playlist:x".into(), false)), ..Default::default() };
+        let mut tracks = [song("1", "a"), song("2", "b"), song("3", "c")];
+        // Somebody else made this one, with one of them as a guest.
+        tracks[2].artists.push(ArtistRef { uri: "spotify:artist:a".into(), name: "a".into() });
+        assert_eq!(gone(&rules, &tracks), [0, 1]);
+        rules.spared = Arc::new(["spotify:artist:b".to_owned()].into());
+        assert_eq!(gone(&rules, &tracks), [0]);
+        assert!(rules.leave(&tracks[0]) && !rules.leave(&tracks[1]) && !rules.leave(&tracks[2]));
+        rules.list.as_mut().unwrap().1 = true;
+        assert!(gone(&rules, &tracks).is_empty(), "the listener put them there");
     }
     #[test]
     fn songs_that_are_known_are_left_out_of_the_lists_of_others() {

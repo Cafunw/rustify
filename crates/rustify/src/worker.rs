@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const PATIENCE: Duration = Duration::from_secs(40);
 
 /// The answer, or `None` when it failed or did not come in time.
-async fn in_time<T, E>(work: impl Future<Output = Result<T, E>>) -> Option<T> {
+pub async fn in_time<T, E>(work: impl Future<Output = Result<T, E>>) -> Option<T> {
     tokio::time::timeout(PATIENCE, work).await.ok()?.ok()
 }
 
@@ -89,6 +89,8 @@ pub enum Event {
     BackupTo(String),
     Backup(backup::News),
     Care(care::News),
+    /// The artists that make their music with AI, or `None` when they could not be loaded.
+    AiList(Option<ai_music::List>),
 }
 #[derive(Clone)]
 pub struct Jobs {
