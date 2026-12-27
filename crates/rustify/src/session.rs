@@ -1004,6 +1004,8 @@ impl Desk {
     pub fn open(&mut self, ctx: &mut Context, u: &str) {
         if rustify_core::dj::is_uri(u) {
             self.toggle_dj(ctx);
+        } else if let Some(what) = rustify_core::sharing::invitation(u) {
+            self.invited(ctx, what)
         } else if let Some(r) = Route::link(u) {
             self.go(r)
         } else if u == LOCAL {
@@ -2257,6 +2259,7 @@ impl Desk {
                             }
                             let home = r == Route::home();
                             self.pages.insert(r, p);
+                            self.keep_joined(ctx);
                             if home {
                                 self.put_past_on_home()
                             }
@@ -2344,6 +2347,7 @@ impl Desk {
                 }
                 Event::AiList(list) => self.took_ai_list(list),
                 Event::Friends(found) => self.took_friends(ctx, found),
+                Event::Sharing(news) => self.told_together(ctx, news),
                 Event::Announced(found) => self.took_announced(found),
                 Event::Suggestions(mut found) => {
                     // An answer to what is not in the field any more comes too late.

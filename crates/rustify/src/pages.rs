@@ -96,6 +96,9 @@ impl<'a> Head<'a> {
                     h.owner_id = &l.owner_id
                 }
                 h.facts = vec![count(l.total_tracks, "{count} song", "{count} songs"), long(l.total_ms)];
+                if l.people.len() > 1 {
+                    h.facts.push(count(l.people.len() as u64, "{count} person", "{count} people"))
+                }
                 if css::apple() && !is_liked(&l.uri) {
                     h.facts.insert(0, l.public.map_or("", |p| if p { tr("Public") } else { tr("Private") }).to_owned())
                 }

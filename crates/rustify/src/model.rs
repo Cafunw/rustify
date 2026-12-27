@@ -1512,6 +1512,8 @@ pub struct View {
     pub clips: clips::Clips,
     pub keep: keep::Keep,
     pub sheet: Option<sheet::Sheet>,
+    /// The playlist that the listener has just joined, until it is in the library.
+    pub together_joined: Option<String>,
     pub tables: tables::Tables,
     /// The server for other programs.
     pub api: api::Api,

@@ -984,6 +984,11 @@ impl Desk {
         self.v.suggest_open = false;
         self.v.suggest_at = None;
         let q = self.v.query.trim().to_owned();
+        if let Some(what) = rustify_core::sharing::invitation(&q) {
+            ui.ctx.set_focus(None);
+            self.v.query.clear();
+            return self.invited(ui.ctx, what);
+        }
         if let Some(route) = Route::link(&q) {
             ui.ctx.set_focus(None);
             self.go(route)

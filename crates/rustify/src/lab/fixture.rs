@@ -257,6 +257,7 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         feed: if owner == "You" { None } else { feed("playlist", uri) },
         made_for: if owner == "Spotify" { "Mira".into() } else { String::new() },
         public: Some(true),
+        people: people(uri).unwrap_or_default(),
     })
 }
 fn album(id: &str) -> Option<Page> {
@@ -453,6 +454,39 @@ pub fn friends_now(later: bool) -> Vec<rustify_core::friends::Friend> {
         .collect();
     all.sort_by_key(|f| std::cmp::Reverse(f.at));
     all
+}
+/// Who works on a playlist. Only the kitchen has more people than its owner.
+pub fn people(uri: &str) -> Option<Vec<rustify_core::sharing::Person>> {
+    use rustify_core::sharing::{Level, Person};
+    let who = |id: &str, name: &str, picture: &str| Person {
+        username: id.into(),
+        name: name.into(),
+        picture: if picture.is_empty() { ImageSet::default() } else { art(picture) },
+        owner: id == "mira",
+        level: Level::Contributor,
+    };
+    if uri == "spotify:playlist:m_road" {
+        return Some(vec![who("mira", "Mira", "avatar")]);
+    }
+    uri.ends_with("m_kitchen").then(|| vec![who("mira", "Mira", "avatar"), who("ida", "Ida", "p_vera"), who("tomas", "Tomas Berg", "room"), who("loop", "Loop Collective, the whole crew of it", "marea"), who("lev", "Лев Каменский", "")])
+}
+/// A link into this playlist, or into a new Blend.
+pub fn invitation(list: Option<&str>) -> Option<String> {
+    Some(match list {
+        Some(uri) => rustify_core::sharing::list_link(uri, "9f1c04de77ab"),
+        None => "https://open.spotify.com/blend/taste-match/5b1f0c7d2e".into(),
+    })
+}
+pub fn blend(id: &str) -> Option<rustify_core::sharing::Blend> {
+    use rustify_core::sharing::{Blend, BlendState};
+    let state = match id {
+        "gone" => return None,
+        "full" => BlendState::Full,
+        "mine" => BlendState::Joined,
+        _ => BlendState::Open,
+    };
+    let people = people("spotify:playlist:m_kitchen")?.into_iter().skip(1).take(if id == "both" { 1 } else { 4 }).collect();
+    Some(Blend { title: "Join Ida’s Blend".into(), about: "One playlist from what all of you play".into(), people, state, list: (state == BlendState::Joined).then(|| "spotify:playlist:blend".into()) })
 }
 pub fn friends() -> Option<Vec<rustify_core::friends::Friend>> {
     Some(friends_now(false))

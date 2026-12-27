@@ -31,6 +31,7 @@ pub mod proxy;
 pub mod readings;
 pub mod released;
 pub mod scrobble;
+pub mod sharing;
 pub mod spclient;
 pub mod suggest;
 pub mod time_zone;

@@ -382,6 +382,8 @@ enum Do {
     Clean(String, String),
     /// Something about playlists that fill themselves.
     Smart(smart::Wish),
+    /// Something about playlists of several people.
+    Together(collab::Wish),
     Arrange(String, String),
     OpenUrl(String),
     Next(Menu),
@@ -818,6 +820,7 @@ impl Desk {
                     ))
                 }
                 list.push(Entry::new(Icon::Layers, tr("Smart playlist"), Do::Smart(smart::Wish::New)));
+                list.push(Entry::new(Icon::Friends, tr("Blend with friends"), Do::Together(collab::Wish::Blend)));
                 list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider());
                 list.push(Entry::new(Icon::Journey, tr("Path between two songs"), Do::Journey(None)))
             }
@@ -1243,6 +1246,10 @@ impl Desk {
                 }
                 if !self.tools(&u, name, own).is_empty() {
                     list.push(Entry::submenu(Icon::Sliders, tr("Playlist tools"), SubKind::Tools(u.clone(), name.clone(), own)))
+                }
+                if own || self.several(&u) {
+                    let label = if own { tr("Invite collaborators") } else { tr("Collaborators") };
+                    list.push(Entry::new(Icon::Friends, label, Do::Together(collab::Wish::People(u.clone(), name.clone(), own))))
                 }
                 if own {
                     list.push(Entry::new(
@@ -2412,6 +2419,7 @@ impl Desk {
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
                 Do::Smart(wish) => self.wish_smart(ctx, wish),
+                Do::Together(wish) => self.wish_together(ctx, wish),
                 Do::Stars(t) => self.open_stars(ctx, vec![*t]),
                 Do::Arrange(u, name) => self.open_arrange(ctx, &u, &name),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),

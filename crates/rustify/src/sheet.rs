@@ -18,6 +18,7 @@ pub enum What {
     Focus(focus::Open),
     Smart(Box<smart::Open>),
     Arrange(arrange::Arrange),
+    Together(Box<collab::Open>),
 }
 impl What {
     /// What stands above it: a title, what it is about, and how tall the window is.
@@ -29,6 +30,7 @@ impl What {
             What::Focus(o) => o.head(deep),
             What::Smart(o) => o.head(deep),
             What::Arrange(a) => a.head(),
+            What::Together(o) => o.head(),
         }
     }
 }
@@ -189,6 +191,7 @@ impl Desk {
             What::Focus(o) => self.focus_sheet(ui, o, &mut s.deep, inner),
             What::Smart(o) => self.smart_sheet(ui, o, &mut s.deep, inner),
             What::Arrange(a) => self.arrange(ui, a),
+            What::Together(o) => self.together_sheet(ui, o),
         }
     }
 }

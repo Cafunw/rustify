@@ -398,6 +398,8 @@ pub struct PlaylistPage {
     pub made_for: String,
     /// Whether everybody can see it, when that is known.
     pub public: Option<bool>,
+    /// Who works on it, the owner first. Empty when Spotify does not say, and mostly only the owner.
+    pub people: Vec<crate::sharing::Person>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1775,6 +1777,7 @@ pub fn parse_playlist_page(v: &Value, uri: &str) -> PlaylistPage {
         feed: None,
         made_for: String::new(),
         public: None,
+        people: Vec::new(),
     }
 }
 
@@ -2899,6 +2902,7 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
         feed: crate::feed::link(pl),
         made_for: made_for(pl),
         public: is_public(pl),
+        people: crate::sharing::people_in(pl),
     }
 }
 

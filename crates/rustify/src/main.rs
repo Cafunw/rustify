@@ -71,6 +71,7 @@ mod cast;
 mod changes;
 mod clean;
 mod clips;
+mod collab;
 mod landing;
 mod library;
 mod line_start;

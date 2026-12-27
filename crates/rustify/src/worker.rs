@@ -102,6 +102,7 @@ pub enum Event {
     /// The friends with their last songs, or why nobody knows them.
     Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
     Cast(cast::News),
+    Sharing(collab::News),
     Journey(journey::News),
     /// Which places of a song sound alike, if somebody could look through it.
     Places(String, Option<Arc<rustify_player::Places>>),
