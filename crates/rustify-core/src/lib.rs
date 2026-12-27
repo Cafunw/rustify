@@ -15,6 +15,7 @@ pub mod downloads;
 pub mod error;
 pub mod feed;
 pub mod friends;
+pub mod jam;
 pub mod local_files;
 pub mod login;
 pub mod loudness;

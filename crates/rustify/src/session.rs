@@ -1295,6 +1295,9 @@ impl Desk {
         self.set_repeat_active(mode);
     }
     pub fn queue_track_active(&mut self, track: &Track, next: bool) {
+        if self.add_to_jam(track) {
+            return;
+        }
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.queue(&id, &track.uri, next);
         } else if next {
@@ -1435,6 +1438,7 @@ impl Desk {
             let error_changed = snapshot.error_seq != self.v.connect.error_seq;
             let error = snapshot.error.clone();
             self.v.connect = snapshot;
+            self.jam_linked();
             if error_changed {
                 if let Some(message) = error {
                     ctx.toast(Some(Icon::Warning), connect_toast(&message));
@@ -2054,6 +2058,7 @@ impl Desk {
             Some(smart::SHOW) => self.show_smart(ctx),
             Some(cast::HERE) => self.cast_home(),
             Some(own_files::FILES) => self.go(Route::Files),
+            Some(jam::TURN_ON) => self.jam_wanted(ctx),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2514,6 +2519,7 @@ impl Desk {
                 Event::Cast(news) => self.cast_news(ctx, news),
                 Event::Journey(news) => self.journey_news(ctx, news),
                 Event::Concerts(news) => self.concert_news(ctx, news),
+                Event::Jam(news) => self.jam_news(ctx, news),
                 Event::Wander(news) => self.wander_news(ctx, news),
                 Event::Places(uri, places) => self.places_found(ctx, uri, places),
                 Event::PickedDownloadFolder(path) => {

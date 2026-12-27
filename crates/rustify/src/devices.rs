@@ -143,6 +143,7 @@ impl Desk {
         let (synced, alone) = (smoothstep(0.5, 1., t), smoothstep(0.5, 1., 1. - t));
         let mut a = ui.available();
         a.min.y = row(ui, 0.).top();
+        a.min.y += self.jam_line(ui, a);
         // The panel of the Spotify version ends without a margin.
         let end = if css::spotify() { 12. } else { 0. };
         let switch = sub(a, 0., a.height() - SWITCH - end, a.width(), SWITCH);

@@ -304,3 +304,256 @@ async fn a_town_has_its_events() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Links Rustify to Spotify as far as a Jam needs it.
+fn linked(w: &mut Walk) {
+    w.desk().extra.no_connect = false;
+    w.desk().v.connect = crate::connect::ConnectState { enabled: true, connected: true, connection: "lab".into(), ..Default::default() }
+}
+/// Spotify tells that these people are in the Jam, or that something else happened.
+fn jam_tells(w: &mut Walk, reason: &str, people: &[(&str, &str, &str)], at: u64) {
+    use crate::lab::fixture::{jam_of, jammer};
+    let mut news = serde_json::json!({ "reason": reason });
+    if !people.is_empty() {
+        news["session"] = jam_of(people.iter().enumerate().map(|(n, p)| jammer(p.0, p.1, p.2, n as u64)).collect(), at)
+    }
+    w.app.0.jam_news(&mut w.host.ctx, crate::jam::News::Told(news));
+    w.frames(1)
+}
+const MIRA: (&str, &str, &str) = ("mira", "Mira", "avatar");
+const IDA: (&str, &str, &str) = ("ida", "Ida", "p_vera");
+const TOMAS: (&str, &str, &str) = ("tomas", "Tomas Berg", "room");
+const LOOP: (&str, &str, &str) = ("loop", "Loop Collective, the whole crew of it", "marea");
+
+/// Presses something in the panel on the right, which a low window has to scroll to.
+fn press_in_pane(w: &mut Walk, label: &str) {
+    let screen = w.host.ctx.screen;
+    let edge = vec2(screen.right() - 60., screen.bottom() * 0.5);
+    for _ in 0..30 {
+        let y = w.find(label).map(|p| p.y);
+        match y {
+            Some(y) if y > 150. && y < screen.bottom() - 130. => break,
+            _ => {
+                w.at(edge);
+                w.events(&[E::Scroll(vec2(0., if y.is_some_and(|y| y <= 150.) { 60. } else { -60. }))]);
+                w.frames(16)
+            }
+        }
+    }
+    w.click(label)
+}
+/// A song begins a Jam, others come in over its link, and the host decides about them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_jam_has_one_queue_for_all() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let small = size == SMALL;
+            let (mut w, songs) = kitchen(skin, size, true).await;
+            let shot = |s: &str| format!("49-host-{tag}{}-{s}", if small { "-small" } else { "" });
+            let devices = if skin == Skin::Apple { "Connect" } else { "Devices" };
+            linked(&mut w);
+            // Nobody who did not turn it on sees any of it.
+            w.scroll_to(&songs[1], if small { 300. } else { 420. }).await;
+            w.right_press(w.top(&songs[1]));
+            w.frames(40);
+            w.save(&shot("menu-without"));
+            assert!(w.find("Add to queue").is_some() && w.find("Start a Jam").is_none(), "{tag}");
+            w.tap(Key::Escape);
+            w.frames(40);
+            if small {
+                w.desk().use_jam(true)
+            } else {
+                w.go(Route::Settings).await;
+                w.scroll_to("Jam (beta)", 260.).await;
+                w.save(&shot("setting"));
+                w.click("Jam (beta)");
+                w.wait().await;
+                w.go(list("m_kitchen")).await;
+            }
+            assert!(w.desk().extra.jam && !w.desk().v.jam.is_on(), "{tag}: it is only looked up");
+            w.scroll_to(&songs[1], if small { 300. } else { 420. }).await;
+
+            w.right_press(w.top(&songs[1]));
+            w.frames(40);
+            // A low window does not show the whole menu at once.
+            if small {
+                w.at(w.find("Add to queue").expect("the menu"));
+                w.events(&[E::Scroll(vec2(0., -160.))]);
+                w.frames(40)
+            }
+            w.save(&shot("menu"));
+            w.click("Start a Jam");
+            w.frames(12);
+            w.save(&shot("begins"));
+            w.wait().await;
+            w.frames(60);
+            assert!(w.desk().v.jam.is_on() && w.desk().v.pane == Pane::Jam, "{tag}");
+            assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.title.clone()), Some(songs[1].clone()), "{tag}: the song plays in it");
+            assert!(w.desk().v.jam.code_size().is_some_and(|n| n <= 37), "{tag}");
+            w.save(&shot("alone"));
+            press_in_pane(&mut w, "Copy link");
+            w.frames(20);
+            assert!(copied(&w).starts_with("https://open.spotify.com/socialsession/3vYQ7") && told(&w, "Invitation link copied"), "{tag}");
+
+            // Whoever comes is seen to come, and what is older than that changes nothing.
+            jam_tells(&mut w, "USER_JOINED", &[MIRA, IDA], 20);
+            let whole = w.host.ctx.screen;
+            w.strip(&shot("strip-ida"), Rect { min: vec2(whole.right() - 380., 0.), ..whole }, 24, 4);
+            press_in_pane(&mut w, "Invite");
+            w.strip(&shot("strip-invite"), Rect { min: vec2(whole.right() - 380., 0.), ..whole }, 24, 4);
+            w.frames(40);
+            assert!(w.find("Copy link").is_none() && w.find("Remove Ida").is_some(), "{tag}");
+            jam_tells(&mut w, "USER_JOINED", &[MIRA], 15);
+            assert!(w.find("Remove Ida").is_some(), "{tag}");
+            w.desk().v.pane = Pane::None;
+            jam_tells(&mut w, "USER_JOINED", &[MIRA, IDA, TOMAS, LOOP], 30);
+            w.frames(40);
+            assert!(told(&w, "Tomas Berg is in the Jam now"), "{tag}");
+            w.save(&shot("told"));
+
+            // The button of the devices shows that there is one, and leads to it.
+            w.click(devices);
+            w.wait().await;
+            w.save(&shot("devices"));
+            w.click("Jam");
+            w.wait().await;
+            w.save(&shot("people"));
+            assert!(w.desk().v.pane == Pane::Jam, "{tag}");
+
+            press_in_pane(&mut w, "Guests can change what plays");
+            w.wait().await;
+            w.save(&shot("rights"));
+            for (name, goes) in [("Ida", true), (LOOP.1, false)] {
+                let label = format!("Remove {name}");
+                press_in_pane(&mut w, &label);
+                w.frames(30);
+                w.save(&shot(if goes { "ask" } else { "ask-long" }));
+                w.click("Remove");
+                w.wait().await;
+                w.frames(40);
+                assert_eq!(w.find(&label).is_none(), goes, "{tag} {name}");
+                assert!(goes || told(&w, "did not take them out"), "{tag}");
+            }
+            press_in_pane(&mut w, "End the Jam");
+            w.frames(30);
+            w.save(&shot("end"));
+            w.click("Cancel");
+            w.frames(30);
+            press_in_pane(&mut w, "End the Jam");
+            w.frames(30);
+            w.click("End it for everybody");
+            w.wait().await;
+            w.frames(30);
+            assert!(!w.desk().v.jam.is_on() && told(&w, "The Jam is over"), "{tag}");
+            w.save(&shot("none"));
+            // Each control has a name, and the keyboard gets to it.
+            w.host.ctx.set_focus(Some(w.node("Start a Jam").expect("the button").id));
+            w.tap(Key::Tab);
+            w.key(Key::Tab, false, true);
+            assert_eq!(w.on(), "Start a Jam", "{tag}");
+            w.tap(Key::Enter);
+            w.wait().await;
+            w.save(&shot("keys"));
+            assert!(w.desk().v.jam.is_on(), "{tag}");
+            w.desk().use_jam(false);
+            w.wait().await;
+            assert!(!w.desk().v.jam.is_on() && w.desk().v.pane == Pane::None, "{tag}: no Jam goes on that nobody can end");
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+/// A link leads to the Jam of somebody else, whose queue gets the songs from then on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_jam_of_a_friend_is_joined() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let small = size == SMALL;
+            let (mut w, songs) = kitchen(skin, size, false).await;
+            let shot = |s: &str| format!("49-guest-{tag}{}-{s}", if small { "-small" } else { "" });
+            let open = |w: &mut Walk, link: &str| w.app.0.open(&mut w.host.ctx, link);
+            linked(&mut w);
+            // Without the switch the link says what it needs, and one press is enough.
+            open(&mut w, "https://open.spotify.com/socialsession/friend7?si=1");
+            w.frames(40);
+            assert!(told(&w, "leads to a Jam") && w.desk().v.pane == Pane::None, "{tag}");
+            w.save(&shot("off"));
+            let at = w.host.ctx.toast_buttons().last().expect("the button of the toast").center();
+            w.press(at);
+            w.wait().await;
+            w.frames(40);
+            assert!(w.desk().extra.jam && w.desk().v.pane == Pane::Jam, "{tag}");
+            w.save(&shot("invitation"));
+            w.click("Not now");
+            w.wait().await;
+            w.save(&shot("none"));
+
+            // The same link in the field of the panel.
+            let field = w.host.ctx.access_nodes().iter().find(|n| n.role == Role::TextInput && n.rect.left() > w.host.ctx.screen.right() - 400. && n.rect.top() > 90.).expect("the field").rect.center();
+            w.press(field);
+            w.text("https://open.spotify.com/socialsession/over");
+            w.wait().await;
+            w.frames(30);
+            w.save(&shot("over"));
+            assert!(w.find("Join").is_none(), "{tag}");
+            w.click("OK");
+            w.wait().await;
+            for (token, joins) in [("free", false), ("friend7", true)] {
+                open(&mut w, &format!("spotify:socialsession:{token}"));
+                w.wait().await;
+                w.click("Join");
+                w.frames(8);
+                w.wait().await;
+                w.frames(40);
+                w.save(&shot(token));
+                assert_eq!(w.desk().v.jam.is_on(), joins, "{tag} {token}");
+            }
+            assert!(w.find("Remove Ida").is_none() && w.find("Guests can change what plays").is_none(), "{tag}: that is for the host");
+
+            // A song goes to the others, and not into the queue here.
+            let before = w.desk().player.snapshot().upcoming.len();
+            w.desk().v.pane = Pane::None;
+            w.wait().await;
+            w.scroll_to(&songs[2], 300.).await;
+            w.right_press(w.top(&songs[2]));
+            w.frames(40);
+            assert!(w.find("Start a Jam").is_none(), "{tag}: there is one already");
+            w.click("Add to queue");
+            w.wait().await;
+            assert_eq!(w.desk().player.snapshot().upcoming.len(), before, "{tag}");
+            // Several go one after the other, and a file of this computer cannot go at all.
+            let some = |n: usize, uri: &str| Track { uri: uri.into(), title: format!("Song {n}"), ..Default::default() };
+            for (n, uri) in ["spotify:track:one", "spotify:local:::own:180", "spotify:track:two"].into_iter().enumerate() {
+                assert!(w.desk().add_to_jam(&some(n, uri)), "{tag}")
+            }
+            for _ in 0..400 {
+                if w.desk().v.jam.is_quiet() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                w.frames(1)
+            }
+            w.frames(20);
+            assert!(told(&w, "Song 1") && !told(&w, "Song 0") && !told(&w, "Song 2") && w.desk().v.jam.is_quiet(), "{tag}");
+            w.save(&shot("added"));
+
+            jam_tells(&mut w, "YOU_WERE_KICKED", &[], 0);
+            w.frames(40);
+            assert!(!w.desk().v.jam.is_on() && told(&w, "has taken you out"), "{tag}");
+            w.save(&shot("out"));
+
+            // What is missing says what to do about it.
+            w.desk().extra.no_connect = true;
+            w.desk().v.pane = Pane::Jam;
+            w.wait().await;
+            w.save(&shot("alone"));
+            assert!(w.find("Turn on").is_some(), "{tag}");
+            w.desk().extra.no_connect = false;
+            w.desk().v.connect = crate::connect::ConnectState { enabled: true, status: "Connection timed out".into(), ..Default::default() };
+            w.frames(20);
+            w.save(&shot("offline"));
+        }
+    }
+    css::set_skin(Skin::Glass);
+}

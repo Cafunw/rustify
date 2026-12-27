@@ -601,6 +601,9 @@ impl Desk {
             if icon(ui, label, b, i, tr(label), self.v.pane == pane) {
                 self.flip(pane)
             }
+            if pane == Pane::Connect {
+                self.jam_mark(ui, b)
+            }
         }
         self.dj_button(ui, sub(a, x - 40., 22., 36., 36.))
     }

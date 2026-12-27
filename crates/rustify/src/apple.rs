@@ -2071,6 +2071,9 @@ impl Desk {
                 if glyph(ui, label, at(w - n), z, i, tr(label), 0.92, self.v.pane == pane).clicked() {
                     self.flip(pane)
                 }
+                if pane == Pane::Connect {
+                    self.jam_mark(ui, self.v.devices_button)
+                }
             }
             ui.opacity = opacity
         }
@@ -2244,6 +2247,7 @@ impl Desk {
             Pane::Connect => tr("Devices"),
             Pane::AudioOutput => tr("Audio output"),
             Pane::Friends => tr("Friend activity"),
+            Pane::Jam => tr("Jam"),
             _ => "",
         };
         // The lyrics have the sheet for themselves, as in Music. Their button in the player closes them.
@@ -2262,6 +2266,7 @@ impl Desk {
                 Pane::Connect => self.connect_pane(ui),
                 Pane::AudioOutput => self.devices(ui),
                 Pane::Friends => self.friends(ui),
+                Pane::Jam => self.jam_pane(ui),
                 _ => match self.audio.now_playing.clone() {
                     Some(t) => self.verse(ui, ui.available(), &t, self.audio.position_ms, false),
                     None => {

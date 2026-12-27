@@ -761,7 +761,7 @@ impl Desk {
         if tracks.is_empty() {
             return ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
         }
-        match at.filter(|_| self.remote_target().is_none()) {
+        match at.filter(|_| self.remote_target().is_none() && !self.v.jam.is_guest()) {
             Some(at) => self.player.insert_upcoming(at, tracks),
             None => tracks.iter().for_each(|t| self.queue_track_active(t, false)),
         }
@@ -2335,6 +2335,10 @@ impl Desk {
         } else {
             note(ui, tr("Rustify plays on its own"))
         }
+        if self.setting_switch(ui, tr("Jam (beta)"), self.extra.jam) {
+            self.use_jam(!self.extra.jam)
+        }
+        note(ui, tr("Listen together and share one queue. Beginning one needs Premium. Spotify can change this at any time, and then it stops working."));
         if !searching { group(ui, tr("Appearance")); }
         if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "Liquid Glass", "interface", "Color themes"]) {
             if searching {

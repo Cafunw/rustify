@@ -377,6 +377,7 @@ pub enum Pane {
     AudioOutput,
     Details,
     Friends,
+    Jam,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Transition {
@@ -871,6 +872,9 @@ pub struct Extras {
     #[serde(default)]
     pub control_port: u16,
     pub no_connect: bool,
+    /// Whether Jams can be begun and joined.
+    #[serde(default)]
+    pub jam: bool,
     pub custom_css: bool,
     /// From before every theme was a part of the app: a style sheet that changed one.
     /// [`themes::convert`] takes it apart.
@@ -1307,6 +1311,7 @@ pub struct View {
     pub visual: visual::Visual,
     pub journey: journey::Journey,
     pub concerts: concerts::Concerts,
+    pub jam: jam::Jam,
     pub wander: wander::State,
     pub tune: tune::State,
     pub stretch: stretch::Stretch,

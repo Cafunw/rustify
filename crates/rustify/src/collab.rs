@@ -49,6 +49,17 @@ enum Link {
     Asked,
     There(String),
 }
+/// What a line with somebody says.
+pub struct PersonLine<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub picture: &'a ImageSet,
+    /// What they are in it.
+    pub part: &'a str,
+    /// What is asked before they are taken out, where that is possible.
+    pub question: &'a str,
+    pub can_go: bool,
+}
 /// One of the people, and what happens to them.
 struct Member {
     who: Person,
@@ -212,7 +223,7 @@ impl Desk {
                 self.jobs.blend(id.clone());
                 About::JoinBlend { id, blend: None }
             }
-            Invitation::Jam(_) => return ctx.toast(Some(Icon::Info), tr("This link isn’t available in the catalog")),
+            Invitation::Jam(token) => return self.invited_to_jam(ctx, token),
             Invitation::Short(link) => {
                 ctx.toast(Some(Icon::Link), tr("Looking up the link…"));
                 return self.jobs.whole_link(link);
@@ -422,20 +433,33 @@ impl Desk {
             self.jobs.take_out(uri.to_owned(), who)
         }
     }
-    /// A line with somebody. Returns whether they shall go, which is asked once more before.
     fn member(&mut self, ui: &mut Ui, a: Rect, m: &mut Member, can_go: bool, me: bool) -> bool {
-        let name = if me { tr("You") } else { &m.who.name };
-        let id = ui.make_id(("member", &m.who.username));
-        let asks = ui.ctx.animate_bool(id, m.asks || m.waits, Tuning::SNAP).clamp(0., 1.);
-        self.cover(ui, rect(a.left(), a.center().y - FACE * 0.5, FACE, FACE), &m.who.picture, true, Icon::User);
+        let who = PersonLine {
+            key: &m.who.username,
+            name: if me { tr("You") } else { &m.who.name },
+            picture: &m.who.picture,
+            part: if m.who.owner { tr("Owner") } else { tr("Collaborator") },
+            question: tr("Take them out of the playlist?"),
+            can_go,
+        };
+        self.person_line(ui, a, &who, &mut m.asks, m.waits)
+    }
+    /// A line with somebody. Returns whether they shall go, which is asked once more before.
+    pub fn person_line(&mut self, ui: &mut Ui, a: Rect, who: &PersonLine, asked: &mut bool, waits: bool) -> bool {
+        let (name, can_go) = (who.name, who.can_go);
+        let id = ui.make_id(("member", who.key));
+        let asks = ui.ctx.animate_bool(id, *asked || waits, Tuning::SNAP).clamp(0., 1.);
+        self.cover(ui, rect(a.left(), a.center().y - FACE * 0.5, FACE, FACE), who.picture, true, Icon::User);
         let (no, yes) = (tr("Cancel"), tr("Remove"));
         let w = [button_width(ui, no, 13., 26., 60.), button_width(ui, yes, 13., 26., 60.)];
         let keeps = if can_go { lerp(44., w[0] + w[1] + 24., asks) } else { 8. };
-        let part = if m.who.owner { tr("Owner") } else { tr("Collaborator") };
         let old = ui.opacity;
         // The question takes the place of what they are.
-        for (said, t) in [(part, 1. - 2. * asks), (tr("Take them out of the playlist?"), 2. * asks - 1.)] {
-            if t > 0.01 {
+        // Next to the buttons there may be too little room for it, and they say enough.
+        let room = a.width() - FACE - 38. - w[0] - w[1];
+        let fits = ui.ctx.measure(who.question, 12.5 * 0.86, Weight::Regular).x <= room;
+        for (said, t) in [(who.part, 1. - 2. * asks), (if fits { who.question } else { "" }, 2. * asks - 1.)] {
+            if t > 0.01 && !said.is_empty() {
                 ui.opacity = old * t;
                 text_snug(ui, rect(a.left() + FACE + 14., a.center().y + 1., a.width() - FACE - 14. - keeps, 18.), said, 12.5, Weight::Regular, MUTED)
             }
@@ -445,7 +469,7 @@ impl Desk {
         if !can_go {
             return false;
         }
-        if m.waits {
+        if waits {
             sized_spinner(ui, vec2(a.right() - 20., a.center().y), 0.9, 7.);
             return false;
         }
@@ -453,17 +477,17 @@ impl Desk {
         if asks < 0.99 {
             ui.opacity = old * (1. - asks);
             let (on, b) = (ui.enabled, rect(a.right() - 38., a.center().y - 17., 34., 34.));
-            ui.enabled = on && !m.asks;
-            m.asks |= icon(ui, ("member-out", &m.who.username), b, Icon::Close, &tf("Remove {name}", &[("name", name)]), false);
+            ui.enabled = on && !*asked;
+            *asked |= icon(ui, ("member-out", who.key), b, Icon::Close, &tf("Remove {name}", &[("name", name)]), false);
             ui.enabled = on
         }
         if asks > 0.01 {
             ui.opacity = old * asks;
             let (on, x) = (ui.enabled, a.right() - 4. - w[1] + 14. * (1. - asks));
-            ui.enabled = on && m.asks;
-            go = button(ui, ("member-yes", &m.who.username), rect(x, a.center().y - 15., w[1], 30.), yes, None, 13., Tone::Danger, true);
-            if button(ui, ("member-no", &m.who.username), rect(x - w[0] - 8., a.center().y - 15., w[0], 30.), no, None, 13., Tone::Main, false) {
-                m.asks = false
+            ui.enabled = on && *asked;
+            go = button(ui, ("member-yes", who.key), rect(x, a.center().y - 15., w[1], 30.), yes, None, 13., Tone::Danger, true);
+            if button(ui, ("member-no", who.key), rect(x - w[0] - 8., a.center().y - 15., w[0], 30.), no, None, 13., Tone::Main, false) {
+                *asked = false
             }
             ui.enabled = on
         }

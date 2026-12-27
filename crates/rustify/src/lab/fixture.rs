@@ -849,3 +849,60 @@ fn every_linked_page_exists() {
     let uris: HashSet<_> = all_tracks().into_iter().map(|t| t.uri).collect();
     assert_eq!(uris.len(), all_tracks().len());
 }
+
+/// Somebody in a Jam, as Spotify describes them.
+pub fn jammer(id: &str, name: &str, picture: &str, came: u64) -> serde_json::Value {
+    let url = art(picture).sources.first().map(|s| s.url.clone()).unwrap_or_default();
+    serde_json::json!({ "id": format!("m-{id}"), "username": id, "display_name": name, "large_image_url": url, "is_current_user": id == "mira", "joined_timestamp": came })
+}
+/// A Jam of the first of these people at this time.
+pub fn jam_of(people: Vec<serde_json::Value>, at: u64) -> serde_json::Value {
+    let (host, device) = (people[0]["id"].clone(), if people[0]["username"] == "mira" { "Rustify" } else { "Kitchen" });
+    serde_json::json!({
+        "session_id": format!("jam-{}", host.as_str().unwrap_or_default()),
+        "join_session_token": "3vYQ7fKq2Lw9ZbT1xAa5Rd",
+        "session_owner_id": host,
+        "session_members": people,
+        "is_session_owner": device == "Rustify",
+        "active": true,
+        "queue_only_mode": false,
+        "maxMemberCount": 32,
+        "timestamp": at,
+        "host_device_info": { "device_name": device },
+        "user_capabilities": { "invite": true, "remove_participants": true },
+    })
+}
+pub fn jam(ask: jam::Ask) -> jam::News {
+    use jam::{Ask, News};
+    use rustify_core::jam::{push, Push, Session, Trouble};
+    let read = |v: serde_json::Value| match push(&v) {
+        Some(Push::Now(s)) => *s,
+        _ => Session::default(),
+    };
+    let friends = || vec![jammer("ida", "Ida", "p_vera", 1), jammer("tomas", "Tomas Berg", "room", 2), jammer("lev", "Лев Каменский", "", 3)];
+    match ask {
+        Ask::Now => News::Now(Ok(None)),
+        Ask::Start => News::Began(Ok(read(jam_of(vec![jammer("mira", "Mira", "avatar", 1)], 10)))),
+        Ask::Look(token) => {
+            let found = match token.as_str() {
+                "over" => Err(Trouble::Over),
+                "away" => Err(Trouble::Away),
+                _ => Ok(read(jam_of(friends(), 10))),
+            };
+            News::Looked(token, found)
+        }
+        Ask::Join(token) => {
+            let mut all = friends();
+            all.push(jammer("mira", "Mira", "avatar", 9));
+            let found = if token == "free" { Err(Trouble::Refused) } else { Ok(read(jam_of(all, 11))) };
+            News::Joined(token, found)
+        }
+        Ask::Leave(..) => News::Left(Ok(())),
+        Ask::Remove(_, who) => {
+            let done = who != "m-loop";
+            News::Removed(who, done)
+        }
+        Ask::AddOnly(on) => News::AddOnly(on, true),
+        Ask::Add(_, _, title) => News::Added(title, Ok(())),
+    }
+}
