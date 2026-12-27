@@ -547,7 +547,8 @@ impl Desk {
         let wants = self.table_wants(ui, list, &offers, sort);
         let free = end - text_x - 8.;
         let fits = fitting(free, &wants);
-        let id = Id::new(("columns", list.uri, self.mixes(list.uri)));
+        // The search has two lists of songs below each other, of which one has less room.
+        let id = ui.make_id(("columns", list.uri, self.mixes(list.uri)));
         let mut cells: Vec<Cell> = offers
             .iter()
             .map(|(c, _)| {
