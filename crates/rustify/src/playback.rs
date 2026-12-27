@@ -359,6 +359,11 @@ impl Desk {
         let duration = self.audio.duration_ms.max(1);
         let mut pos = displayed_progress(self.shown_position(ui.ctx), duration, self.v.seek);
         let pad = if duration >= 3600000 { 62. } else { 46. };
+        // The mark of another speed comes in behind the time, and the line makes room for it.
+        let there = self.speed_mark_there(ui);
+        let whole = a;
+        let a = sub(a, 0., 0., a.width() - speed::MARK * there.min(1.), a.height());
+        self.speed_mark(ui, sub(whole, whole.width() - speed::MARK, 0., speed::MARK, 32.), there);
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
         // The wave of the song takes the place of the line, and the thumb is there only while it is held.
         let (id, shown) = (ui.make_id("wave"), self.v.wave.shown());
@@ -976,7 +981,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual) = (false, false, false, false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut speed) = (false, false, false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
@@ -1018,6 +1023,14 @@ impl Desk {
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
                     (close, key) = (true, true)
                 }
+            }
+            if self.has_speed() {
+                let now = self.other_speed().map(speed::label).unwrap_or_default();
+                if ui.add(MenuItem::new(tr("Playback speed")).icon(Icon::Clock).shortcut(&now)).clicked() {
+                    (close, speed) = (true, true)
+                }
+            }
+            if self.movable().is_some() {
                 if ui.add(MenuItem::new(tr("Sing along")).icon(Icon::Mic).checked(self.sings()).shortcut(&sing)).clicked() {
                     self.toggle_voice()
                 }
@@ -1085,6 +1098,9 @@ impl Desk {
         }
         if away {
             self.open_away(ctx)
+        }
+        if speed {
+            self.open_speed(ctx)
         }
         if key {
             (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);

@@ -57,14 +57,14 @@ fn after(a: &PlayerState) -> Option<usize> {
 }
 /// The song that comes by itself when this one ends, and in how many seconds that is.
 fn comes(a: &PlayerState) -> Option<(usize, f64)> {
-    let song = a.now_playing.as_ref().filter(|t| t.narration.is_none())?;
+    a.now_playing.as_ref().filter(|t| t.narration.is_none())?;
     let stays = !a.auto_advance || a.repeat == RepeatMode::Track || matches!(a.ab_repeat, AbRepeat::Active { .. });
     if stays || !a.is_playing() || a.duration_ms == 0 {
         return None;
     }
-    let left = a.duration_ms.saturating_sub(a.position_ms) as f64 / 1000.;
-    let pace = if rustify_player::is_speech(song) { a.pace.max(0.1) as f64 } else { 1. };
-    Some((after(a)?, left / pace))
+    // Behind the end that the listener has set, the rest of it is heard.
+    let end = a.ends_ms.filter(|end| *end > a.position_ms).unwrap_or(a.duration_ms);
+    Some((after(a)?, end.saturating_sub(a.position_ms) as f64 / 1000. / a.speed().max(0.1) as f64))
 }
 fn playing_now(a: &PlayerState) -> (String, u64) {
     (a.now_playing.as_ref().map(|t| t.uri.clone()).unwrap_or_default(), a.playback_generation)

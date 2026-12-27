@@ -79,12 +79,14 @@ impl Engine {
     pub(super) fn start_of_this(&self) -> u64 {
         self.state.now_playing.as_ref().and_then(|t| self.start_of(t)).unwrap_or(0)
     }
+    /// Where a song ends, if somebody has set that.
+    pub(super) fn own_end(&self, track: &Track) -> Option<u64> {
+        let (_, to) = self.queue.marks.part(&track.uri, track.duration_ms);
+        (track.narration.is_none() && to > 0 && (track.duration_ms == 0 || to < track.duration_ms)).then_some(to)
+    }
     /// Whether the song that plays has come to the end that was set for it.
     pub(super) fn at_its_end(&mut self, pos: u64) -> bool {
-        let Some(track) = self.state.now_playing.as_ref().filter(|_| self.state.ab_repeat == AbRepeat::Off && !self.state.mixing) else { return false };
-        let own = self.queue.marks.part(&track.uri, track.duration_ms).1;
-        let own = (own > 0 && (track.duration_ms == 0 || own < track.duration_ms)).then_some(own);
-        let Some(end) = own.or_else(|| self.last_sound(track)) else { return false };
+        let Some(end) = self.state.ends_ms.filter(|_| self.state.ab_repeat == AbRepeat::Off && !self.state.mixing) else { return false };
         if pos < end {
             self.ends.before = true;
             return false;
@@ -95,6 +97,7 @@ impl Engine {
         self.queue.marks = marks;
         // An end that is set to what is heard just now counts from the next time on.
         self.ends.before = false;
+        self.show_skips();
         self.sync_queue_state();
         self.publish()
     }

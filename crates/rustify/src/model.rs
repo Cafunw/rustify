@@ -973,6 +973,8 @@ pub struct Extras {
     pub mixes: HashMap<String, mixer::Mix>,
     /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
     pub transpose: rustify_player::Transpose,
+    /// At another speed the key of a song moves along, as on a record.
+    pub speed_moves_key: bool,
     /// Whether the new Mix effects and looping controls were opted into.
     #[serde(default)]
     pub mix_effects: bool,
@@ -1225,6 +1227,8 @@ pub struct View {
     pub signal: signal::Shown,
     pub headphones: headphones::Chooser,
     pub sing: sing::Sing,
+    pub pace: speed::Pace,
+    pub speed_from: speed::Opener,
     pub away: distance::Away,
     /// What the menu of the key grows out of, and whether that is the button for more controls.
     pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,

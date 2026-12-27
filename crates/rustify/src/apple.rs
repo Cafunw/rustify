@@ -987,6 +987,7 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.speed_menu(ctx);
         self.signal_path(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
@@ -2092,7 +2093,10 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
-        let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40., 34.);
+        // The mark of another speed stands before the dots.
+        let there = self.speed_mark_there(ui);
+        let mark = speed::MARK * there.min(1.);
+        let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40. - mark, 34.);
         if was < 0.5 {
             self.v.right_targets.push((words, Menu::track(t.clone(), None)))
         }
@@ -2100,6 +2104,7 @@ impl Desk {
         // The dots leave nothing behind.
         ui.opacity = opacity * (1. - was);
         self.more_button(ui, rect(a.left() + right - 32., mid - 13., 26., 26.), true);
+        self.speed_mark(ui, rect(words.right() - speed::MARK + mark, mid - 16., speed::MARK, 32.), there);
         (ui.opacity, ui.enabled) = (opacity, enabled);
         if was > 0.01 {
             let soft = 6.;
@@ -2673,7 +2678,9 @@ impl Desk {
             let duration = self.audio.duration_ms;
             let past = (duration as f32 * now) as u64;
             text(ui, sub(a, 0., 72., 80., 16.), &format_ms(past), 11., Weight::Medium, MUTED);
-            right(ui, sub(a, w - 80., 72., 80., 16.), &format!("−{}", format_ms(duration.saturating_sub(past))), 11., Weight::Medium, MUTED)
+            right(ui, sub(a, w - 80., 72., 80., 16.), &format!("−{}", format_ms(duration.saturating_sub(past))), 11., Weight::Medium, MUTED);
+            let there = self.speed_mark_there(ui);
+            self.speed_mark(ui, sub(a, (w - speed::MARK) * 0.5, 66., speed::MARK, 28.), there)
         }
         let m = vec2(a.center().x, a.top() + 116.);
         let far = (w * 0.5 - 12.).min(176.);

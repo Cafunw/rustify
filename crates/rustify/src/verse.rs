@@ -19,11 +19,11 @@ const PANEL_REST: f32 = 0.3;
 const RUBY_LEADING: f32 = 1.5;
 
 /// The player tells its position 40 times a second, which light that moves over a letter shows.
-/// This goes on evenly in between.
-pub fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
+/// This goes on evenly in between, `speed` times as fast as other clocks.
+pub fn clock(ui: &mut Ui, pos: u64, playing: bool, speed: f32) -> u64 {
     let (id, time) = (ui.make_id("clock"), ui.ctx.time);
     let ms = match ui.ctx.try_get::<(f64, f64)>(id) {
-        Some((ms, at)) if playing => steady(ms, (time - at) * 1000., pos as f64),
+        Some((ms, at)) if playing => steady(ms, (time - at) * 1000. * speed as f64, pos as f64),
         _ => pos as f64,
     };
     ui.ctx.set(id, (ms, time));
@@ -304,7 +304,7 @@ impl Desk {
         let paper = card.map(|_| self.cover_color(Some((&song.art, song.color))).lerp(Color::WHITE, 0.72));
         let back = self.stepped_back(ui.ctx);
         let done = ui.in_rect(("verse", &song.uri, big, card.is_some()), b, |ui| {
-            let now = clock(ui, pos, playing).saturating_add_signed(self.extra.offset as i64);
+            let now = clock(ui, pos, playing, self.audio.speed()).saturating_add_signed(self.extra.offset as i64);
             let source = (Arc::as_ptr(page.as_ref().unwrap()) as usize, found.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize));
             let metric = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), source, show, song.duration_ms));
             // What moves is kept apart from that, so it goes on when the lines are laid out anew.

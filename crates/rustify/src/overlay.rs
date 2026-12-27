@@ -387,7 +387,7 @@ impl Desk {
         let size = letters(self.extra.desk_lyrics_size).min(area.height() / 1.2);
         let gap = size * GAP;
         let playing = self.audio.is_playing();
-        let now = clock(ui, self.audio.position_ms, playing).saturating_add_signed(self.extra.offset as i64);
+        let now = clock(ui, self.audio.position_ms, playing, self.audio.speed()).saturating_add_signed(self.extra.offset as i64);
         let last = words.map_or(0, |w| w.rows.len());
         let sung = words.map_or(0, |w| w.rows.partition_point(|r| r.from <= now));
         let (id, time) = (ui.make_id("line"), ui.ctx.time);

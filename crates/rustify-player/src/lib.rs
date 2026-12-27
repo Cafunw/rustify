@@ -167,6 +167,8 @@ pub struct PlayerState {
     pub song_speed: Speed,
     /// The silent parts of this song that are skipped, in ms.
     pub skips: Arc<Vec<(u32, u32)>>,
+    /// Where this song ends for the listener, if that is before its last moment.
+    pub ends_ms: Option<u64>,
     pub finished_serial: u64,
     /// Manual Next reached the end without a playable continuation.
     pub empty_next_serial: u64,
@@ -235,6 +237,7 @@ impl Default for PlayerState {
             pace: 1.,
             song_speed: Speed::default(),
             skips: Default::default(),
+            ends_ms: None,
             volume: 0.8,
             volumes: Default::default(),
             gone: None,

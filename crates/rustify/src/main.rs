@@ -51,6 +51,7 @@ mod model;
 mod sheet;
 mod signal;
 mod sing;
+mod speed;
 mod stage;
 mod sung;
 mod verse;

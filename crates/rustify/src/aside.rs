@@ -95,6 +95,7 @@ own! {
     key_at: Option<f32>,
     signal: signal::Shown,
     away: distance::Away,
+    speed_from: speed::Opener,
     player_bar: Rect,
     player_art: Rect,
     queue_tab: u8,
@@ -221,6 +222,7 @@ impl Desk {
         if css::apple() { self.aside_apple(ctx) } else { self.aside_plain(ctx, glow) }
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.speed_menu(ctx);
         self.signal_path(ctx);
         self.away_room(ctx);
         self.menu(ctx);

@@ -342,6 +342,7 @@ enum Do {
     Pace(f32),
     Picture(visual::Pick),
     Visualizer,
+    Speed,
     /// Hides this entry of the sidebar, or shows it again.
     Hide(SideHidden, bool),
     Open(Route),
@@ -1410,6 +1411,15 @@ impl Desk {
                     let shift = self.extra.transpose.of(&t.uri);
                     let entry = Entry::new(Icon::Sliders, tr("Key"), Do::Key);
                     list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) });
+                }
+                if self.has_speed() {
+                    let entry = Entry::new(Icon::Clock, tr("Playback speed"), Do::Speed);
+                    list.push(match self.other_speed() {
+                        Some(speed) => entry.hint(speed::label(speed)),
+                        None => entry,
+                    })
+                }
+                if self.movable().is_some() {
                     list.push(Entry::switch(Icon::Mic, tr("Sing along"), self.sings(), Do::Sing).hint(self.extra.shortcuts.label(shortcuts::Action::SingAlong)))
                 }
                 if self.signal_light().is_some() {
@@ -2349,6 +2359,7 @@ impl Desk {
                 }
                 Do::Picture(pick) => self.pick_visual(ctx, pick),
                 Do::Visualizer => self.open_visual(ctx),
+                Do::Speed => self.open_speed(ctx),
                 Do::Pace(pace) => {
                     self.extra.pace = (pace != 1.).then_some(pace);
                     self.save();

@@ -62,20 +62,19 @@ impl Engine {
         let edges = self.queue.album_in_order(track).is_none() && self.queue.next_blend(track).is_none();
         skipped(quiet, track.duration_ms as u32, self.quiet.on, edges)
     }
-    /// Tells what is skipped of the song that plays.
+    /// Tells what is skipped of the song that plays, and where it ends.
     pub(super) fn show_skips(&mut self) -> bool {
         let skips = self.state.now_playing.as_ref().map(|t| self.skips(t)).unwrap_or_default();
-        let other = *self.state.skips != skips;
+        let silence = |t: &Track| skips.last().filter(|s| s.0 > 0 && s.1 as u64 >= t.duration_ms).map(|s| s.0 as u64);
+        let ends = self.state.now_playing.as_ref().and_then(|t| self.own_end(t).or_else(|| silence(t)));
+        let other = *self.state.skips != skips || self.state.ends_ms != ends;
         if other {
-            self.state.skips = Arc::new(skips)
+            (self.state.skips, self.state.ends_ms) = (Arc::new(skips), ends)
         }
         other
     }
     pub(super) fn first_sound(&self, track: &Track) -> Option<u64> {
         self.skips(track).first().filter(|s| s.0 == 0).map(|s| s.1 as u64)
-    }
-    pub(super) fn last_sound(&self, track: &Track) -> Option<u64> {
-        self.state.skips.last().filter(|s| s.0 > 0 && s.1 as u64 >= track.duration_ms).map(|s| s.0 as u64)
     }
     /// Goes on with the next sound when this one is silent for long. Returns the place of it.
     pub(super) fn over_quiet(&mut self, pos: u64) -> Option<u64> {

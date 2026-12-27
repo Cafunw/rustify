@@ -41,6 +41,8 @@ pub enum Action {
     ShowPlaying,
     SingAlong,
     Visualizer,
+    Slower,
+    Faster,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -53,7 +55,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 42] = [
+const ACTIONS: [(Action, &str, &str); 44] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -87,6 +89,8 @@ const ACTIONS: [(Action, &str, &str); 42] = [
     (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
     (Action::SingAlong, "Sing along", "Alt+Shift+V"),
     (Action::Visualizer, "Visualizer", "V"),
+    (Action::Slower, "Slower", "Alt+Shift+Down"),
+    (Action::Faster, "Faster", "Alt+Shift+Up"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -123,7 +127,7 @@ impl Action {
     }
     /// Is about the player and not about pages, so it works in a window that has only that.
     fn of_player(self) -> bool {
-        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying | Self::SingAlong)
+        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying | Self::SingAlong | Self::Slower | Self::Faster)
     }
     /// Goes on while its keys are held.
     pub fn repeats(self) -> bool {
@@ -415,6 +419,8 @@ impl Desk {
             Action::ShowPlaying => self.show_playing(ctx),
             Action::SingAlong => self.toggle_voice(),
             Action::Visualizer => self.toggle_visual(ctx),
+            Action::Slower => self.step_speed(-1),
+            Action::Faster => self.step_speed(1),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.
