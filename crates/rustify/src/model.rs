@@ -78,7 +78,7 @@ impl Route {
         Self::link(&s.uri).filter(|r| matches!(r, Self::Genre(_) | Self::Section(_)))
     }
     pub fn link(raw: &str) -> Option<Self> {
-        const KINDS: [&str; 14] = ["author", "track", "playlist", "artist", "album", "episode", "show", "collection", "audiobook", "chapter", "user", "genre", "page", "section"];
+        const KINDS: [&str; 15] = ["author", "prerelease", "track", "playlist", "artist", "album", "episode", "show", "collection", "audiobook", "chapter", "user", "genre", "page", "section"];
         let raw = raw.trim();
         let uri = if let Some(link) = raw.strip_prefix("https://open.spotify.com/") {
             // A language or the word "embed" may come first.
@@ -120,7 +120,7 @@ impl Route {
             ("artist", Some("discography")) => Self::Records(artist()),
             ("audiobook", _) => Self::item(&format!("spotify:show:{id}")),
             ("chapter", _) => Self::item(&format!("spotify:episode:{id}")),
-            ("track" | "playlist" | "artist" | "album" | "episode" | "show" | "collection", _) => Self::item(&format!("spotify:{k}:{id}")),
+            ("track" | "playlist" | "artist" | "album" | "episode" | "show" | "collection" | "prerelease", _) => Self::item(&format!("spotify:{k}:{id}")),
             _ => return None,
         })
     }
@@ -154,6 +154,8 @@ pub enum Page {
     Artist(ArtistPage),
     Show(ShowPage, Vec<Track>),
     Episode(podcast::Episode),
+    /// A record that is not out yet.
+    Coming(rustify_core::prerelease::Announced),
     Track(Track),
     Recent(RecentsPage),
     Files(Vec<Track>),
@@ -219,6 +221,7 @@ impl Page {
             Self::Artist(p) => p.color,
             Self::Show(p, _) => p.show.color,
             Self::Episode(e) => e.color,
+            Self::Coming(a) => a.color,
             Self::Track(t) => t.color,
             Self::Genre(g) => g.color,
             _ => None,
@@ -871,6 +874,9 @@ pub struct Extras {
     pub hide_ai: bool,
     #[serde(default)]
     pub ai_allowed: Vec<String>,
+    /// The records that were saved before they came out, for a word on that day.
+    #[serde(default)]
+    pub pre_saved: Vec<coming::Waiting>,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
@@ -1202,6 +1208,7 @@ pub struct View {
     pub skips: skips::Told,
     pub ai: ai_music::AiMusic,
     pub friends: friends::Friends,
+    pub coming: coming::Coming,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,
     /// What was cleared in it, while it goes out of sight.

@@ -23,6 +23,7 @@ pub mod moods;
 pub mod pathfinder;
 pub mod playplay;
 pub mod podcast;
+pub mod prerelease;
 pub mod proxy;
 pub mod readings;
 pub mod released;

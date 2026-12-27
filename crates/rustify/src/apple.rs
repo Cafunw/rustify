@@ -408,7 +408,7 @@ fn makes_room(route: &Route, page: Option<&Page>) -> Option<bool> {
     match Place::of(route) {
         Some(place) => Some(place == Place::Songs),
         None if *route == Route::Settings => Some(false),
-        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Files(_))),
+        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Coming(_) | Page::Files(_))),
     }
 }
 /// The best match of a search and the songs next to it on a page of this width: how wide the first one is
@@ -758,7 +758,7 @@ fn stage_glass(ui: &mut Ui, key: &str, a: Rect, material: Material) {
     ui.painter().glass(&g)
 }
 /// The white button that plays a page.
-fn capsule(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, i: Icon) -> bool {
+pub fn capsule(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, i: Icon) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let d = press(ui, &r);
     if matches!(i, Icon::Pause) {
@@ -1058,6 +1058,7 @@ impl Desk {
             Page::Track(t) => &t.art,
             Page::Show(s, _) => &s.show.art,
             Page::Episode(e) => &e.art,
+            Page::Coming(a) => &a.art,
             _ => return None,
         };
         p.color().or_else(|| self.art.color(art)).map(page_color)
@@ -1200,7 +1201,7 @@ impl Desk {
             ui.ctx.set_negative(was);
         }
         // What is written there is only a trace of each line, as nobody could read it.
-        let small = if c.round && foot.is_none() { String::new() } else { i18n::subtitle(&strip_html(&c.subtitle)).to_string() };
+        let small = if c.round && foot.is_none() { String::new() } else { coming::card_words(&c.uri, &c.subtitle) };
         let (first, second) = if foot.is_some() { (27., 46.) } else { (16., 32.) };
         for (words, y, ink) in [(item_title(&c.uri, &c.title), first, 0.3), (&small, second, 0.18)] {
             let wide = ui.ctx.measure(words, 12.5, Weight::Medium).x.min(cover.width());
@@ -1618,6 +1619,7 @@ impl Desk {
             Some(Page::List(l)) => Some((&l.uri, &l.title, &l.art)),
             Some(Page::Show(s, _)) => Some((&s.show.uri, &s.show.name, &s.show.art)),
             Some(Page::Episode(e)) => Some((&e.uri, &e.name, &e.art)),
+            Some(Page::Coming(a)) => Some((&a.uri, &a.title, &a.art)),
             _ => None,
         };
         // Spotify has previews of the songs for some pages.
@@ -1767,7 +1769,7 @@ impl Desk {
                     let item = LibraryItem { kind: LibraryKind::Playlist, subtitle: l.owner.clone(), ..item };
                     Menu::Whole { item, own: l.owner == "You", tracks: songs(&self.playlist_tracks_ordered(l)) }
                 }
-                Some(Page::Show(..)) => Menu::Details(uri.clone(), name.clone(), false),
+                Some(Page::Show(..) | Page::Coming(_)) => Menu::Details(uri.clone(), name.clone(), false),
                 Some(Page::Episode(e)) => Menu::track(e.as_track(), None),
                 _ => Menu::artist(ArtistRef { uri: uri.clone(), name: name.clone() }),
             };
@@ -2857,6 +2859,10 @@ impl Desk {
             }
         }
     }
+    /// How large the cover at the top of a page is.
+    pub fn page_cover(&self, w: f32) -> f32 {
+        self.v.apple.room.at(w, cover_size)
+    }
     /// The page of an episode, laid out like that of an album. The podcast under its name leads to its page.
     pub fn episode_apple(&mut self, ui: &mut Ui, e: &podcast::Episode) {
         let z = self.v.apple.room.at(ui.available_width(), cover_size);
@@ -2940,6 +2946,7 @@ impl Desk {
         }
         ui.space(11.);
         self.ai_line(ui, &a.uri);
+        self.coming_card(ui, a);
         let (w, room, gap) = (ui.available_width(), self.v.apple.room, self.look.space);
         let [shut, open] = room.columns(ui.ctx, "records", w, record_columns);
         let [alone, beside] = room.ends(w);
@@ -3808,7 +3815,7 @@ impl Desk {
             // All of the card under the pointer, and what is written on it stays bright.
             ui.painter().fill(b, 12., Color::black(0.16 * h));
             let title = clamp(ui, item_title(&c.uri, &c.title), 14., Weight::Semibold, z - 28., 2);
-            let small = i18n::subtitle(&strip_html(&c.subtitle)).to_string();
+            let small = coming::card_words(&c.uri, &c.subtitle);
             let tall = title.size.y + 18.;
             let y = z + (72. - tall) * 0.5;
             let mut x = b.center().x - title.size.x * 0.5;

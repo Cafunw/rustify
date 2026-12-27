@@ -183,7 +183,7 @@ pub fn card_library_item(c: &Card) -> Option<LibraryItem> {
     let uri = canonical_uri(&c.uri);
     let kind = if uri.starts_with("spotify:playlist:") {
         LibraryKind::Playlist
-    } else if uri.starts_with("spotify:album:") {
+    } else if uri.starts_with("spotify:album:") || rustify_core::prerelease::is_uri(&uri) {
         LibraryKind::Album
     } else if uri.starts_with("spotify:artist:") {
         LibraryKind::Artist
@@ -283,6 +283,7 @@ impl Desk {
                 Page::Browse(cards) => self.browse(ui, cards),
                 Page::List(_) | Page::Album(_) | Page::Artist(_) | Page::Track(_) | Page::Show(..) => self.collection(ui, p),
                 Page::Episode(e) => self.episode(ui, e),
+                Page::Coming(a) => self.coming(ui, a),
                 Page::User(u) => self.user(ui, route, u),
                 Page::Cards(c) => self.cards_page(ui, route, c),
                 Page::Records(a) => self.discography(ui, a),
@@ -294,7 +295,7 @@ impl Desk {
         if *route == Route::Settings {
             return ui.with_max_width(TEXT, draw);
         }
-        let most = if covers { f32::MAX } else if matches!(p, Some(Page::Episode(_))) { TEXT } else { PAGE };
+        let most = if covers { f32::MAX } else if matches!(p, Some(Page::Episode(_) | Page::Coming(_))) { TEXT } else { PAGE };
         // Narrower pages keep the left edge of the others, so titles do not jump.
         let w = ui.available_width().min(most);
         ui.vertical(w, draw);
@@ -535,7 +536,8 @@ impl Desk {
         self.head(ui, &h, order.as_deref());
         self.place_line(ui, p);
         if let Page::Artist(a) = p {
-            self.ai_line(ui, &a.uri)
+            self.ai_line(ui, &a.uri);
+            self.coming_card(ui, a)
         }
         ui.space(if css::apple() { 20. } else { 12. });
         // A playlist has its description in the head there.
@@ -834,7 +836,7 @@ impl Desk {
     }
     /// The head of a page without songs: a cover and a name, in one of two `sizes`. Returns what is
     /// next to the cover, its height, and where the lines under the name begin.
-    fn small_head(&mut self, ui: &mut Ui, cover: (&ImageSet, bool, Icon), kind: &str, title: &str, sizes: (f32, f32)) -> (Rect, f32, f32) {
+    pub fn small_head(&mut self, ui: &mut Ui, cover: (&ImageSet, bool, Icon), kind: &str, title: &str, sizes: (f32, f32)) -> (Rect, f32, f32) {
         if css::spotify() {
             let below = 92.;
             return (self.poster(ui, cover, kind, title, None, below), below, 0.);
@@ -2088,7 +2090,7 @@ impl Desk {
             d.cover(ui, art, &c.art, c.round, fallback(c));
             let (x, y, w) = if tall { (16., z + 24., b.width() - 32. - 52. * h) } else { (132., 34., b.width() - 148. - 60. * h) };
             text(ui, sub(b, x, y, w, 30.), item_title(&c.uri, &c.title), size, Weight::Bold, WHITE);
-            text(ui, sub(b, x, y + 30., w, 20.), &i18n::subtitle(&strip_html(&c.subtitle)), 14., Weight::Regular, MUTED);
+            text(ui, sub(b, x, y + 30., w, 20.), &coming::card_words(&c.uri, &c.subtitle), 14., Weight::Regular, MUTED);
             d.card_play(ui, r.id, sub(b, b.width() - 60., if tall { b.height() - 60. } else { 42. }, 44., 44.), c, h.max(d.plays(c)))
         })
     }
@@ -2148,7 +2150,7 @@ impl Desk {
                     text(ui, line(7.), item_title(&c.uri, &c.title), 12.5, Weight::Medium, if on { accent_color() } else { WHITE });
                     let kept = d.kept_mark(ui, &c.uri, b.left(), line(23.).center().y);
                     let below = line(23.);
-                    text(ui, sub(below, kept, 0., w - kept, 17.), &i18n::subtitle(&strip_html(&c.subtitle)), 12., Weight::Regular, MUTED)
+                    text(ui, sub(below, kept, 0., w - kept, 17.), &coming::card_words(&c.uri, &c.subtitle), 12., Weight::Regular, MUTED)
                 }
                 let at = if c.round { w * 0.5 - 16. } else { 9. };
                 return on_color(ui, |ui| d.card_play(ui, r.id, sub(b, at, w - 41., 32., 32.), c, h.max(d.plays(c))));
@@ -2161,7 +2163,7 @@ impl Desk {
             d.cover(ui, art.translate(up).shrink(down * 2.), &c.art, c.round, fallback(c));
             let on = d.audio.is_context_active(&c.uri);
             text(ui, sub(b, 1., w + 7., w - 2., 21.), item_title(&c.uri, &c.title), size, weight, if on { accent_color() } else { WHITE });
-            text(ui, sub(b, 1., w + 27., w - 2., 19.), &i18n::subtitle(&strip_html(&c.subtitle)), small, Weight::Regular, MUTED);
+            text(ui, sub(b, 1., w + 27., w - 2., 19.), &coming::card_words(&c.uri, &c.subtitle), small, Weight::Regular, MUTED);
             let z = (w * 0.26).clamp(36., 48.);
             let shown = h.max(d.plays(c));
             // It rises into its place there.
@@ -2189,7 +2191,7 @@ impl Desk {
             let w = w + 72. - x;
             text(ui, sub(b, x, y, w, 22.), item_title(&c.uri, &c.title), if flat { 12.5 } else { 14. }, weight, if on { accent_color() } else { WHITE });
             if line {
-                text(ui, sub(b, x, if flat { 33. } else { 30. }, w, 19.), &i18n::subtitle(&strip_html(&c.subtitle)), if flat { 11.5 } else { 12.5 }, Weight::Regular, MUTED)
+                text(ui, sub(b, x, if flat { 33. } else { 30. }, w, 19.), &coming::card_words(&c.uri, &c.subtitle), if flat { 11.5 } else { 12.5 }, Weight::Regular, MUTED)
             }
             let a = sub(b, b.width() - 48., (b.height() - 36.) * 0.5, 36., 36.);
             if on && h < 0.99 {
@@ -2884,8 +2886,8 @@ impl Desk {
     }
     /// The play button of a card, as visible as `shown` says.
     pub fn card_play(&self, ui: &mut Ui, id: Id, b: Rect, c: &Card, shown: f32) -> bool {
-        // There is nothing of an author that plays as a whole.
-        if c.uri.starts_with("spotify:author:") {
+        // There is nothing of an author that plays as a whole, and of a record that is not out yet neither.
+        if c.uri.starts_with("spotify:author:") || rustify_core::prerelease::is_uri(&c.uri) {
             return false;
         }
         // Register the same target on every frame, even when the overlay is transparent.

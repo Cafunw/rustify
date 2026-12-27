@@ -1794,6 +1794,10 @@ impl Desk {
     }
 
     pub fn play_route(&mut self, ctx: &mut Context, r: Route) {
+        // Nothing plays before it is out.
+        if rustify_core::prerelease::is_uri(r.uri()) {
+            return self.go(r);
+        }
         // A pressed play button picks from DJ; opening the card only opens the menu.
         if rustify_core::dj::is_uri(r.uri()) {
             if self.dj_access == Some(true) {
@@ -2002,6 +2006,7 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(coming::OPEN) => self.open_told(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2025,6 +2030,7 @@ impl Desk {
         self.follow_queue(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
+        self.tell_coming(Some(ctx));
         self.add_when_known(ctx);
         self.pasted(ctx);
         self.keep_lists(ctx);
@@ -2104,6 +2110,7 @@ impl Desk {
                             ) {
                                 self.check_saved(r.uri())
                             }
+                            self.met_coming(p.as_ref());
                             if let Page::List(l) = p.as_ref() {
                                 if l.owner != "You" && l.uri != LIKED {
                                     self.check_saved(&l.uri)
@@ -2281,6 +2288,7 @@ impl Desk {
                 }
                 Event::AiList(list) => self.took_ai_list(list),
                 Event::Friends(found) => self.took_friends(ctx, found),
+                Event::Announced(found) => self.took_announced(found),
                 Event::Suggestions(mut found) => {
                     // An answer to what is not in the field any more comes too late.
                     if found.query == self.v.query.trim() {

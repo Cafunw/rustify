@@ -27,6 +27,7 @@ mod feed;
 mod find;
 mod folders;
 mod fresh;
+mod coming;
 mod friends;
 mod glass;
 mod glide;
@@ -565,6 +566,7 @@ impl App for Rustify {
                 d.audio = a;
             }
             d.sleep_poll(None);
+            d.tell_coming(None);
             d.count_listening();
             d.tell_song();
             d.sync_discord();

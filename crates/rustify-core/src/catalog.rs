@@ -479,6 +479,8 @@ pub struct ArtistPage {
     pub appears_on: Vec<Card>,
     /// The record that came out last.
     pub latest: Option<Card>,
+    /// The one that comes next.
+    pub coming: Option<Box<crate::prerelease::Announced>>,
     /// Facts of all records on this page, by URI.
     pub releases: HashMap<String, ReleaseFacts>,
     /// Short previews of the songs, where Spotify has them.
@@ -944,7 +946,7 @@ fn release_values(items: Option<&Value>) -> Vec<&Value> {
         .collect()
 }
 
-fn title_case_kind(kind: &str) -> String {
+pub(crate) fn title_case_kind(kind: &str) -> String {
     match kind {
         "SINGLE" => "Single".into(),
         "EP" => "EP".into(),
@@ -959,6 +961,9 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
     let data = w.get("data").filter(|d| d.get("__typename").is_some());
     let entity = data.unwrap_or(w);
     let typename = entity.get("__typename").and_then(|t| t.as_str()).unwrap_or("");
+    if entity.get("preReleaseContent").is_some() {
+        return crate::prerelease::parse_announced(entity).map(|a| a.card());
+    }
     match typename {
         "Podcast" | "Audiobook" | "Episode" | "Chapter" | "Show" => {
             let uri = entity.get("uri").or_else(|| w.get("uri"))?.as_str()?;
@@ -2137,6 +2142,13 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
             track.album = own.map(|c| AlbumRef { uri: c.uri.clone(), name: c.title.clone() });
         }
     }
+    // The next record is by nobody else.
+    let coming = ["preRelease", "preReleaseV2"].into_iter().find_map(|key| crate::prerelease::parse_announced(a.get(key)?)).map(|mut next| {
+        if next.artists.is_empty() {
+            next.artists.push(ArtistRef { uri: uri.to_owned(), name: name.clone() })
+        }
+        Box::new(next)
+    });
     ArtistPage {
         cut: false,
         uri: uri.to_string(),
@@ -2166,6 +2178,7 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         related,
         appears_on,
         latest,
+        coming,
         releases,
         feed: crate::feed::link(a),
     }
@@ -3326,6 +3339,13 @@ pub fn parse_library_v3_page(v: &Value, viewer: Option<&str>) -> LibraryV3 {
             played_at: stamp("/playedAt/isoString"),
             ..Default::default()
         };
+        if let Some(next) = data.get("preReleaseContent").and_then(|_| crate::prerelease::parse_announced(data)) {
+            entry.kind = LibraryKind::Album;
+            (entry.uri, entry.name) = (next.uri.clone(), next.title.clone());
+            (entry.subtitle, entry.art, entry.color) = (next.by(), next.art, next.color);
+            items.push(entry);
+            continue;
+        }
         match typename {
             "PseudoPlaylist" => {
                 entry.name = data

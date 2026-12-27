@@ -273,6 +273,7 @@ pub fn item_line(i: &LibraryItem) -> String {
     use LibraryKind::*;
     let raw_kind = match i.kind {
         Playlist => "Playlist",
+        Album if rustify_core::prerelease::is_uri(&i.uri) => "Coming soon",
         Album => "Album",
         Artist => "Artist",
         Show | YourEpisodes | Episode => "Podcast",
@@ -843,7 +844,7 @@ impl Desk {
         } else if item.subtitle.is_empty() {
             tr("Your Library").to_string()
         } else {
-            i18n::subtitle(&item.subtitle)
+            coming::card_words(&item.uri, &item.subtitle)
         };
         let held = if over { Held::Joins } else { Held::Rests };
         let art = (&item.art, item.kind == LibraryKind::Artist, item_icon(&item));

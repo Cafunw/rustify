@@ -270,6 +270,7 @@ impl Desk {
             Some(Page::Track(t)) => Some(&t.art),
             Some(Page::Show(p, _)) => Some(&p.show.art),
             Some(Page::Episode(e)) => Some(&e.art),
+            Some(Page::Coming(a)) => Some(&a.art),
             Some(Page::User(p)) => Some(&p.image),
             _ => None,
         };

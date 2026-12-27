@@ -1135,15 +1135,22 @@ impl Desk {
                     }
                     _ => u.clone(),
                 };
+                let coming = rustify_core::prerelease::is_uri(&u);
                 let route = if u.starts_with("spotify:author:") {
                     Route::Author(u.clone())
+                } else if coming {
+                    Route::item(&u)
                 } else {
                     let route = Route::link(&u).filter(|r| matches!(r, Route::Genre(_))).unwrap_or_else(|| Route::item(&u));
                     list.push(Entry::new(Icon::Play, tr("Play"), Do::Play(route.clone())));
                     route
                 };
                 list.push(Entry::new(Icon::ChevronRight, tr("Open"), Do::Open(route)));
-                if let Some(i) = item {
+                if coming {
+                    let (icon, label, on) = if self.saved(&u) { (Icon::Minus, tr("Remove pre-save"), false) } else { (Icon::Plus, tr("Pre-save"), true) };
+                    list.push(Entry::new(icon, label, Do::Change(Change::Save(self.pre_save(&u, name), on))))
+                }
+                if let Some(i) = item.filter(|_| !coming) {
                     list.push(Entry::new(
                         Icon::Pin,
                         if i.pinned {

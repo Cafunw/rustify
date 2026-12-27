@@ -311,3 +311,118 @@ async fn friends_fit_a_small_window() {
     }
     css::set_skin(Skin::Glass);
 }
+/// The record that comes next on the page of an artist, and how long until then.
+fn announce(w: &mut Walk, id: &str, left: u64) {
+    let route = Route::item(&format!("spotify:artist:{id}"));
+    let Some(Page::Artist(a)) = w.desk().pages.get_mut(&route).map(Arc::make_mut) else { panic!("no artist") };
+    a.coming = Some(Box::new(fixture::announced(left)))
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn records_that_come_have_a_countdown() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("103-coming-{tag}-{s}");
+        let there = Route::item("spotify:prerelease:tides");
+        w.desk().v.edits_are_saved = true;
+        // The page of the artist leads there, and saves it too.
+        w.go(Route::item("spotify:artist:juno")).await;
+        announce(&mut w, "juno", 86_400 * 19 + 7_200);
+        w.frames(20);
+        w.save(&shot("artist"));
+        w.click("Pre-save");
+        w.wait().await;
+        w.frames(40);
+        assert!(w.desk().saved(there.uri()), "{tag}");
+        w.save(&shot("artist-saved"));
+        w.click("Violet Tides");
+        w.frames(1);
+        assert!(w.desk().route == there, "{tag}");
+        let left = w.host.ctx.screen.left() + 330.;
+        let part = |top: f32, low: f32| Rect { min: vec2(left, top), max: vec2(left + 620., low) };
+        for _ in 0..200 {
+            if w.desk().pages.contains_key(&there) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            w.frames(1)
+        }
+        w.strip(&shot("strip-in"), part(230., 400.), 44, 4);
+        w.frames(60);
+        // The page says itself that it is not saved.
+        assert!(!w.desk().saved(there.uri()) && w.desk().extra.pre_saved.is_empty(), "{tag}");
+        w.save(&shot("page"));
+        w.click("Pre-save");
+        w.wait().await;
+        w.frames(50);
+        assert_eq!(w.desk().extra.pre_saved.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Violet Tides"], "{tag}");
+        w.save(&shot("saved"));
+        w.click("Pre-saved");
+        w.wait().await;
+        w.frames(30);
+        assert!(w.desk().extra.pre_saved.is_empty(), "{tag}");
+        w.click("Pre-save");
+        w.wait().await;
+        w.frames(30);
+        // A second goes by.
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        w.strip(&shot("strip-second"), part(250., 460.), 24, 2);
+
+        // It comes out while somebody looks.
+        if let Some(Page::Coming(a)) = w.desk().pages.get_mut(&there).map(Arc::make_mut) {
+            a.at = Some(session::now_ms() / 1000 + 2)
+        }
+        w.frames(20);
+        w.desk().extra.pre_saved[0].at = rustify_player::now_secs() + 2;
+        w.save(&shot("last-seconds"));
+        tokio::time::sleep(Duration::from_millis(2_100)).await;
+        w.strip(&shot("strip-out"), part(60., 480.), 36, 4);
+        w.wait().await;
+        w.frames(40);
+        assert!(w.desk().extra.pre_saved.is_empty(), "{tag}");
+        assert!(w.host.ctx.toast_texts().any(|t| t == "Violet Tides by Juno Vale is out now"), "{tag}");
+        w.save(&shot("out"));
+        w.click("Go to album");
+        w.wait().await;
+        assert!(w.desk().route == Route::item("spotify:album:towers"), "{tag}");
+        // Another window is in front.
+        let late = coming::Waiting { uri: there.uri().into(), title: "Violet Tides".into(), by: "Juno Vale".into(), at: 5, ..Default::default() };
+        w.desk().extra.pre_saved.push(late);
+        w.desk().v.behind = true;
+        w.desk().v.notes.clear();
+        w.desk().tell_coming(None);
+        w.desk().v.behind = false;
+        assert_eq!(w.desk().v.notes, [("Violet Tides".to_owned(), "Out now · Juno Vale".to_owned())], "{tag}");
+        w.wait().await
+    }
+    css::set_skin(Skin::Glass);
+}
+/// Search has a card for it that does not play, and a small window has room for the page.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn records_that_come_are_found() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, SMALL, true).await;
+        let shot = |s: &str| format!("103-coming-{tag}-{s}");
+        w.go(Route::Search("tides".into())).await;
+        w.frames(30);
+        w.save(&shot("search"));
+        assert!(coming::card_words("spotify:prerelease:tides", "Juno Vale") == "Coming soon · Juno Vale");
+        w.click("Violet Tides");
+        w.wait().await;
+        w.frames(60);
+        assert!(w.desk().route == Route::item("spotify:prerelease:tides"), "{tag}");
+        w.save(&shot("small"));
+        w.go(Route::item("spotify:artist:juno")).await;
+        announce(&mut w, "juno", 86_400);
+        w.frames(20);
+        w.save(&shot("artist-small"));
+        // Playing it from anywhere only opens the page.
+        let route = Route::item("spotify:prerelease:tides");
+        let Walk { host, app, .. } = &mut w;
+        app.0.play_route(&mut host.ctx, route.clone());
+        w.wait().await;
+        assert!(w.desk().route == route && w.desk().v.pending_play.is_none(), "{tag}")
+    }
+    css::set_skin(Skin::Glass);
+}

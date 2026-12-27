@@ -258,6 +258,7 @@ impl Desk {
                 Some(Page::Artist(a)) => Some(&a.art),
                 Some(Page::Album(a)) => Some(&a.art),
                 Some(Page::List(a)) => Some(&a.art),
+                Some(Page::Coming(a)) => Some(&a.art),
                 Some(Page::User(p)) => Some(&p.image),
                 _ => None,
             })

@@ -354,6 +354,41 @@ pub fn transcript() -> podcast::Transcript {
 pub fn ai_artists() -> Option<HashSet<String>> {
     Some((0..2_554).map(|n| format!("spotify:artist:{n:0>22}")).chain(["spotify:artist:mikro".into()]).collect())
 }
+/// A record that comes out in `left` seconds. One of its songs is out already.
+pub fn announced(left: u64) -> rustify_core::prerelease::Announced {
+    let by = artist_ref("juno");
+    let names = ["Low Water", "Violet Tides", "Moon Clock", "Salt Arcade", "Undertow, Interlude", "Buoy", "Everyone on the Pier", "Drift", "Last Bus from the Sea"];
+    let song = |(n, name): (usize, &&str)| {
+        let mut artists = vec![by.clone()];
+        if n == 3 {
+            artists.push(artist_ref("mikro"))
+        }
+        Track {
+            uri: if n == 1 { "spotify:track:towers1".into() } else { String::new() },
+            title: (*name).into(),
+            artist_names: artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
+            artists,
+            duration_ms: 142_000 + n as u64 * 17_300,
+            explicit: n == 2,
+            playable: n == 1,
+            art: art("marea"),
+            ..Default::default()
+        }
+    };
+    rustify_core::prerelease::Announced {
+        uri: "spotify:prerelease:tides".into(),
+        album: "spotify:album:towers".into(),
+        title: "Violet Tides".into(),
+        kind: "Album".into(),
+        artists: vec![by.clone()],
+        art: art("marea"),
+        color: Some(0x3a4f9c),
+        at: Some(crate::session::now_ms() / 1000 + left),
+        tracks: names.iter().enumerate().map(song).collect(),
+        copyright: "℗ 2027 Glass Arcade Records".into(),
+        saved: Some(false),
+    }
+}
 /// What the people that the listener follows have played. With `later` one of them has begun with another song.
 pub fn friends_now(later: bool) -> Vec<rustify_core::friends::Friend> {
     use rustify_core::friends::{Friend, Named};
@@ -417,7 +452,7 @@ fn search(q: &str) -> Page {
     let data = SearchData {
         query: q.clone(),
         top: genre.map(TopResult::Card).or_else(|| artists.first().cloned().map(TopResult::Card)).or_else(|| tracks.first().cloned().map(TopResult::Track)),
-        albums: ALBUMS.iter().filter(|a| has(a.1) || has(&artist_ref(a.2).name)).map(album_card).collect(),
+        albums: ALBUMS.iter().filter(|a| has(a.1) || has(&artist_ref(a.2).name)).map(album_card).chain((q == "tides").then(|| announced(1_000_000).card())).collect(),
         playlists: if tracks.is_empty() { Vec::new() } else { PLAYLISTS.iter().map(list_card).collect() },
         artists,
         tracks,
@@ -492,6 +527,7 @@ fn build(r: &Route) -> Option<Page> {
             "album" => album(id),
             "artist" => artist(id),
             "show" => Some(show(id)),
+            "prerelease" => Some(Page::Coming(announced(19 * 86_400 + 4 * 3_600 + 27 * 60))),
             "episode" => match show("pod_city") { Page::Show(s, _) => s.episodes.into_iter().next().map(Page::Episode), _ => None },
             "track" => all_tracks().into_iter().find(|t| t.uri == u).map(Page::Track),
             _ => match PLAYLISTS.iter().find(|p| p.0 == id) {

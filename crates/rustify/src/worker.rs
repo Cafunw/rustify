@@ -91,6 +91,8 @@ pub enum Event {
     Care(care::News),
     /// The artists that make their music with AI, or `None` when they could not be loaded.
     AiList(Option<ai_music::List>),
+    /// What is known by now of the records that are waited for.
+    Announced(Vec<rustify_core::prerelease::Announced>),
     /// The friends with their last songs, or why nobody knows them.
     Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
 }
@@ -318,6 +320,7 @@ impl Jobs {
                     Page::Show(p, tracks)
                 }
                 Some("episode") => Page::Episode(podcast::load_episode(&pf, u).await?),
+                Some("prerelease") => Page::Coming(rustify_core::prerelease::load_announced(api, u).await?),
                 Some("track") => Page::Track(load_track(&pf, u).await?),
                 Some("collection") if u == LIKED => {
                     Page::List(load_liked_songs_for(&sp, api, user).await?)
