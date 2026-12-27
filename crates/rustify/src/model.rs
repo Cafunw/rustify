@@ -882,6 +882,8 @@ pub struct Extras {
     /// The button for shuffle also has Smart Shuffle, and that is on.
     pub smart_shuffle: bool,
     pub smart_on: bool,
+    /// Who slips in songs, and how often.
+    pub guests: wander::Choice,
     /// Songs heard within this many days come last, or not at all. 0 for all of them.
     pub spare_days: u32,
     /// The kinds of songs that are passed over, as [`rustify_player::Kinds`], and whether also in the listener's

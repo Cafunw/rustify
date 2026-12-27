@@ -123,6 +123,124 @@ async fn smart_shuffle_brings_songs_that_fit() {
     }
     css::set_skin(Skin::Glass);
 }
+/// Whoever is picked slips in songs that go with the one before them, also in an album.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_guest_dj_slips_in_songs() {
+    use crate::wander::Host;
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("h4-guest-{tag}-{s}");
+        let songs = titled(&mut w);
+        let uri = list("m_kitchen").uri().to_owned();
+        w.desk().start_list("Kitchen", &uri, &songs);
+        w.desk().v.pane = Pane::Queue;
+        settle(&mut w).await;
+        assert!(guests(&mut w).is_empty(), "{tag}: nobody comes uninvited");
+        let before = coming(&mut w);
+
+        w.click("Guest DJ");
+        for f in 0..40 {
+            w.frames(1);
+            if [3, 9, 16].contains(&f) {
+                w.save(&shot(&format!("opens-{f:02}")))
+            }
+        }
+        w.save(&shot("panel"));
+        w.click("One more by the artist");
+        w.frames(5);
+        w.save(&shot("goes"));
+        settle(&mut w).await;
+        w.save(&shot("artist"));
+        // Each guest is by the artist of the song before it.
+        let items = w.desk().local.upcoming.clone();
+        let mut pairs = 0;
+        for p in items.windows(2) {
+            if matches!(p[1].source, UpcomingSource::Guest(_)) {
+                let by = &p[0].track.artists[0].uri;
+                assert!(p[1].track.artists.iter().any(|a| a.uri == *by), "{tag}");
+                assert!(!songs.iter().any(|s| s.uri == p[1].track.uri), "{tag}");
+                pairs += 1
+            }
+        }
+        assert!(pairs > 0, "{tag}: {:?}", coming(&mut w));
+
+        // Sooner, and in another way.
+        w.click("Similar songs");
+        settle(&mut w).await;
+        w.click("2");
+        settle(&mut w).await;
+        assert_eq!(coming(&mut w).iter().position(|t| t.starts_with('*')), Some(1), "{tag}: {:?}", coming(&mut w));
+        w.click("From the same years");
+        settle(&mut w).await;
+        w.save(&shot("years"));
+        w.click("From further away");
+        settle(&mut w).await;
+        w.save(&shot("far"));
+        let near = w.desk().audio.now_playing.as_ref().expect("a song").title.clone();
+        w.click(&format!("Close to {near}"));
+        settle(&mut w).await;
+        w.save(&shot("close"));
+        assert!(guests(&mut w).len() > 3, "{tag}: {:?}", coming(&mut w));
+        // It stays that song when another one plays.
+        w.desk().skip(1);
+        settle(&mut w).await;
+        assert!(w.node(&format!("Close to {near}")).is_some(), "{tag}");
+        w.tap(Key::Escape);
+        w.frames(30);
+        w.save(&shot("queue"));
+
+        // Nobody any more, and the list goes on as it was.
+        w.desk().set_guests(Host::Nobody);
+        settle(&mut w).await;
+        assert_eq!(coming(&mut w), before[1..], "{tag}");
+
+        // An album has guests as well.
+        w.desk().set_guests(Host::Near);
+        w.play("water", 0, 0, false).await;
+        settle(&mut w).await;
+        assert!(!guests(&mut w).is_empty(), "{tag}: {:?}", coming(&mut w));
+        w.save(&shot("album"));
+        w.desk().set_guests(Host::Nobody);
+        settle(&mut w).await;
+    }
+    css::set_skin(Skin::Glass);
+}
+/// The panel in a small window, and where there is nothing to slip in.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_guest_dj_in_a_small_window() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, (760, 560), false).await;
+        let songs = titled(&mut w);
+        w.desk().start_list("Kitchen", list("m_kitchen").uri(), &songs);
+        w.desk().v.pane = Pane::Queue;
+        settle(&mut w).await;
+        // With the keyboard.
+        let button = w.desk().v.wander.button_id.expect("a button");
+        w.host.ctx.focus_with_keys(button);
+        w.frames(1);
+        assert_eq!(w.on(), "Guest DJ", "{tag}");
+        w.tap(Key::Enter);
+        w.frames(60);
+        w.save(&format!("h4-guest-{tag}-small"));
+        for _ in 0..4 {
+            if w.on() == "One more by the artist" { break }
+            w.tap(Key::Tab)
+        }
+        assert_eq!(w.on(), "One more by the artist", "{tag}");
+        w.tap(Key::Enter);
+        settle(&mut w).await;
+        assert!(!guests(&mut w).is_empty(), "{tag}");
+        w.save(&format!("h4-guest-{tag}-small-on"));
+        // A list that is mixed keeps its order, and has no guests.
+        w.desk().v.pane = Pane::Queue;
+        w.desk().toggle_mix(list("m_kitchen").uri());
+        settle(&mut w).await;
+        assert!(guests(&mut w).is_empty() && !w.desk().has_guest_button(), "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}
 fn all_uri(title: &str) -> String {
     lab::fixture::all_tracks().into_iter().find(|t| t.title == title).expect("a song").uri
 }
