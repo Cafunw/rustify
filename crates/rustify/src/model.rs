@@ -355,6 +355,7 @@ pub enum Pane {
     Connect,
     AudioOutput,
     Details,
+    Friends,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Transition {
@@ -1200,6 +1201,7 @@ pub struct View {
     /// Which songs the player passes over.
     pub skips: skips::Told,
     pub ai: ai_music::AiMusic,
+    pub friends: friends::Friends,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,
     /// What was cleared in it, while it goes out of sight.

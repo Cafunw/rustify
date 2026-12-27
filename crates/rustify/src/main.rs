@@ -27,6 +27,7 @@ mod feed;
 mod find;
 mod folders;
 mod fresh;
+mod friends;
 mod glass;
 mod glide;
 mod hotkeys;

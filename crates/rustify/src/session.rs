@@ -1058,10 +1058,16 @@ impl Desk {
         match change {
             PersonChange::Hide(hide) => {
                 person.hidden = Some(hide);
+                if hide {
+                    self.v.friends.leave(&username)
+                }
                 ctx.toast(Some(Icon::Info), if hide { tf("{name}’s activity is hidden.", name) } else { tf("{name}’s activity will be shown in your feed when they’re sharing.", name) })
             }
             PersonChange::Block(block) => {
                 person.blocked = block;
+                if block {
+                    self.v.friends.leave(&username)
+                }
                 ctx.toast(Some(Icon::Info), if block { tr("You have blocked this account.") } else { tr("You have unblocked this account.") });
                 // They no longer follow each other.
                 let gone: Vec<Route> = self.pages.iter().filter(|(_, p)| matches!(&***p, Page::User(u) if u.username == username)).map(|(r, _)| r.clone()).collect();
@@ -2274,6 +2280,7 @@ impl Desk {
                     self.v.history_at = ctx.time;
                 }
                 Event::AiList(list) => self.took_ai_list(list),
+                Event::Friends(found) => self.took_friends(ctx, found),
                 Event::Suggestions(mut found) => {
                     // An answer to what is not in the field any more comes too late.
                     if found.query == self.v.query.trim() {

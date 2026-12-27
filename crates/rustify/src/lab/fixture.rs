@@ -354,6 +354,44 @@ pub fn transcript() -> podcast::Transcript {
 pub fn ai_artists() -> Option<HashSet<String>> {
     Some((0..2_554).map(|n| format!("spotify:artist:{n:0>22}")).chain(["spotify:artist:mikro".into()]).collect())
 }
+/// What the people that the listener follows have played. With `later` one of them has begun with another song.
+pub fn friends_now(later: bool) -> Vec<rustify_core::friends::Friend> {
+    use rustify_core::friends::{Friend, Named};
+    let named = |uri: &str, name: &str| Named { uri: uri.into(), name: name.into() };
+    let (songs, now) = (all_tracks(), crate::session::now_ms());
+    // Who it is, their picture, minutes ago, the song, and the playlist it is played from.
+    let people = [
+        ("ida", "Ida", "avatar", 0, 3, Some(("m_rain", "Rainy windows"))),
+        ("tomas", "Tomas Berg", "room", 4, 12, None),
+        ("noor", "Noor", "stripes", 38, 7, Some(("m_late", "Late night drive"))),
+        ("lev", "Лев Каменский", "", 190, 20, None),
+        ("loop", "Loop Collective, the whole crew of it", "marea", 1_600, 1, Some(("m_gym", "Gym"))),
+        ("juna.k", "juna.k", "badge", 9_000, 15, None),
+    ];
+    let mut all: Vec<Friend> = people
+        .iter()
+        .map(|(id, name, picture, minutes, song, list)| {
+            let (new, n) = (later && *id == "noor", if later && *id == "noor" { 9 } else { *song });
+            let t = &songs[n % songs.len()];
+            let by = t.artists.first().cloned().unwrap_or_default();
+            Friend {
+                uri: format!("spotify:user:{id}"),
+                name: (*name).into(),
+                picture: if picture.is_empty() { ImageSet::default() } else { art(picture) },
+                at: now - if new { 0 } else { minutes * 60_000 + 5_000 },
+                song: named(&t.uri, &t.title),
+                artist: named(&by.uri, &by.name),
+                cover: t.art.clone(),
+                from: list.map(|(l, n)| named(&format!("spotify:playlist:{l}"), n)).or_else(|| t.album.as_ref().map(|a| named(&a.uri, &a.name))),
+            }
+        })
+        .collect();
+    all.sort_by_key(|f| std::cmp::Reverse(f.at));
+    all
+}
+pub fn friends() -> Option<Vec<rustify_core::friends::Friend>> {
+    Some(friends_now(false))
+}
 /// What the search field offers while one types.
 pub fn suggestions(q: &str) -> Option<rustify_core::catalog::Suggestions> {
     let q_low = q.to_lowercase();

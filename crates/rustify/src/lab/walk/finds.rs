@@ -223,3 +223,91 @@ async fn artists_that_use_ai_are_hidden() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Hands over an answer about the friends. An event is large, and stays out of what a walk keeps while it waits.
+fn friends_say(w: &mut Walk, found: Result<Vec<rustify_core::friends::Friend>, friends::Trouble>) {
+    w.desk().jobs.send(Event::Friends(found))
+}
+/// What friends play has a panel of its own beside the queue. It is asked for while it is open and not after that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn friends_and_their_songs_have_a_panel() {
+    let label = "Friend activity";
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, true).await;
+        let shot = |s: &str| format!("102-friends-{tag}-{s}");
+        let open = |w: &mut Walk| match skin {
+            Skin::Spotify => w.click(label),
+            _ => w.desk().flip(Pane::Friends),
+        };
+        open(&mut w);
+        w.wait().await;
+        w.frames(60);
+        assert!(w.desk().v.pane == Pane::Friends, "{tag}");
+        w.save(&shot("open"));
+
+        // Somebody begins with another song: the line changes and goes to the top.
+        let tall = |w: &mut Walk, who: &str| w.find(who).expect("the friend").y;
+        assert!(tall(&mut w, "Noor") > tall(&mut w, "Tomas Berg"), "{tag}");
+        friends_say(&mut w, Ok(lab::fixture::friends_now(true)));
+        let panel = Rect { min: vec2(w.host.ctx.screen.right() - 400., 0.), max: w.host.ctx.screen.max };
+        w.strip(&shot("moves"), panel, 24, 6);
+        w.frames(60);
+        assert!(tall(&mut w, "Noor") < tall(&mut w, "Ida"), "{tag}");
+
+        // A press on the line plays the song, one on the name opens the page of who played it.
+        let song = lab::fixture::friends_now(true)[0].song.clone();
+        let at = w.find("Noor").expect("the friend");
+        w.press(at + vec2(60., 1.));
+        w.wait().await;
+        assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.uri.clone()), Some(song.uri), "{tag}");
+        w.frames(30);
+        w.save(&shot("plays"));
+        w.click("Loop Collective, the whole crew of it");
+        w.wait().await;
+        assert_eq!(w.desk().route, Route::User("spotify:user:loop".into()), "{tag}");
+        assert!(w.desk().v.pane == Pane::Friends, "{tag}: it stays beside the page");
+        w.save(&shot("page"));
+    }
+    css::set_skin(Skin::Glass);
+}
+/// The panel without friends, and without an answer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn no_friends_are_explained() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, true).await;
+        let shot = |s: &str| format!("102-friends-{tag}-{s}");
+        // Nobody listens in while it is closed.
+        w.desk().v.pane = Pane::None;
+        w.wait().await;
+        w.frames(40);
+        assert!(w.find("Tomas Berg").is_none(), "{tag}");
+        // Whoever follows nobody, or cannot be told, reads why nothing is there.
+        w.desk().v.pane = Pane::Friends;
+        for (name, found) in [("nobody", Ok(Vec::new())), ("refused", Err(friends::Trouble::Refused))] {
+            friends_say(&mut w, found);
+            w.frames(40);
+            w.save(&shot(name));
+        }
+        w.click("Try again");
+        w.wait().await;
+        w.frames(30);
+        assert!(w.find("Tomas Berg").is_some(), "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}
+/// The panel in a small window.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn friends_fit_a_small_window() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, SMALL, true).await;
+        w.desk().flip(Pane::Friends);
+        w.wait().await;
+        w.frames(60);
+        assert!(w.find("Tomas Berg").is_some(), "{tag}");
+        w.save(&format!("102-friends-{tag}-small"));
+    }
+    css::set_skin(Skin::Glass);
+}

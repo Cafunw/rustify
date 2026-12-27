@@ -91,6 +91,8 @@ pub enum Event {
     Care(care::News),
     /// The artists that make their music with AI, or `None` when they could not be loaded.
     AiList(Option<ai_music::List>),
+    /// The friends with their last songs, or why nobody knows them.
+    Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
 }
 #[derive(Clone)]
 pub struct Jobs {

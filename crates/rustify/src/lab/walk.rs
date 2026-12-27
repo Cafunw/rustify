@@ -5356,7 +5356,8 @@ async fn a_song_is_dragged_to_a_playlist_and_out_of_the_window() {
 }
 /// A window with the listener's playlist, whose edits are saved. Returns its songs too.
 async fn kitchen(skin: Skin, size: (u32, u32), playing: bool) -> (Walk, Vec<String>) {
-    let mut w = if playing { Walk::playing(size).await } else { Walk::new(size).await };
+    // Apart from the walk that asks for it, whose own state would else be too large for the stack of a test.
+    let mut w = if playing { Box::pin(Walk::playing(size)).await } else { Box::pin(Walk::new(size)).await };
     w.app.0.set_skin(&mut w.host.ctx, skin);
     w.desk().v.edits_are_saved = true;
     w.go(list("m_road")).await;

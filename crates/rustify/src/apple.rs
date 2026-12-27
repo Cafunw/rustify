@@ -869,7 +869,7 @@ impl Desk {
         }
         if !away {
             // The small sheets with devices are only there until something else is pressed.
-            let stays = matches!(self.v.pane, Pane::Queue | Pane::Details) || self.v.pane == Pane::Lyrics && !self.song_first();
+            let stays = matches!(self.v.pane, Pane::Queue | Pane::Details | Pane::Friends) || self.v.pane == Pane::Lyrics && !self.song_first();
             self.v.pane_back = stays.then_some(self.v.pane);
             if self.extra.side_open != self.v.pane_back {
                 self.extra.side_open = self.v.pane_back;
@@ -2216,6 +2216,7 @@ impl Desk {
             Pane::Details => tr("Song details"),
             Pane::Connect => tr("Devices"),
             Pane::AudioOutput => tr("Audio output"),
+            Pane::Friends => tr("Friend activity"),
             _ => "",
         };
         // The lyrics have the sheet for themselves, as in Music. Their button in the player closes them.
@@ -2233,6 +2234,7 @@ impl Desk {
                 Pane::Details => self.details(ui),
                 Pane::Connect => self.connect_pane(ui),
                 Pane::AudioOutput => self.devices(ui),
+                Pane::Friends => self.friends(ui),
                 _ => match self.audio.now_playing.clone() {
                     Some(t) => self.verse(ui, ui.available(), &t, self.audio.position_ms, false),
                     None => {

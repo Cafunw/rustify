@@ -1410,7 +1410,7 @@ impl Desk {
                         list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
                     }
                 }
-                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Volume, tr("Audio output"), Pane::AudioOutput)].into_iter().enumerate() {
+                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Volume, tr("Audio output"), Pane::AudioOutput), (Icon::Friends, tr("Friend activity"), Pane::Friends)].into_iter().enumerate() {
                     let entry = Entry::switch(icon, label, self.v.pane == pane, Do::Flip(pane));
                     list.push(if n == 0 { entry.divider() } else { entry })
                 }
@@ -1430,6 +1430,7 @@ impl Desk {
                         tr("Edit profile"),
                         Do::EditProfile(username.clone()),
                     ));
+                    list.push(Entry::switch(Icon::Friends, tr("Friend activity"), self.v.pane == Pane::Friends, Do::Flip(Pane::Friends)));
                 } else {
                     let page = self.pages.values().find_map(|p| match &**p {
                         Page::User(u) if u.username == *username => Some(u),
