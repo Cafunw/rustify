@@ -235,6 +235,16 @@ fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
 fn usual_sort(liked: bool) -> PlaylistSortSetting {
     if liked { PlaylistSortSetting::new(PlaylistSort::Added) } else { PlaylistSortSetting::default() }
 }
+/// Tells the player what it has to know of the settings, at the start and when others were loaded from a file.
+pub fn tell_player(player: &Player, extra: &Extras, prefs: &user_data::Preferences) {
+    player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
+    player.send(awake::watch(extra));
+    player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
+    player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
+    player.set_auto_advance(prefs.auto_advance);
+    player.set_autoplay(prefs.autoplay);
+    player.even_out(extra.even_out)
+}
 impl Desk {
     pub fn playlist_sort_for(&self, uri: &str, liked: bool) -> PlaylistSortSetting {
         if css::spotify() && self.mixes(uri) {
@@ -378,17 +388,11 @@ impl Desk {
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SetVolumes(extra.output_volumes.clone()));
-        player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
-        player.send(awake::watch(&extra));
-        player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
-        player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
+        tell_player(&player, &extra, &prefs);
         extra.tune(player.equalizer());
         player.send(PlayerCommand::SetOutput(extra.output_id()));
-        player.set_auto_advance(prefs.auto_advance);
-        player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
-        player.even_out(extra.even_out);
         player.set_shuffle(prefs.shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
@@ -721,7 +725,17 @@ impl Desk {
             self.v.pane_at_once = settings
         }
     }
+    /// Opens the settings with only this one in sight, until they are opened again.
+    pub fn show_setting(&mut self, name: &str) {
+        self.go(Route::Settings);
+        self.v.settings_query = name.to_owned();
+        self.v.settings_led = true
+    }
     pub fn switch(&mut self, r: Route) {
+        // These words are not the listener's own, who wants to see all settings now.
+        if r == Route::Settings && std::mem::take(&mut self.v.settings_led) {
+            self.v.settings_query.clear()
+        }
         // The page that is left lies under the lyrics or the big player. It does not show up again
         // only to go.
         let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
@@ -1979,6 +1993,10 @@ impl Desk {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Art(url, ..) => self.art.forget(&url),
+                // Whole pages, one for each playlist. They are written down and gone.
+                Event::Care(care::News::Seen(page, rev)) => self.keep_page(&page, rev),
+                // Without the answer it is asked for again and again.
+                Event::Announced(found) => self.took_announced(found),
                 event => self.waiting.push_back(event),
             }
         }
@@ -2069,7 +2087,6 @@ impl Desk {
         self.tell_song();
         self.tell_refusal(ctx);
         self.cast_tick();
-        self.follow_heard();
         self.follow_ai();
         self.follow_rules();
         self.follow_queue(ctx);

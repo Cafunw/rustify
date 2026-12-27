@@ -1145,6 +1145,8 @@ pub struct View {
     pub library_query: String,
     /// Text filtering the settings rows.
     pub settings_query: String,
+    /// The program wrote that, to lead to one of them.
+    pub settings_led: bool,
     /// The icons of the app in the settings, once they were shown.
     pub app_icons: Option<[rust_glass::ImageId; 6]>,
     /// The button that the menu of sort orders and views grows from.

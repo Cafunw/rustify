@@ -39,6 +39,13 @@ fn note(heard: &mut Heard, p: &stats::Piece) {
     heard.note(&p.uri, &p.title, p.by.first().map_or("", |a| &a.1), p.at)
 }
 
+#[cfg(test)]
+impl Desk {
+    /// Whether it is on record that a song was heard within a day.
+    pub fn heard_lately(&self, t: &Track) -> bool {
+        Freshness { days: 1, ..self.freshness() }.too_soon(t, now_secs())
+    }
+}
 impl Desk {
     /// How the listener wants songs that were heard lately to be treated.
     fn freshness(&self) -> Freshness {

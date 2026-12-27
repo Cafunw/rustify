@@ -479,11 +479,7 @@ impl Desk {
                         i18n::set(language);
                         self.v.lang_at = ctx.time.max(0.001);
                     }
-                    self.player.send(PlayerCommand::SkipDjSpeech(e.skip_dj_speech));
-                    self.player.send(PlayerCommand::SetPace(e.pace.unwrap_or(1.)));
-                    self.player.set_auto_advance(self.prefs.auto_advance);
-                    self.player.set_autoplay(self.prefs.autoplay);
-                    self.player.even_out(e.even_out);
+                    session::tell_player(&self.player, e, &self.prefs);
                     if e.audio_quality != quality {
                         rustify_core::spclient::set_audio_quality(e.audio_quality);
                         self.player.reload_audio()

@@ -571,6 +571,8 @@ impl Desk {
     pub fn count_listening(&mut self) {
         self.keep_place();
         self.v.meter.follow(&self.local, Instant::now(), session::now_ms() / 1000);
+        // The meter only keeps the last one, and the next song may be chosen before anybody looks again.
+        self.follow_heard();
         self.send_plays();
         self.know_songs();
         let open = |r: Option<&Route>| r == Some(&Route::Stats);

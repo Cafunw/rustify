@@ -4,6 +4,7 @@
 //! a control that loses its name fails them.
 use super::*;
 pub(crate) mod audit;
+mod away;
 mod care;
 mod columns;
 mod finds;
