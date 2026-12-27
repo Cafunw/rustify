@@ -226,3 +226,97 @@ async fn gaps_draw_songs_that_fit() {
     }
     css::set_skin(Skin::Glass);
 }
+/// The songs that are recommended now, from the names of their buttons.
+fn offered(w: &Walk) -> Vec<(i32, String)> {
+    let mut all: Vec<(i32, String)> = w.host.ctx.access_nodes().iter().filter_map(|n| Some((n.rect.top() as i32, n.label.strip_prefix("Add ")?.to_owned()))).filter(|n| all_titles().contains(&n.1)).collect();
+    all.sort();
+    all
+}
+fn all_titles() -> HashSet<String> {
+    fixture::all_tracks().into_iter().map(|t| t.title).collect()
+}
+/// Songs that fit are below a playlist: they are added there, taken back, and a refresh brings only others.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_are_recommended_below_a_playlist() {
+    for (skin, tag) in skins() {
+        let (mut w, before) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("e7-suggest-{tag}-{s}");
+        w.scroll_to("Recommended songs", 150.).await;
+        w.wait().await;
+        w.save(&shot("there"));
+        let first = w.desk().v.suggest.shown();
+        assert_eq!(first.len(), 10, "{tag}");
+        assert!(first.iter().all(|t| !before.contains(t)), "{tag}: none is in the playlist");
+        assert!(offered(&w).iter().map(|o| &o.1).eq(first.iter().take(offered(&w).len())), "{tag}: they are shown in their order");
+        // The one that is added goes, the ones below it go up.
+        let area = song_row(&w, &first[1]);
+        w.click(&format!("Add {}", first[1]));
+        let at = Rect::from_min_size(area.min, vec2(420., 5. * area.height()));
+        assert!(w.strip(&shot("added"), at, 36, 3) > 5, "{tag}");
+        w.wait().await;
+        assert_eq!(titles(&mut w, "m_kitchen").last(), Some(&first[1]), "{tag}: it is the last song now");
+        let second = w.desk().v.suggest.shown();
+        assert!(!second.contains(&first[1]) && second[1] == first[2], "{tag}: {second:?}");
+        // Two at once, while the first of them is still being saved.
+        for t in [&second[0], &second[1]] {
+            w.scroll_to("Recommended songs", 150.).await;
+            w.click(&format!("Add {t}"));
+        }
+        w.wait().await;
+        assert_eq!(titles(&mut w, "m_kitchen").len(), before.len() + 3, "{tag}");
+        for _ in 0..3 {
+            control(&mut w, 'z');
+            w.wait().await;
+        }
+        assert_eq!(titles(&mut w, "m_kitchen"), before, "{tag}: all of it is taken back");
+        // Others come, and none of them was there before.
+        let mut seen: HashSet<String> = w.desk().v.suggest.shown().into_iter().collect();
+        for turn in 0..2 {
+            w.scroll_to("Recommended songs", 150.).await;
+            w.click("Refresh");
+            if turn == 0 {
+                let at = Rect::from_min_size(area.min - vec2(0., area.height()), vec2(420., 6. * area.height()));
+                assert!(w.strip(&shot("turns"), at, 36, 3) > 5, "{tag}");
+            }
+            w.wait().await;
+            let now = w.desk().v.suggest.shown();
+            assert!(!now.is_empty() && now.iter().all(|t| !seen.contains(t) && !before.contains(t)), "{tag}: {now:?} after {seen:?}");
+            seen.extend(now)
+        }
+        w.save(&shot("others"));
+        // At last there are no more, and it says so.
+        for _ in 0..12 {
+            w.scroll_to("Recommended songs", 150.).await;
+            if w.desk().v.suggest.shown().is_empty() { break }
+            w.click("Refresh");
+            w.wait().await;
+        }
+        assert!(w.desk().v.suggest.shown().is_empty(), "{tag}");
+        w.save(&shot("over"));
+        // Whoever does not want them turns them off.
+        w.click("Hide recommended songs");
+        w.wait().await;
+        assert!(w.node("Refresh").is_none() && w.desk().extra.no_suggestions, "{tag}");
+        w.save(&shot("hidden"));
+        w.go(Route::Settings).await;
+        w.scroll_to("Recommended songs below my playlists", 300.).await;
+        w.save(&shot("setting"));
+        w.click("Recommended songs below my playlists");
+        assert!(!w.desk().extra.no_suggestions, "{tag}");
+
+        // Nothing below the playlists of others, and a small window has room for a row.
+        w.go(list("m_rain")).await;
+        w.at(w.margin());
+        for _ in 0..8 {
+            w.events(&[E::Scroll(vec2(0., -600.))]);
+            w.frames(20);
+        }
+        assert!(!w.host.ctx.access_nodes().iter().any(|n| n.label == "Recommended songs"), "{tag}");
+        let (mut w, _) = kitchen(skin, SMALL, false).await;
+        w.scroll_to("Recommended songs", 130.).await;
+        w.wait().await;
+        w.save(&shot("small"));
+    }
+    css::set_skin(Skin::Glass);
+}

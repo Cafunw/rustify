@@ -2279,6 +2279,10 @@ impl Desk {
         if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
             self.extra.no_keys ^= true;
             self.save()
+        if self.setting_switch(ui, tr("Recommended songs below my playlists"), !self.extra.no_suggestions) {
+            self.extra.no_suggestions ^= true;
+            self.save()
+        }
         }
         if !self.extra.no_keys {
             note(

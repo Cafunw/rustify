@@ -558,6 +558,10 @@ pub fn tempos(uris: &[String]) -> HashMap<String, rustify_core::mix::Tempo> {
     };
     uris.iter().map(|u| (u.clone(), of(u))).collect()
 }
+/// Songs that fit a playlist, without those that are not wanted.
+pub fn suggested(skip: &[String]) -> Vec<Track> {
+    all_tracks().into_iter().filter(|t| !skip.contains(&t.uri)).step_by(2).take(14).collect()
+}
 /// When these songs came out. Of some only the year is known, and of a few nothing at all.
 pub fn released(uris: &[String]) -> HashMap<String, u32> {
     let of = |u: &String| {

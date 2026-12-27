@@ -18,6 +18,8 @@ pub enum News {
     Instead(String, String, Option<Track>),
     /// The order that was worked out for the songs of the playlist with this address, and whether its first one stays.
     Arranged(String, bool, Vec<usize>),
+    /// Songs that fit the playlist with this address.
+    Suggested(String, Vec<Track>),
     /// The files with playlists.
     Tables(tables::News),
     /// The page of a playlist that a song shall be taken out of.
@@ -34,6 +36,7 @@ impl Desk {
             News::Kept(uri, kept) => self.versions_read(ctx, &uri, &kept),
             News::Instead(list, song, with) => self.found_instead(&list, &song, with),
             News::Arranged(list, first, order) => self.arranged(ctx, &list, first, order),
+            News::Suggested(list, songs) => self.suggested(&list, songs),
             News::Tables(news) => self.tables_news(ctx, news),
             News::TakeOut(route, Some(page), song) => {
                 self.pages.insert(route, page.clone());

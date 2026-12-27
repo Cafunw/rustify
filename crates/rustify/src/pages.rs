@@ -582,6 +582,9 @@ impl Desk {
                     self.v.focus_search = true;
                     self.go(Route::Search(String::new()))
                 }
+                if let (Page::List(l), true) = (p, own) {
+                    self.suggestions(ui, l)
+                }
             }
             Page::Track(t) => self.song(ui, t, h.rows),
             Page::List(l) => {
@@ -618,7 +621,10 @@ impl Desk {
                 }
                 let found = self.found_in_page(ui.ctx, &l.tracks, order.as_deref());
                 self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
-                self.nothing_found(ui, found.as_deref())
+                self.nothing_found(ui, found.as_deref());
+                if own && !liked_list && found.is_none() {
+                    self.suggestions(ui, l)
+                }
             }
             _ => {
                 let art = h.rows.art && ui.available_width() >= TIGHT;
