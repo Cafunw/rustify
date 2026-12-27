@@ -11,9 +11,11 @@ mod pitch;
 pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
+mod space;
 mod spectrum;
 mod speech;
 pub mod text;
+pub use space::Crossfeed;
 pub use spectrum::Spectrum;
 
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};

@@ -1,4 +1,5 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
+use crate::space::{Crossfeed, Place, Spread};
 use crate::spectrum::Tap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -153,8 +154,10 @@ impl EqConfig {
 pub struct EqShared {
     settings: Mutex<(EqConfig, f32)>,
     rate: AtomicU32,
+    channels: AtomicU32,
     version: AtomicU64,
     pub(crate) tap: Tap,
+    place: Place,
 }
 impl Default for EqShared {
     fn default() -> Self {
@@ -166,8 +169,10 @@ impl EqShared {
         Self {
             settings: Mutex::new((EqConfig::default(), 0.)),
             rate: AtomicU32::new(48000),
+            channels: AtomicU32::new(2),
             version: AtomicU64::new(1),
             tap: Tap::default(),
+            place: Place::default(),
         }
     }
     pub fn set(&self, enabled: bool, gains: &[f32; EQ_BANDS]) {
@@ -184,6 +189,17 @@ impl EqShared {
     }
     pub fn sample_rate(&self) -> u32 {
         self.rate.load(Ordering::Relaxed)
+    }
+    /// Those of the output. Crossfeed and balance need two.
+    pub fn channels(&self) -> u32 {
+        self.channels.load(Ordering::Relaxed)
+    }
+    pub fn set_crossfeed(&self, kind: Crossfeed) {
+        self.place.set_crossfeed(kind)
+    }
+    /// From -1, only the left side, to 1, only the right one.
+    pub fn set_balance(&self, balance: f32) {
+        self.place.set_balance(balance)
     }
 }
 
@@ -343,6 +359,7 @@ pub(crate) struct EqRuntime {
     limit: f32,
     release: f32,
     capture: bool,
+    spread: Spread,
 }
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
     let echo_len = (fs * 0.30).ceil() as usize + 4;
@@ -370,6 +387,7 @@ impl EqRuntime {
         let (cfg, db, version) = {
             let mut guard = shared.settings.lock().unwrap_or_else(|e| e.into_inner());
             shared.rate.store(fs as u32, Ordering::Relaxed);
+            shared.channels.store(channels as u32, Ordering::Relaxed);
             guard.1 = guard.0.preamp_db(fs);
             (
                 guard.0,
@@ -390,6 +408,7 @@ impl EqRuntime {
         };
         let active_effect = wanted_effect;
         let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
+        let spread = Spread::new(&shared.place, fs);
         let mut rt = Self {
             shared,
             version,
@@ -417,6 +436,7 @@ impl EqRuntime {
             limit: 1.,
             release: 1. - (-1. / (0.100 * fs)).exp(),
             capture: false,
+            spread,
         };
         rt.update();
         rt.update_fx_coeffs();
@@ -424,6 +444,7 @@ impl EqRuntime {
     }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
+        self.spread.follow(&self.shared.place);
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
             // A concurrent UI edit can wait for the next buffer. Audio never waits.
@@ -637,6 +658,7 @@ impl EqRuntime {
         if self.capture {
             self.shared.tap.push(frame);
         }
+        self.spread.frame(frame);
         for x in frame.iter_mut() {
             *x *= volume;
             peak = peak.max(x.abs());

@@ -878,6 +878,10 @@ pub struct Extras {
         deserialize_with = "crate::equalizer::deserialize_effect_index"
     )]
     pub eq_effect: u8,
+    /// How much each ear hears of the other side, as an index.
+    pub eq_crossfeed: u8,
+    /// From -1, only the left side, to 1.
+    pub eq_balance: f32,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,

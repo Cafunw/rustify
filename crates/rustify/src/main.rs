@@ -14,6 +14,7 @@ mod debug_info;
 mod device_names;
 mod devices;
 mod dj;
+mod ears;
 mod equalizer;
 mod feed;
 mod find;

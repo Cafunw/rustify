@@ -1,6 +1,6 @@
 use super::*;
 use rust_glass::geometry::lerp;
-use rustify_player::{EqConfig, EqEffect, Spectrum, BASIC, PRO_FREQ};
+use rustify_player::{Crossfeed, EqConfig, EqEffect, EqShared, Spectrum, BASIC, PRO_FREQ};
 use serde::{Deserialize, Serialize};
 
 const DETAIL: [usize; 6] = [0, 2, 4, 6, 9, 10];
@@ -133,6 +133,7 @@ mod tests {
         let speakers = e.profile();
         e.switch_eq_output(Some("Headphones".into()));
         e.eq_pro = true;
+        (e.eq_crossfeed, e.eq_balance) = (2, -0.25);
         e.eq_preamp = Some(-2.);
         e.eq_detail[1] = 5.;
         e.eq_saved.push(("Mine".into(), e.profile().curve));
@@ -143,6 +144,7 @@ mod tests {
         let mut e: Extras = serde_json::from_slice(&serde_json::to_vec(&e).unwrap()).unwrap();
         e.switch_eq_output(Some("Headphones".into()));
         assert_eq!(e.profile(), headphones);
+        assert_eq!((e.eq_crossfeed, e.eq_balance), (2, -0.25));
         e.preset(0);
         assert_eq!(e.eq_config().gains, [0.; 12]);
         e.preset(EQ_CUSTOM);
@@ -201,6 +203,10 @@ pub struct Profile {
         deserialize_with = "deserialize_effect_index"
     )]
     effect: u8,
+    #[serde(default)]
+    crossfeed: u8,
+    #[serde(default)]
+    balance: f32,
 }
 impl Extras {
     fn profile(&self) -> Profile {
@@ -215,7 +221,15 @@ impl Extras {
             preset: self.eq_preset,
             name: self.eq_name.clone(),
             effect: self.eq_effect,
+            crossfeed: self.eq_crossfeed,
+            balance: self.eq_balance,
         }
+    }
+    /// Gives the player all that is set here.
+    pub fn tune(&self, eq: &EqShared) {
+        eq.configure(self.eq_config());
+        eq.set_crossfeed(Crossfeed::from_index(self.eq_crossfeed as usize));
+        eq.set_balance(self.eq_balance);
     }
     fn set_curve(&mut self, c: Curve) {
         let c = c.clean();
@@ -230,6 +244,8 @@ impl Extras {
         self.eq_enabled = p.enabled;
         self.eq_preset = p.preset.min(EQ_CUSTOM);
         self.eq_effect = EqEffect::from_index(p.effect as usize).index() as u8;
+        self.eq_crossfeed = Crossfeed::from_index(p.crossfeed as usize) as u8;
+        self.eq_balance = if p.balance.is_finite() { p.balance.clamp(-1., 1.) } else { 0. };
         self.eq_name = p.name.filter(|n| {
             self.eq_saved
                 .iter()
@@ -288,6 +304,8 @@ pub struct Editor {
     pub levels: Vec<f32>,
     sampled: f64,
     undo: Option<Profile>,
+    /// How it was when something was taken hold of that has not moved yet.
+    taken: Option<Profile>,
     dragging: bool,
     naming: bool,
     typing: bool,
@@ -334,7 +352,7 @@ impl Desk {
         let top = low + if name_row { 48. } else { 0. };
         let view = top + if tiny && remote { 24. } else { 0. };
         let trim = if narrow && manual { 38. } else { 0. };
-        let card = ui.allocate(vec2(width, 446. + view + trim));
+        let card = ui.allocate(vec2(width, 440. + view + trim + ears::height(narrow)));
         if !card.intersects(&ui.clip) {
             return;
         }
@@ -553,17 +571,26 @@ impl Desk {
             ui.painter().text(vec2(b.left() + words + 184., (b.center().y - l.size.y * 0.5).round()), &l, fx_color)
         }
 
+        self.ears(ui, line(440. + view + trim, ears::height(narrow)), narrow, &mut held);
+
+        if held && !self.v.eq.dragging {
+            self.v.eq.taken = Some(before.clone())
+        }
         if before != self.extra.profile() {
-            if !self.v.eq.dragging {
-                self.v.eq.undo = Some(before);
+            let taken = self.v.eq.taken.take();
+            if taken.is_some() || !self.v.eq.dragging {
+                self.v.eq.undo = Some(taken.unwrap_or(before));
                 self.v.eq.redo = swapping && !self.v.eq.redo;
             }
-            self.player.equalizer().configure(self.extra.eq_config());
+            self.extra.tune(self.player.equalizer());
             persist |= !held;
             ui.ctx.request_repaint();
         }
         persist |= self.v.eq.dragging && !held;
         self.v.eq.dragging = held;
+        if !held {
+            self.v.eq.taken = None
+        }
         if persist {
             self.save()
         }
@@ -838,7 +865,7 @@ fn switch(ui: &mut Ui, key: &str, a: Rect, on: &mut bool, label: &str) -> bool {
     ui.ctx.access_label(r.id, label);
     before != *on
 }
-fn picker(ui: &mut Ui, key: &str, a: Rect, selected: &mut usize, options: &[&str]) -> bool {
+pub(crate) fn picker(ui: &mut Ui, key: &str, a: Rect, selected: &mut usize, options: &[&str]) -> bool {
     let most = (ui.ctx.screen.height() * 0.48).min(368.);
     ui.in_rect(key, a, |ui| ComboBox::new(selected, options).width(a.width()).max_height(most).show(ui))
 }
