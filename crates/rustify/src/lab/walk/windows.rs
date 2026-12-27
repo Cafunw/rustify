@@ -1,6 +1,6 @@
 //! Walks: more than one window.
 use super::*;
-use crate::beside::{LYRICS, PLAYER};
+use crate::beside::{LYRICS, NEXT, PLAYER};
 use rust_glass::context::HostCommand;
 
 /// The desktop of these walks: one monitor with a task bar, and more pixels than points.
@@ -113,6 +113,19 @@ impl Walk {
             tokio::time::sleep(Duration::from_millis(16)).await
         }
         assert!(self.desk().audio.is_playing(), "it plays")
+    }
+    /// Goes on from shortly before the end of the song until the card is wanted, and opens it.
+    async fn card(&mut self) -> WindowSpec {
+        let at = self.desk().audio.duration_ms - 8_000;
+        self.listen(at).await;
+        for _ in 0..100 {
+            if self.wanted().iter().any(|s| s.key == NEXT) {
+                break;
+            }
+            self.frames(1);
+            tokio::time::sleep(Duration::from_millis(16)).await
+        }
+        self.opened(NEXT, 1.25)
     }
     async fn hold(&mut self) {
         self.desk().player.send(PlayerCommand::SetPaused(true));
@@ -358,6 +371,117 @@ async fn big_player_in_its_own_window() {
         assert_eq!((s.at, s.size), (Some((40, 30)), (520., 560.)), "{tag}");
         w.key(Key::F(11), false, true);
         assert!(w.wanted().is_empty(), "{tag}: the same keys close it");
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// Shortly before a song ends a card says what comes next, and that it has begun.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_card_says_what_comes_next() {
+    let label = "Show the next song before it starts";
+    for (skin, tag) in skins() {
+        let shot = |name: &str| format!("card-{tag}-{name}");
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        let end = w.desk().audio.duration_ms;
+        let names = |w: &mut Walk| {
+            let a = &w.desk().audio;
+            (a.now_playing.as_ref().unwrap().title.clone(), a.upcoming[0].track.title.clone())
+        };
+        let (first, second) = names(&mut w);
+        let says = |begun: bool, title: &str| format!("{}: {title}", if begun { "Now playing" } else { "Up next" });
+
+        // It shows itself once it is switched on, over the settings too.
+        w.go(Route::Settings).await;
+        w.scroll_to(label, 300.).await;
+        w.click(label);
+        w.wait().await;
+        assert!(w.desk().extra.next_card);
+        w.save(&shot("settings"));
+        let s = w.opened(NEXT, 1.25);
+        assert!(s.on_top && s.see_through && !s.takes_focus && !s.in_taskbar && !s.resizable, "{tag}: {s:?}");
+        assert_eq!(s.at, Some((2400 - 465, 1290 - 145)), "{tag}: in the corner of the screen");
+        assert!(w.side_strip(NEXT, &shot("comes"), 30, 5).await > 3, "{tag}: it comes into sight");
+        w.sides(NEXT, 40);
+        assert!(w.side_find(NEXT, &says(false, &second)).is_some(), "{tag}");
+        w.side_save(NEXT, &shot("next"));
+        w.side(NEXT, &[E::PointerMoved(vec2(180., 60.))]);
+        w.sides(NEXT, 60 * 8);
+        w.side_save(NEXT, &shot("held"));
+        assert!(w.wanted().iter().any(|s| s.key == NEXT), "{tag}: the pointer keeps it");
+        w.app.window_moved(NEXT, WindowPlace { at: Some((300, 200)), size: s.size, filled: false });
+        w.side(NEXT, &[E::PointerLeft]);
+        w.sides(NEXT, 60 * 3);
+        assert!(w.wanted().is_empty(), "{tag}: it has been seen");
+        w.host.close_window(NEXT);
+
+        // Nobody needs it while Rustify is in front.
+        w.listen(end - 8_000).await;
+        assert!(w.wanted().is_empty(), "{tag}: the window is there");
+        w.desk().v.behind = true;
+        w.desk().v.sleep = Some(SleepTimer::EndOfTrack { uri: String::new() });
+        assert!(w.wanted().is_empty(), "{tag}: the music ends before it");
+        w.desk().v.sleep = None;
+        assert_eq!(w.opened(NEXT, 1.25).at, Some((300, 200)), "{tag}: where the hand left it");
+        w.live(NEXT, 40).await;
+        assert!(w.side_find(NEXT, &says(false, &second)).is_some(), "{tag}");
+
+        // Its button takes the music there at once.
+        w.side(NEXT, &[E::PointerMoved(vec2(180., 60.))]);
+        w.sides(NEXT, 20);
+        w.side_click(NEXT, "Next track");
+        w.side(NEXT, &[E::PointerLeft]);
+        assert!(w.side_strip(NEXT, &shot("begins"), 60, 6).await > 2, "{tag}: the words change");
+        w.side_save(NEXT, &shot("begun"));
+        assert_eq!(names(&mut w).0, second, "{tag}");
+        assert!(w.side_find(NEXT, &says(true, &second)).is_some() && w.side_find(NEXT, "Next track").is_none(), "{tag}");
+        w.sides(NEXT, 60 * 4);
+        assert!(w.wanted().is_empty(), "{tag}: it goes by itself");
+        w.host.close_window(NEXT);
+        assert_ne!(first, second);
+
+        // Sent away it does not come again for this song, and does for the next one.
+        w.card().await;
+        w.live(NEXT, 40).await;
+        w.side(NEXT, &[E::PointerMoved(vec2(180., 60.))]);
+        w.sides(NEXT, 20);
+        w.side_click(NEXT, "Close");
+        w.side(NEXT, &[E::PointerLeft]);
+        w.live(NEXT, 60).await;
+        w.frames(2);
+        assert!(w.wanted().is_empty(), "{tag}: nobody wants to see it");
+        w.host.close_window(NEXT);
+        w.play("water", 3, 5_000, false).await;
+        w.card().await;
+        w.live(NEXT, 30).await;
+
+        // Pressed, it opens Rustify. The main window comes to the front, and it goes.
+        let (_, next) = names(&mut w);
+        w.main_was_called(NEXT);
+        w.side_click(NEXT, &says(false, &next));
+        assert!(w.main_was_called(NEXT), "{tag}");
+        w.live(NEXT, 60).await;
+        assert!(w.wanted().is_empty(), "{tag}");
+        w.host.close_window(NEXT);
+        w.hold().await;
+
+        // A song that repeats has no next one, and without effects nothing shows through or slides.
+        w.play("water", 1, 5_000, false).await;
+        w.desk().player.send(PlayerCommand::SetRepeat(RepeatMode::Track));
+        w.listen(end - 8_000).await;
+        assert!(w.wanted().is_empty(), "{tag}: it starts again");
+        w.desk().player.send(PlayerCommand::SetRepeat(RepeatMode::Off));
+        w.desk().extra.reduce = true;
+        let s = w.card().await;
+        w.host.open_window(NEXT, s.size.0 as u32, s.size.1 as u32, 1., false);
+        w.live(NEXT, 30).await;
+        w.side_save(NEXT, &shot("opaque"));
+        assert!(w.host.window_pixels(NEXT).chunks_exact(4).all(|p| p[3] == 255), "{tag}: nothing shows through");
+        w.hold().await;
+        w.sides(NEXT, 60 * 3);
+        assert!(w.wanted().is_empty(), "{tag}: paused, nothing comes");
     }
     css::set_skin(Skin::Glass);
 }

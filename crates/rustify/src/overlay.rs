@@ -117,6 +117,22 @@ fn stand(heights: &[f32], gap: f32, room: f32) -> Stand {
 }
 
 impl Desk {
+    /// What the settings say about them.
+    pub fn overlay_settings(&mut self, ui: &mut Ui) {
+        if !self.v.beside.floats() {
+            return;
+        }
+        if self.setting_switch(ui, tr("Lyrics over other windows"), self.extra.desk_lyrics) {
+            self.show_overlay(!self.extra.desk_lyrics);
+            self.save()
+        }
+        if self.extra.desk_lyrics && self.setting_switch(ui, tr("Let the pointer through"), self.extra.desk_lyrics_locked) {
+            self.lock_overlay(!self.extra.desk_lyrics_locked);
+            self.save()
+        }
+        let how = tr("They stay on top in a small window. Drag it where you like, and pull its edges to change its size.");
+        library::setting_note(ui, how, !self.v.settings_query.trim().is_empty())
+    }
     /// Switches the lyrics over other windows on or off.
     pub fn show_overlay(&mut self, on: bool) {
         self.extra.desk_lyrics = on && self.v.beside.floats();
@@ -286,7 +302,7 @@ impl Desk {
                 }
             }
             let held = ui.ctx.animate_bool(ui.make_id("held"), hover, Tuning::SNAP).clamp(0., 1.);
-            over_plate(ui, plate, color, held, info.see_through);
+            over_plate(ui, plate, color, held, 0., info.see_through);
             let area = plate.shrink2(PAD);
             ui.clip = ui.clip.intersect(plate);
             if locked && hint {
@@ -488,8 +504,9 @@ fn number(s: &str) -> u64 {
     s.hash(&mut h);
     h.finish()
 }
-/// What the words stand on, so that they can be read over anything. `held` is how much the pointer is on it.
-fn over_plate(ui: &mut Ui, a: Rect, cover: Color, held: f32, see_through: bool) {
+/// What the words stand on, so that they can be read over anything. `held` is how much the pointer is on it,
+/// and `dense` hides more of what is behind it, up to 1.
+pub fn over_plate(ui: &mut Ui, a: Rect, cover: Color, held: f32, dense: f32, see_through: bool) {
     let mut p = ui.painter();
     let dark = Color::hex(0x0c0c10);
     if !see_through {
@@ -499,14 +516,15 @@ fn over_plate(ui: &mut Ui, a: Rect, cover: Color, held: f32, see_through: bool) 
     if css::spotify() {
         let c = cover.lerp(Color::BLACK, 0.62);
         p.shadow(a, 8., 8., Color::black(0.4));
-        p.fill(a, 8., c.fade(0.93));
+        p.fill(a, 8., c.fade(lerp(0.93, 1., dense)));
         p.stroke(a, 8., 1., Color::white(0.12 * held))
     } else if css::apple() {
         p.shadow(a, 18., 8., Color::black(0.3));
-        p.fill(a, 18., cover.lerp(dark, 0.86).fade(0.76 + 0.08 * held));
+        p.fill(a, 18., cover.lerp(dark, 0.86).fade(lerp(0.76 + 0.08 * held, 1., dense)));
     } else {
         p.shadow(a, 22., 8., Color::black(0.38));
-        p.gradient(a, 22., cover.lerp(dark, 0.68).fade(0.80), cover.lerp(dark, 0.90).fade(0.80), vec2(0.3, 1.));
+        let alpha = lerp(0.80, 1., dense);
+        p.gradient(a, 22., cover.lerp(dark, 0.68).fade(alpha), cover.lerp(dark, 0.90).fade(alpha), vec2(0.3, 1.));
         p.stroke(a, 22., 1., Color::white(0.16 + 0.14 * held))
     }
 }

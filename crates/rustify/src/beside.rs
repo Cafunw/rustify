@@ -8,6 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 /// Their keys.
 pub const LYRICS: &str = "lyrics";
 pub const PLAYER: &str = "player";
+pub const NEXT: &str = "next";
 
 /// Without a frame of the main window for this long, one beside it does what comes with every frame: it
 /// takes what was loaded and follows the player.
@@ -36,6 +37,7 @@ pub struct Beside {
     moved: Option<Instant>,
     pub lyrics: overlay::Over,
     pub aside: aside::Aside,
+    pub next: upnext::Next,
 }
 impl Beside {
     /// The main window draws a frame.
@@ -100,6 +102,7 @@ impl Desk {
         if self.v.beside.draws {
             all.extend(self.overlay_window(screens));
             all.extend(self.aside_window(screens));
+            all.extend(self.next_window(screens));
         }
         self.v.beside.any = !all.is_empty();
         all
@@ -127,6 +130,7 @@ impl Desk {
         match key {
             LYRICS => self.draw_overlay(ctx, info),
             PLAYER => self.draw_aside(ctx, info, glow),
+            NEXT => self.draw_next(ctx, info),
             _ => {}
         }
         self.art.beside(false);
@@ -142,6 +146,7 @@ impl Desk {
         let moved = match key {
             LYRICS => self.overlay_moved(place),
             PLAYER => self.aside_moved(place),
+            NEXT => self.next_moved(place),
             _ => false,
         };
         if moved {
@@ -153,6 +158,7 @@ impl Desk {
         match key {
             LYRICS => self.show_overlay(false),
             PLAYER => self.show_aside(false),
+            NEXT => self.next_closed(),
             _ => {}
         }
         self.save()

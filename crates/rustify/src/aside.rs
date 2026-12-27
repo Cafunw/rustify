@@ -171,7 +171,8 @@ impl Desk {
         let song = self.audio.now_playing.as_ref().map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         Some(WindowSpec {
             key: PLAYER,
-            title: song.map_or("Rustify".into(), |t| format!("{t} · Rustify")),
+            // The name alone is that of the main window, by which another start of the program finds it.
+            title: format!("{} · Rustify", song.unwrap_or(tr("Now playing"))),
             size: st.size.into(),
             min_size: LEAST,
             at: st.at,

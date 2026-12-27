@@ -84,6 +84,7 @@ mod transpose;
 mod tray;
 mod ui_kit;
 mod updater;
+mod upnext;
 mod worker;
 
 use motion::Move;

@@ -1969,11 +1969,7 @@ impl Desk {
         if searching {
             SETTINGS_FOUND.set(0);
         }
-        let note = |ui: &mut Ui, s: &str| {
-            if !searching {
-                ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
-            }
-        };
+        let note = |ui: &mut Ui, s: &str| setting_note(ui, s, searching);
         ui.space(4.);
         if let Some(b) = self.setting(ui, tr("Language")) {
             let current = self.extra.language.unwrap_or_else(i18n::current);
@@ -2417,6 +2413,7 @@ impl Desk {
         if tray::NOTES {
             note(ui, tr("With the cover, and only while another window is in front."));
         }
+        self.next_settings(ui);
         if !searching { group(ui, tr("Lyrics")); }
         let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
         if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
@@ -2483,17 +2480,7 @@ impl Desk {
                 self.save()
             }
         }
-        if self.v.beside.floats() {
-            if self.setting_switch(ui, tr("Lyrics over other windows"), self.extra.desk_lyrics) {
-                self.show_overlay(!self.extra.desk_lyrics);
-                self.save()
-            }
-            if self.extra.desk_lyrics && self.setting_switch(ui, tr("Let the pointer through"), self.extra.desk_lyrics_locked) {
-                self.lock_overlay(!self.extra.desk_lyrics_locked);
-                self.save()
-            }
-            note(ui, tr("They stay on top in a small window. Drag it where you like, and pull its edges to change its size."));
-        }
+        self.overlay_settings(ui);
         if !searching { group(ui, tr("Discord Rich Presence")); }
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;
@@ -2913,6 +2900,12 @@ impl Desk {
     }
     pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
         self.setting_with(ui, label, 52.).is_some_and(|a| switch(ui, a, label, value))
+    }
+}
+/// What is said below a setting, unless the listener searches for one.
+pub fn setting_note(ui: &mut Ui, s: &str, searching: bool) {
+    if !searching {
+        ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
     }
 }
 /// The switch at the end of a line of the settings. Returns whether it was pressed.

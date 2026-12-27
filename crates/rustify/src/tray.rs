@@ -57,6 +57,14 @@ pub fn status(tip: &str, playing: bool) {
     imp::status(tip, playing)
 }
 
+/// Something fills the screen that nothing is to come over, such as a game or a presentation.
+pub fn quiet() -> bool {
+    #[cfg(windows)]
+    return !cfg!(test) && imp::quiet();
+    #[cfg(not(windows))]
+    false
+}
+
 /// The lyrics over other windows as the menu shows them: 0 where there are none, then off, on, and on with
 /// the pointer going through.
 static LYRICS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -1437,6 +1445,14 @@ mod imp {
 
     pub fn refresh_language() {
         thumbnail::refresh();
+    }
+
+    pub fn quiet() -> bool {
+        use windows::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        unsafe { SHQueryUserNotificationState() }
+            .is_ok_and(|s| [QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN].contains(&s))
     }
 
     #[test]

@@ -1621,6 +1621,8 @@ impl Desk {
             None => "Rustify".into(),
         };
         tray::status(&tip, a.is_playing());
+        #[cfg(windows)]
+        tray::thumbnail::played(if self.extra.taskbar_progress { tray::thumbnail::part(a) } else { None });
         tray::lyrics(self.v.beside.floats().then_some((self.extra.desk_lyrics, self.extra.desk_lyrics_locked)));
     }
     /// `state`, or what it will be as soon as the player begins with what was asked for.
