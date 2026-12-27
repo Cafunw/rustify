@@ -1,6 +1,6 @@
 //! Walks: speakers in the network.
 use super::*;
-use cast::fake::Fake;
+use cast::fake::{Fake, FakeAirPlay};
 
 /// Goes on until this is so.
 async fn becomes(w: &mut Walk, what: &str, mut so: impl FnMut(&mut Walk) -> bool) {
@@ -203,4 +203,86 @@ async fn speakers_with_a_mind_of_their_own() {
     let now = bar.room().orders.clone();
     assert_eq!(now.len(), orders, "{now:?}");
     assert!((w.desk().audio.volume - 0.).abs() < 0.01)
+}
+
+/// One with AirPlay gets the sound itself: whole, at the right moment, and the next song right behind the last one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_speaker_with_airplay() {
+    let (den, shut) = (FakeAirPlay::new("Den no. 2"), FakeAirPlay::new("Shelf"));
+    shut.den().shut = true;
+    let mut w = Walk::new(NORMAL).await;
+    w.desk().player.set_volume(0.9);
+    let tracks = mixed_list(&mut w).await;
+    w.desk().v.pane = Pane::AudioOutput;
+    w.desk().jobs.outputs();
+    w.desk().cast_search();
+    becomes(&mut w, "found", |w| w.desk().v.cast.found() == 2).await;
+    w.desk().start("Rooms", "spotify:local:room0", &tracks, 0);
+    w.wait().await;
+    // This one says no, and the music stays here.
+    w.click("Shelf");
+    becomes(&mut w, "says why", |w| w.host.ctx.toast_texts().any(|t| t.contains("newer AirPlay"))).await;
+    assert!(w.desk().v.cast.is_free() && w.desk().audio.is_playing());
+    w.click("Den no. 2");
+    becomes(&mut w, "is heard", |_| den.den().heard().is_some()).await;
+    becomes(&mut w, "knows it", |w| w.find("Den no. 2, Playing").is_some()).await;
+    w.frames(20);
+    w.save("rooms-airplay-1-plays");
+    assert!((w.desk().audio.volume - 0.5).abs() < 0.01, "it stays as loud as it was");
+    assert_eq!(den.den().title, tracks[0].title);
+    assert!(den.den().times > 0, "it knows what time it is");
+    den.den().again = true;
+    becomes(&mut w, "what was lost", |_| den.den().got_again == 1).await;
+    // The sound is that of the file, at the place where the player is.
+    let mut apart = 0;
+    becomes(&mut w, "is in step", |w| {
+        let here = w.desk().player.snapshot().position_ms as i64;
+        let d = den.den();
+        let Some(n) = d.heard() else { return false };
+        // The tone goes through the same signs every 209 frames, so the place in the file is told by the start of it.
+        let first = *d.sound.keys().next().unwrap();
+        apart = here - (n - first) as i64 * 10 / 441;
+        here > 6000 && n - first > 88_200
+    })
+    .await;
+    let loud = den.den().sound.values().flatten().map(|s| s.unsigned_abs()).max().unwrap();
+    assert!((5000..7000).contains(&loud), "{loud}");
+    println!("{apart} ms apart, with where it began");
+    w.desk().player.set_volume(0.8);
+    becomes(&mut w, "louder there", |_| den.den().level.is_some_and(|l| (l + 6.).abs() < 0.1)).await;
+    w.desk().toggle();
+    becomes(&mut w, "silent there", |_| den.den().orders.last().is_some_and(|o| o == "FLUSH")).await;
+    w.desk().player.seek_ms(52_000);
+    w.desk().toggle();
+    becomes(&mut w, "goes on", |_| den.den().heard().is_some()).await;
+    // No break between two files: the second is sent while the first is still heard.
+    let orders = den.den().orders.len();
+    let next = tracks[2].title.clone();
+    becomes(&mut w, "the next file", |_| den.den().title == next).await;
+    becomes(&mut w, "plays it", |w| w.desk().audio.now_playing.as_ref().is_some_and(|t| t.title == next) && w.find("Den no. 2, Playing").is_some()).await;
+    let later = den.den().orders[orders..].to_vec();
+    assert!(!later.contains(&"FLUSH".to_owned()), "{later:?}");
+    {
+        let d = den.den();
+        let gaps = d.sound.keys().zip(d.sound.keys().skip(1)).filter(|(a, b)| **b - **a != 352).count();
+        assert_eq!(gaps, 0, "nothing is missing between them")
+    }
+    // Somebody else plays on it.
+    den.den().hang_up();
+    becomes(&mut w, "leaves it", |w| !w.desk().audio.is_playing()).await;
+    assert!(w.desk().is_cast());
+    w.click("Den no. 2, Ready to play");
+    becomes(&mut w, "here again", |w| w.desk().v.cast.is_free() && w.desk().audio.is_playing()).await;
+    assert!((w.desk().audio.volume - 0.9).abs() < 0.01);
+
+    // macOS has its own list of them.
+    for (skin, tag) in skins() {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().v.cast.as_on_macos = true;
+        w.wait().await;
+        assert!(w.find("AirPlay speakers").is_some());
+        w.save(&format!("rooms-airplay-2-{tag}-macos"))
+    }
+    css::set_skin(Skin::Glass);
 }

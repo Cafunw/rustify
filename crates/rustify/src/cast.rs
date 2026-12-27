@@ -5,10 +5,12 @@ use super::*;
 use rustify_player::{AWAY, CLOCK};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
+mod airplay;
 mod dlna;
 #[cfg(test)]
 pub mod fake;
 pub mod find;
+mod mdns;
 mod pane;
 mod serve;
 
@@ -27,6 +29,15 @@ pub struct Found {
 #[derive(Clone, Debug, PartialEq)]
 pub enum How {
     Dlna(dlna::Device),
+    AirPlay(airplay::Device),
+}
+impl Found {
+    fn ip(&self) -> std::net::IpAddr {
+        match &self.how {
+            How::Dlna(d) => d.at.ip(),
+            How::AirPlay(d) => d.at.ip(),
+        }
+    }
 }
 /// The file that a speaker gets, and what it may show of it.
 #[derive(Clone, Debug, Default)]
@@ -70,6 +81,10 @@ pub enum Trouble {
     Blocked,
     /// The file is not there any more.
     Missing,
+    /// It plays for somebody else.
+    Busy,
+    /// It wants a password, or only talks with devices of Apple.
+    Locked,
 }
 /// How one of them is played on. All of it may take as long as the network does.
 trait Speaker: Send {
@@ -89,6 +104,7 @@ trait Speaker: Send {
 fn open(how: &How) -> Result<Box<dyn Speaker>, Trouble> {
     match how {
         How::Dlna(device) => Ok(Box::new(dlna::Remote::new(device.clone())?)),
+        How::AirPlay(device) => Ok(Box::new(airplay::Remote::new(device.clone())?)),
     }
 }
 
@@ -463,7 +479,10 @@ impl Follow {
                 self.quiet = None
             } else if self.quiet.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(700) {
                 if self.loaded.is_some() {
-                    self.speaker.stop();
+                    // The last moments of the last song may still be on their way.
+                    if !self.ended {
+                        self.speaker.stop()
+                    }
                     self.empty()
                 }
                 self.phase(Phase::Ready)
@@ -539,6 +558,19 @@ pub struct Cast {
     open: bool,
     link: Option<Link>,
     serial: u64,
+    /// The lab shows what there is on macOS.
+    #[cfg(test)]
+    pub as_on_macos: bool,
+}
+impl Cast {
+    /// Whether the system plays on speakers with AirPlay by itself.
+    fn of_system(&self) -> bool {
+        #[cfg(test)]
+        if self.as_on_macos {
+            return true;
+        }
+        airplay::OF_THE_SYSTEM
+    }
 }
 
 #[cfg(all(test, feature = "lab"))]
@@ -698,7 +730,9 @@ fn said(why: Trouble, name: &str) -> String {
     match why {
         Trouble::Gone => tf("{device} does not answer.", &device),
         Trouble::Refused => tf("{device} cannot play this file.", &device),
-        Trouble::Blocked => tf("{device} could not get the file. The firewall of this computer has to let Rustify through.", &device),
+        Trouble::Blocked => tf("{device} does not reach this computer. Its firewall has to let Rustify through.", &device),
+        Trouble::Busy => tf("{device} is playing for somebody else.", &device),
+        Trouble::Locked => tf("{device} wants a password or a newer AirPlay, so Rustify cannot play on it.", &device),
         Trouble::Missing => tr("The file is not there any more.").to_owned(),
     }
 }

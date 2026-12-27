@@ -25,6 +25,13 @@ pub struct Device {
     connection: Option<String>,
 }
 
+#[cfg(test)]
+impl Device {
+    pub fn nowhere(at: SocketAddr) -> Self {
+        Self { at, transport: String::new(), rendering: None, range: None, connection: None }
+    }
+}
+
 /// The computer an address is about, if it is one of the home by its number.
 pub fn host_of(url: &str) -> Option<SocketAddr> {
     let url = Url::parse(url).ok().filter(|u| u.scheme() == "http")?;

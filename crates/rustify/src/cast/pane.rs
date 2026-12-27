@@ -67,7 +67,11 @@ impl Desk {
             ui.opacity = opacity
         }
         if t < 0.999 {
-            self.cast_first(ui, 1. - t)
+            // What is there until somebody looks for speakers.
+            let words = tr("Speakers and TVs in your network can play the files of this computer.");
+            if self.cast_offer(ui, Icon::Search, tr("Find speakers and TVs"), words, 1. - t) {
+                self.cast_search()
+            }
         }
         let rows = self.v.cast.rows.clone();
         let picked = self.v.cast.link.as_ref().map(|l| (l.found.id.clone(), l.phase));
@@ -102,12 +106,19 @@ impl Desk {
             let say = if none {
                 tr("No speakers found. They have to be on and in the same network as this computer.")
             } else {
-                tr("They play the files of this computer just as they are, without the equalizer and the effects.")
+                tr("They get the files of this computer, without the equalizer and the effects.")
             };
             let l = ui.layout_text(say, &TextStyle::new(12.5).wrap(ui.available_width() - 8.));
             let a = row(ui, l.size.y);
             let k = ui.ctx.animate_bool(Id::new("cast-say").with(none), !(searching && rows.is_empty()), tuning).clamp(0., 1.);
             ui.painter().text(vec2(a.left() + 4., a.top()), &l, muted_color().fade(k))
+        }
+        if self.v.cast.of_system() {
+            ui.space(12.);
+            let words = tr("macOS sends them all of its sound, songs of Spotify too. Choose one in its sound settings.");
+            if self.cast_offer(ui, Icon::Cast, tr("AirPlay speakers"), words, 1.) {
+                airplay::open_settings()
+            }
         }
         ui.space(8.);
         ui.spacing = old;
@@ -117,28 +128,25 @@ impl Desk {
             None => {}
         }
     }
-    /// What is there until somebody looks for speakers.
-    fn cast_first(&mut self, ui: &mut Ui, k: f32) {
-        let l = ui.layout_text(tr("Speakers and TVs can play the files of this computer by themselves."), &TextStyle::new(12.5).wrap(ui.available_width() - 82.));
+    /// Something to press, with a few words about it. `k` is how much of it is there.
+    fn cast_offer(&mut self, ui: &mut Ui, i: Icon, label: &str, words: &str, k: f32) -> bool {
+        let l = ui.layout_text(words, &TextStyle::new(12.5).wrap(ui.available_width() - 82.));
         let tall = (l.size.y + 41.).max(ROW);
         let b = row(ui, tall * k);
         let b = rect(b.left(), b.top(), b.width(), tall);
         let opacity = ui.opacity;
         ui.opacity *= (k * 2. - 1.).max(0.);
-        let label = tr("Find speakers and TVs");
-        let (r, h) = hit(ui, "cast-find", b, label);
+        let (r, h) = hit(ui, ("cast-offer", i as u32), b, label);
         let down = press(ui, &r);
         if css::skin() == Skin::Glass {
-            card(ui, "cast-first", b, 22., 0.)
+            card(ui, ("cast-offer-card", i as u32), b, 22., 0.)
         }
         self.cast_plate(ui, b, h, down, 0.);
-        ui.painter().icon(vec2(b.left() + 33., b.center().y), 24., Icon::Search, muted_color().lerp(text_color(), h));
+        ui.painter().icon(vec2(b.left() + 33., b.center().y), 24., i, muted_color().lerp(text_color(), h));
         text_snug(ui, sub(b, 66., 9., b.width() - 82., 22.), label, 15., Weight::Semibold, text_color());
         ui.painter().text(vec2(b.left() + 66., b.top() + 32.), &l, muted_color());
         ui.opacity = opacity;
-        if r.clicked() && k > 0.9 {
-            self.cast_search()
-        }
+        r.clicked() && k > 0.9
     }
     fn cast_plate(&self, ui: &mut Ui, b: Rect, hover: f32, down: f32, on: f32) {
         if css::apple() {

@@ -1,5 +1,5 @@
 //! A speaker made up for tests. It answers on this computer alone, fetches what it is told to, and plays it on paper.
-use super::find;
+use super::{airplay, find};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -98,7 +98,7 @@ impl Fake {
                 }
             }
         });
-        find::ONLY.lock().unwrap().push(me.ssdp);
+        find::ONLY.lock().unwrap().push((find::Kind::Upnp, me.ssdp));
         me
     }
     pub fn at(&self) -> String {
@@ -110,7 +110,7 @@ impl Fake {
     /// It is unplugged.
     pub fn vanish(&self) {
         self.over.store(true, Relaxed);
-        find::ONLY.lock().unwrap().retain(|a| *a != self.ssdp);
+        find::ONLY.lock().unwrap().retain(|a| a.1 != self.ssdp);
         let _ = TcpStream::connect(self.http);
     }
 }
@@ -218,4 +218,218 @@ fn fetch(url: &str, room: &Mutex<Room>) -> Option<()> {
     room.kind = head.lines().find_map(|l| l.strip_prefix("Content-Type: "))?.to_owned();
     room.got = all[end..].to_vec();
     Some(())
+}
+
+/// One with AirPlay.
+#[derive(Default)]
+pub struct Den {
+    /// What it was told to do, in turn.
+    pub orders: Vec<String>,
+    pub title: String,
+    pub level: Option<f32>,
+    /// What came, by its place in the stream, and which place is heard at what time.
+    pub sound: std::collections::BTreeMap<u32, Vec<i16>>,
+    pub sync: Option<(u32, Instant)>,
+    pub times: u32,
+    /// It lost a packet and asks for it.
+    pub again: bool,
+    pub got_again: u32,
+    /// It only talks with devices of its maker.
+    pub shut: bool,
+    /// It cannot ask what time it is.
+    pub cut_off: bool,
+    line: Option<TcpStream>,
+}
+impl Den {
+    /// The frame that is heard now, if the sound of it came.
+    pub fn heard(&self) -> Option<u32> {
+        let (stamp, at) = self.sync?;
+        let n = stamp.wrapping_add(at.elapsed().as_millis() as u32 * 441 / 10);
+        let (first, sound) = self.sound.range(..=n).next_back()?;
+        (n - first < sound.len() as u32 / 2).then_some(n)
+    }
+    /// Somebody else plays on it, so it hangs up.
+    pub fn hang_up(&mut self) {
+        if let Some(line) = self.line.take() {
+            let _ = line.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+pub struct FakeAirPlay {
+    pub den: Arc<Mutex<Den>>,
+    mdns: SocketAddr,
+    line: SocketAddr,
+    over: Arc<AtomicBool>,
+}
+impl FakeAirPlay {
+    pub fn new(name: &str) -> Self {
+        let (den, over): (Arc<Mutex<Den>>, Arc<AtomicBool>) = Default::default();
+        let rtsp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mdns = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        mdns.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let me = Self { den: den.clone(), mdns: mdns.local_addr().unwrap(), line: rtsp.local_addr().unwrap(), over: over.clone() };
+        let answer = known(&format!("0123456789{:02}@{name}", name.len()), me.line.port());
+        let gone = over.clone();
+        std::thread::spawn(move || {
+            let mut buffer = [0; 2000];
+            while !gone.load(Relaxed) {
+                if let Ok((n, who)) = mdns.recv_from(&mut buffer) {
+                    if buffer[..n].windows(5).any(|w| w == b"_raop") {
+                        let _ = mdns.send_to(&answer, who);
+                    }
+                }
+            }
+        });
+        std::thread::spawn(move || {
+            for guest in rtsp.incoming() {
+                if over.load(Relaxed) {
+                    break;
+                }
+                let den = den.clone();
+                std::thread::spawn(move || guest.ok().and_then(|g| listen(g, &den)));
+            }
+        });
+        find::ONLY.lock().unwrap().push((find::Kind::AirPlay, me.mdns));
+        me
+    }
+    pub fn den(&self) -> MutexGuard<'_, Den> {
+        self.den.lock().unwrap()
+    }
+}
+impl Drop for FakeAirPlay {
+    fn drop(&mut self) {
+        self.over.store(true, Relaxed);
+        find::ONLY.lock().unwrap().retain(|a| a.1 != self.mdns);
+        self.den().hang_up();
+        let _ = TcpStream::connect(self.line);
+    }
+}
+/// What mDNS says of it, with every name written out.
+fn known(name: &str, port: u16) -> Vec<u8> {
+    let labels = |all: &[&str]| all.iter().flat_map(|l| std::iter::once(l.len() as u8).chain(l.bytes())).chain([0]).collect::<Vec<u8>>();
+    let raop = ["_raop", "_tcp", "local"];
+    let one = labels(&[name, raop[0], raop[1], raop[2]]);
+    let txt: Vec<u8> = ["cn=0,1", "et=0,1", "md=0,1,2", "tp=UDP", "pw=false"].iter().flat_map(|t| std::iter::once(t.len() as u8).chain(t.bytes())).collect();
+    let mut out = vec![0, 0, 0x84, 0, 0, 0, 0, 4, 0, 0, 0, 0];
+    for (who, kind, data) in [
+        (labels(&raop), 12u16, one.clone()),
+        (one.clone(), 33, [vec![0, 0, 0, 0], port.to_be_bytes().to_vec(), labels(&["den", "local"])].concat()),
+        (one, 16, txt),
+        (labels(&["den", "local"]), 1, vec![127, 0, 0, 1]),
+    ] {
+        out.extend(who);
+        out.extend(kind.to_be_bytes());
+        out.extend([0x80, 1, 0, 0, 0, 120]);
+        out.extend((data.len() as u16).to_be_bytes());
+        out.extend(data)
+    }
+    out
+}
+fn listen(guest: TcpStream, den: &Arc<Mutex<Den>>) -> Option<()> {
+    let mut read = BufReader::new(guest.try_clone().ok()?);
+    let mut guest = guest;
+    let over: Arc<AtomicBool> = Default::default();
+    den.lock().ok()?.line = guest.try_clone().ok();
+    let mut serve = || -> Option<()> {
+        loop {
+            let mut first = String::new();
+            read.read_line(&mut first).ok().filter(|n| *n > 0)?;
+            let mut heads = HashMap::new();
+            loop {
+                let mut line = String::new();
+                read.read_line(&mut line).ok()?;
+                let Some((k, v)) = line.trim().split_once(':') else { break };
+                heads.insert(k.to_lowercase(), v.trim().to_owned());
+            }
+            let mut body = vec![0; heads.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0)];
+            read.read_exact(&mut body).ok()?;
+            let method = first.split(' ').next()?.to_owned();
+            let mut d = den.lock().ok()?;
+            let kind = heads.get("content-type").cloned().unwrap_or_default();
+            d.orders.push(if kind.is_empty() { method.clone() } else { format!("{method} {kind}") });
+            let (mut more, mut out) = (String::new(), String::new());
+            let mut status = "200 OK";
+            match method.as_str() {
+                "ANNOUNCE" if d.shut => status = "403 Forbidden",
+                "ANNOUNCE" => assert!(String::from_utf8_lossy(&body).contains("AppleLossless") && !String::from_utf8_lossy(&body).contains("rsaaeskey")),
+                "SETUP" => {
+                    let port = |name: &str| heads["transport"].split(';').find_map(|p| p.strip_prefix(name)?.parse::<u16>().ok()).unwrap();
+                    let ports = hear(den.clone(), over.clone(), port("control_port="), port("timing_port="));
+                    more = format!("Session: 7\r\nTransport: RTP/AVP/UDP;unicast;mode=record;server_port={};control_port={};timing_port={}\r\n", ports[0], ports[1], ports[2])
+                }
+                "RECORD" | "FLUSH" => {
+                    assert_eq!(heads["session"], "7");
+                    d.sound.clear();
+                    d.sync = None
+                }
+                "GET_PARAMETER" => {
+                    out = "volume: -15.000000\r\n".into();
+                    more = "Content-Type: text/parameters\r\n".into()
+                }
+                "SET_PARAMETER" if kind == "text/parameters" => {
+                    let text = String::from_utf8_lossy(&body);
+                    d.level = text.trim().strip_prefix("volume: ").and_then(|v| v.parse().ok()).or(d.level)
+                }
+                "SET_PARAMETER" if kind.contains("dmap") => {
+                    let at = body.windows(4).position(|w| w == b"minm")? + 4;
+                    let n = u32::from_be_bytes(body[at..at + 4].try_into().ok()?) as usize;
+                    d.title = String::from_utf8_lossy(&body[at + 4..at + 4 + n]).into_owned()
+                }
+                _ => {}
+            }
+            drop(d);
+            write!(guest, "RTSP/1.0 {status}\r\nCSeq: {}\r\n{more}Content-Length: {}\r\n\r\n{out}", heads["cseq"], out.len()).ok()?
+        }
+    };
+    let done = serve();
+    over.store(true, Relaxed);
+    done
+}
+/// The sound, the clock, and what was lost.
+fn hear(den: Arc<Mutex<Den>>, over: Arc<AtomicBool>, control_to: u16, time_to: u16) -> [u16; 3] {
+    let sockets = [0; 3].map(|_| UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let ports = [0, 1, 2].map(|n: usize| sockets[n].local_addr().unwrap().port());
+    for s in &sockets {
+        s.set_nonblocking(true).unwrap()
+    }
+    std::thread::spawn(move || {
+        let [sound, control, time] = sockets;
+        let mut buffer = [0; 4000];
+        let mut asked: Option<Instant> = None;
+        let number = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+        while !over.load(Relaxed) {
+            while let Ok((n, _)) = sound.recv_from(&mut buffer) {
+                let mut d = den.lock().unwrap();
+                if std::mem::take(&mut d.again) {
+                    let _ = control.send_to(&[&[0x80, 0xd5, 0, 1], &buffer[2..4], &[0, 1]].concat(), ("127.0.0.1", control_to));
+                    continue;
+                }
+                let heard = airplay::unpack(&buffer[12..n]).expect("sound that can be read");
+                d.sound.insert(number(&buffer, 4), heard);
+            }
+            while let Ok((n, _)) = control.recv_from(&mut buffer) {
+                let mut d = den.lock().unwrap();
+                if n == 20 && buffer[1] == 0xd4 {
+                    d.sync = Some((number(&buffer, 4), Instant::now()))
+                } else if buffer[1] == 0xd6 {
+                    d.sound.insert(number(&buffer, 8), airplay::unpack(&buffer[16..n]).expect("the same sound"));
+                    d.got_again += 1
+                }
+            }
+            while let Ok((n, _)) = time.recv_from(&mut buffer) {
+                if n == 32 && buffer[1] == 0xd3 && buffer[8..16] == [9; 8] {
+                    den.lock().unwrap().times += 1
+                }
+            }
+            if asked.is_none_or(|a| a.elapsed() > Duration::from_millis(500)) && !den.lock().unwrap().cut_off {
+                asked = Some(Instant::now());
+                let mut out = [0; 32];
+                (out[0], out[1], out[3]) = (0x80, 0xd2, 7);
+                out[24..].fill(9);
+                let _ = time.send_to(&out, ("127.0.0.1", time_to));
+            }
+            std::thread::sleep(Duration::from_millis(4))
+        }
+    });
+    ports
 }

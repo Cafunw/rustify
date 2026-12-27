@@ -1,27 +1,34 @@
-//! Looks for speakers in the network: those that speak UPnP answer a search on the usual address. Nothing here
-//! listens for longer than a search takes.
-use super::{dlna, Found};
+//! Looks for speakers in the network: those that speak UPnP answer a search on the usual address, and those with
+//! AirPlay are known to mDNS. Nothing here listens for longer than a search takes.
+use super::{airplay, dlna, mdns, Found, How};
 use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SSDP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 250), 1900);
+const MDNS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
 /// How long an answer is waited for, and when it is asked once more: such packets get lost.
 const LASTS: Duration = Duration::from_millis(4200);
 const AGAIN: Duration = Duration::from_millis(900);
 /// More than this in one home is somebody playing tricks.
 pub const MOST: usize = 48;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Upnp,
+    AirPlay,
+}
 /// Where a search goes to: from this address of the computer to that one.
 #[derive(Clone, Copy, Debug)]
 pub struct Way {
-    from: Ipv4Addr,
-    ssdp: SocketAddr,
+    pub from: Ipv4Addr,
+    pub to: SocketAddr,
+    kind: Kind,
 }
 /// In tests a search only goes to what they made up themselves.
 #[cfg(test)]
-pub static ONLY: Mutex<Vec<SocketAddr>> = Mutex::new(Vec::new());
+pub static ONLY: Mutex<Vec<(Kind, SocketAddr)>> = Mutex::new(Vec::new());
 
 /// Where a packet to `to` leaves this computer. Nothing is sent for it.
 pub fn facing(to: SocketAddr) -> Option<Ipv4Addr> {
@@ -37,7 +44,7 @@ pub fn facing(to: SocketAddr) -> Option<Ipv4Addr> {
 fn ways() -> Vec<Way> {
     #[cfg(test)]
     {
-        ONLY.lock().unwrap().iter().map(|ssdp| Way { from: Ipv4Addr::LOCALHOST, ssdp: *ssdp }).collect()
+        ONLY.lock().unwrap().iter().map(|(kind, to)| Way { from: Ipv4Addr::LOCALHOST, to: *to, kind: *kind }).collect()
     }
     #[cfg(not(test))]
     {
@@ -58,7 +65,8 @@ fn ways() -> Vec<Way> {
         let mut seen = HashSet::new();
         all.retain(|ip| !ip.is_loopback() && !ip.is_link_local() && seen.insert(*ip));
         all.truncate(8);
-        all.into_iter().map(|from| Way { from, ssdp: SSDP.into() }).collect()
+        let kinds = [(Kind::Upnp, SSDP), (Kind::AirPlay, MDNS)].into_iter().filter(|(k, _)| *k == Kind::Upnp || !airplay::OF_THE_SYSTEM);
+        kinds.flat_map(|(kind, to)| all.iter().map(move |from| Way { from: *from, to: to.into(), kind })).collect()
     }
 }
 
@@ -74,14 +82,18 @@ pub fn search(news: impl Fn(Vec<Found>) + Send + Sync) {
     let ways = ways();
     std::thread::scope(|scope| {
         for way in &ways {
-            scope.spawn(|| ssdp(way, &add));
+            scope.spawn(|| match way.kind {
+                Kind::Upnp => ssdp(way, &add),
+                Kind::AirPlay => mdns::search(way, &add),
+            });
         }
     });
 }
 
-/// By name.
-fn tidy<'a>(all: impl Iterator<Item = &'a Found>) -> Vec<Found> {
-    let mut list: Vec<Found> = all.cloned().collect();
+/// By name. What answers in both languages is there once: over UPnP the files stay as they are.
+fn tidy<'a>(all: impl Iterator<Item = &'a Found> + Clone) -> Vec<Found> {
+    let twice = |f: &Found| matches!(f.how, How::AirPlay(_)) && all.clone().any(|o| matches!(o.how, How::Dlna(_)) && o.ip() == f.ip());
+    let mut list: Vec<Found> = all.clone().filter(|f| !twice(f)).cloned().collect();
     list.sort_by_key(|f| (f.name.to_lowercase(), f.id.clone()));
     list
 }
@@ -117,7 +129,7 @@ fn ssdp(way: &Way, add: &(impl Fn(Found) + Sync)) {
         .into();
     let mut seen = HashSet::new();
     std::thread::scope(|scope| {
-        ask(way.from, way.ssdp, &packets, |_, bytes, who| {
+        ask(way.from, way.to, &packets, |_, bytes, who| {
             let Some(place) = location(bytes, who.ip()) else { return };
             if seen.len() < MOST && seen.insert(place.clone()) {
                 scope.spawn(move || {
@@ -168,5 +180,17 @@ mod tests {
         assert_eq!(location(b"NOTIFY * HTTP/1.1\r\nLocation: http://192.168.1.20/\r\n\r\n", me), None);
         assert_eq!(location(b"HTTP/1.1 200 OK\r\nLocation: file:///etc/passwd\r\n\r\n", me), None);
         assert_eq!(location(b"\xff\xfe", me), None)
+    }
+
+    #[test]
+    fn a_speaker_with_two_languages_is_there_once() {
+        let of = |name: &str, ip: &str, airplay: bool| {
+            let at: SocketAddr = format!("{ip}:80").parse().unwrap();
+            let how = if airplay { airplay::found(name, at, &[]).unwrap().how } else { How::Dlna(dlna::Device::nowhere(at)) };
+            Found { id: format!("{name}{airplay}"), name: name.into(), about: String::new(), how }
+        };
+        let all = [of("b", "10.0.0.2", true), of("c", "10.0.0.2", false), of("A", "10.0.0.3", true), of("d", "10.0.0.4", false)];
+        let names: Vec<String> = tidy(all.iter()).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["A", "c", "d"])
     }
 }
