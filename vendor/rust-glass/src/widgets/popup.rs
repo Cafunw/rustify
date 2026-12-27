@@ -8,6 +8,7 @@ use crate::material::{Corner, Glass, Material};
 use crate::paint::{FLAT_RADIUS, Feather, Painter};
 use crate::text::{TextStyle, Weight};
 use crate::ui::Ui;
+use crate::widgets::scroll::{ScrollArea, set_scroll_offset};
 
 #[derive(Clone, Copy, Default)]
 struct PopupState {
@@ -116,7 +117,7 @@ pub fn popup_shown(ctx: &mut Context, id: Id) -> bool {
 /// Glass bubble that grows out of `from` while [`Context::popup_open`] is set
 /// for `id`, and flows back when it closes. `width` is the width of the open
 /// popup, which grows for a longer [`MenuItem`](crate::widgets::menu::MenuItem),
-/// and `f` draws its content.
+/// and `f` draws its content. One that is taller than the window scrolls.
 pub fn popup(ctx: &mut Context, id: Id, from: impl Into<PopupFrom>, width: f32, f: impl FnOnce(&mut Ui)) {
     popup_at(ctx, id, from, None, width, f)
 }
@@ -141,20 +142,39 @@ pub fn popup_at(
         ctx.set(key, PopupState::default());
     }
     let open = ctx.popup_open(id);
+    // As tall as it wants to be. The window may have less room.
     let known: Vec2 = ctx.get(key.with("size"));
-    let size = if known == Vec2::ZERO { vec2(width, 60.0) } else { known };
+    let room = (ctx.screen.height() - 16.0).max(60.0);
+    let scrolls = known.y > room + 0.5;
+    let size = if known == Vec2::ZERO { vec2(width, 60.0) } else { vec2(known.x, known.y.min(room)) };
     let full = match at {
         Some(at) => Rect::from_min_size(at, size).clamp_inside(ctx.screen.shrink(8.0)),
         None => place(from.rect(), size, ctx.screen),
     };
-    let mut used = size;
+    let mut used = known;
+    let new = open && !ctx.get::<PopupState>(key).live;
     ctx.set(widest(), 0.0f32);
     let shape = Bubble { id: key, from, full, open, pad: PAD }.show(ctx, |ui| {
         ui.max_rect.max.y = 1.0e5;
         ui.spacing = GAP;
-        f(ui);
+        if new {
+            set_scroll_offset(ui, "popup", Vec2::ZERO);
+        }
+        let mut tall = 0.0;
+        if scrolls {
+            // The bar has its place next to the items, not on them.
+            let area = ScrollArea::new().id("popup").height(room - 2.0 * PAD).bar_inset(1.0 - PAD).fade(12.0, 20.0);
+            area.show(ui, |ui| {
+                ui.spacing = GAP;
+                f(ui);
+                tall = ui.used().height();
+            });
+        } else {
+            f(ui);
+            tall = ui.used().height();
+        }
         let width = width.max(ui.ctx.get::<f32>(widest()) + 2.0 * PAD).min(ui.ctx.screen.width() - 16.0);
-        used = vec2(width, ui.used().height() + 2.0 * PAD);
+        used = vec2(width, tall + 2.0 * PAD);
     });
     let Some(shape) = shape else { return };
     if (used - known).length() > 0.5 {
@@ -453,5 +473,59 @@ impl Response {
             tooltip(ui.ctx, self.id, self.rect, text);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accessibility::Role;
+    use crate::input::Event;
+    use crate::widgets::menu::MenuItem;
+
+    #[test]
+    fn a_popup_taller_than_the_window_scrolls() {
+        let names: Vec<String> = (0..30).map(|i| format!("Item {i}")).collect();
+        for (count, fits) in [(5, true), (30, false)] {
+            let mut ctx = Context::new();
+            ctx.set_accessibility(true);
+            let (id, button) = (Id::new("menu"), crate::geometry::rect(20.0, 360.0, 30.0, 30.0));
+            let mut picked = None;
+            let mut frames = |ctx: &mut Context, events: &[Event]| {
+                for ev in events {
+                    ctx.begin_frame(vec2(400.0, 400.0), 1.0, ctx.time + 1.0 / 60.0, std::slice::from_ref(ev));
+                    popup(ctx, id, button, 220.0, |ui| {
+                        for (n, name) in names.iter().take(count).enumerate() {
+                            if ui.add(MenuItem::new(name)).clicked() {
+                                picked = Some(n);
+                            }
+                        }
+                    });
+                    ctx.end_frame();
+                }
+                picked
+            };
+            let at = |ctx: &Context, n: usize| ctx.access_nodes().iter().find(|a| a.role == Role::MenuItem && a.label == names[n]).unwrap().rect;
+            let rest = vec![Event::Focus(true); 90];
+            let inside = |r: Rect| r.min.y >= 8.0 && r.max.y <= 392.0;
+            ctx.set_popup(id, true);
+            frames(&mut ctx, &rest);
+            assert!(inside(at(&ctx, 0)), "it begins at its top");
+            assert_eq!(inside(at(&ctx, count - 1)), fits, "{count} items");
+
+            let middle = at(&ctx, 1).center();
+            frames(&mut ctx, &[Event::PointerMoved(middle), Event::Scroll(vec2(0.0, -4000.0))]);
+            frames(&mut ctx, &rest);
+            let last = at(&ctx, count - 1);
+            assert!(inside(last), "the last of {count}: {last:?}");
+            assert_eq!(frames(&mut ctx, &[Event::PointerMoved(last.center()), Event::PointerDown, Event::PointerUp]), Some(count - 1));
+
+            // The next time it is at its top again.
+            ctx.set_popup(id, false);
+            frames(&mut ctx, &rest);
+            ctx.set_popup(id, true);
+            frames(&mut ctx, &rest);
+            assert!(inside(at(&ctx, 0)), "{count} items, opened again");
+        }
     }
 }

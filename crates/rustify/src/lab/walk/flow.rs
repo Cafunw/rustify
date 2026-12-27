@@ -106,12 +106,51 @@ async fn headphones_leave_and_come_back() {
     css::set_skin(Skin::Glass);
 }
 
-/// The same card in a small window, over the big player and in a long language, and sent away by hand.
+/// Once the card is sent away, or the timer has ended, nobody expects the music any more. The headphones are only there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn headphones_that_come_back_wake_nobody() {
+    for (skin, tag) in skins() {
+        for timer in [false, true] {
+            pretend::plug("Headphones", true);
+            let mut w = Walk::new(NORMAL).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.play("water", 1, 112_000, false).await;
+            w.wait().await;
+            pretend::unplug("Headphones");
+            until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
+            w.wait().await;
+            if timer {
+                w.desk().v.sleep = Some(SleepTimer::Minutes { until: Instant::now(), minutes: 5 });
+                w.wait().await;
+                assert!(w.desk().v.sleep.is_none(), "{tag}")
+            } else {
+                let card = w.find("Play here").unwrap();
+                let far = |n: &&Node| (n.rect.center() - card).length();
+                let cross = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Close").min_by(|a, b| far(a).total_cmp(&far(b))).expect("a cross").rect.center();
+                w.press(cross);
+                w.wait().await;
+                assert!(w.node("Play here").is_none(), "{tag}")
+            }
+            pretend::plug("Headphones", true);
+            tokio::time::sleep(Duration::from_millis(1_600)).await;
+            w.wait().await;
+            assert!(!w.desk().audio.is_on() && w.desk().audio.paused, "{tag}: it begins by itself");
+            // By hand it does.
+            w.desk().toggle();
+            until(&mut w, "the music", |d| d.audio.is_playing()).await
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// The same card in a small window, over the big player, over the visualizer and in a long language, and sent away by
+/// hand.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn headphones_leave_a_small_window() {
     for (skin, tag) in skins() {
-        for (size, name, device) in [(SMALL, "small", "Headphones"), (NORMAL, "stage", "Headphones"), (SMALL, "long", "Headphones of Mira (Hands-Free AG Audio)")] {
+        for (size, name, device) in [(SMALL, "small", "Headphones"), (NORMAL, "stage", "Headphones"), (NORMAL, "picture", "Headphones"), (SMALL, "long", "Headphones of Mira (Hands-Free AG Audio)")] {
             pretend::plug(device, true);
             let mut w = Walk::new(size).await;
             w.app.0.set_skin(&mut w.host.ctx, skin);
@@ -120,10 +159,29 @@ async fn headphones_leave_a_small_window() {
                 w.desk().expand_player();
                 w.wait().await;
             }
+            if name == "picture" {
+                w.tap(Key::Char('v'));
+                w.wait().await;
+                w.frames(60);
+                assert!(w.desk().v.visual.covers(), "{tag}")
+            }
             pretend::unplug(device);
             until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
             w.wait().await;
             w.save(&format!("unplugged-{tag}-{name}"));
+            if name == "picture" {
+                // It stays in sight while the visualizer goes, and lies on top of it.
+                w.tap(Key::Char('v'));
+                w.strip(&format!("unplugged-{tag}-over"), Rect { min: vec2(NORMAL.0 as f32 - 460., 0.), max: vec2(NORMAL.0 as f32, NORMAL.1 as f32) }, 40, 5);
+                w.wait().await;
+                w.save(&format!("unplugged-{tag}-picture-gone"));
+                w.tap(Key::Char('v'));
+                w.wait().await;
+                w.frames(60);
+                w.click("Play here");
+                until(&mut w, "the music goes on", |d| d.audio.is_playing()).await;
+                continue;
+            }
             for label in ["Play here", "Always keep playing"] {
                 let a = w.node(label).unwrap_or_else(|| panic!("{tag} {name}: no {label}")).rect;
                 assert!(w.host.ctx.screen.contains(a.min) && w.host.ctx.screen.contains(a.max), "{tag} {name}: {label} at {a:?}");
@@ -249,6 +307,31 @@ async fn a_replaced_queue_comes_back() {
         undo(&mut w);
         until(&mut w, "the place is back", |d| (20_000..30_000).contains(&d.local.position_ms)).await;
         assert_eq!(w.desk().local.context_uri, "spotify:playlist:m_road", "{tag}: only the jump");
+
+        // The key is for edits first. Another song of the same list is nothing to take back, and no jump comes before
+        // an edit that was just made.
+        w.go(list("m_kitchen")).await;
+        let (uri, uid) = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => (l.uri.clone(), l.uids[2].clone()),
+            _ => panic!("no list"),
+        };
+        w.app.0.change(&mut w.host.ctx, changes::Change::Remove(uri, vec![uid]));
+        until(&mut w, "the song is gone", |d| d.v.undos.len() == 1).await;
+        a_while().await;
+        let before = w.desk().local.now_playing.clone();
+        play_row(&mut w, "m_road", 3).await;
+        until(&mut w, "another song plays", |d| d.local.is_playing() && d.local.now_playing.as_ref().map(|t| &t.uri) != before.as_ref().map(|t| &t.uri)).await;
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        w.desk().player.seek_ms(120_000);
+        until(&mut w, "it is there", |d| d.local.position_ms >= 120_000).await;
+        w.frames(4);
+        undo(&mut w);
+        until(&mut w, "the edit is taken back", |d| d.v.undos.is_empty() && d.pending.is_none()).await;
+        assert_eq!(titles(&mut w, "m_kitchen"), songs, "{tag}");
+        assert!(w.desk().local.position_ms >= 120_000, "{tag}: the song goes on");
+        // Now the jump is the last thing.
+        undo(&mut w);
+        until(&mut w, "the place is back", |d| d.local.position_ms < 60_000).await
     }
     css::set_skin(Skin::Glass);
 }

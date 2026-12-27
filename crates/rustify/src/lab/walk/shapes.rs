@@ -121,6 +121,8 @@ async fn lyrics_and_new_songs_on_the_picture() {
         // It may wait for the next bar of this one.
         until(&mut w, "the next song", |d| d.audio.now_playing.as_ref().is_some_and(|t| t.uri != before)).await;
         w.frames(110);
+        // Nothing but the picture is drawn, which has the colors of the new cover all the same.
+        until(&mut w, "the cover of the next song", |d| d.audio.now_playing.as_ref().is_some_and(|t| d.art.palette(&t.art).is_some())).await;
         w.save(&shot("c-next"));
         // They change by themselves once that is chosen.
         w.app.0.pick_visual(&mut w.host.ctx, Pick::Roam);
@@ -194,10 +196,18 @@ async fn a_path_leads_from_one_song_to_another() {
         w.frames(40);
         assert_eq!(w.desk().v.journey.way, way, "{tag}");
         // It plays, and the picture shows where.
+        w.desk().player.set_shuffle(true);
+        w.wait().await;
         let play = w.top("Play");
         w.press(play);
         w.wait().await;
         assert_eq!(w.desk().audio.context_label, format!("{} to {}", now.title, goal.title), "{tag}");
+        // Shuffle was on, and would lead anywhere but along the path.
+        until(&mut w, "the order of the path", |d| !d.local.shuffle).await;
+        let uris = |ts: &[Track]| ts.iter().map(|t| t.uri.clone()).collect::<Vec<_>>();
+        let whole = |d: &Desk| d.local.upcoming.iter().map(|u| u.track.uri.clone()).collect::<Vec<_>>();
+        let songs = w.desk().v.journey.songs.clone();
+        assert_eq!(whole(w.desk()), uris(&songs[1..]), "{tag}");
         w.desk().player.send(PlayerCommand::Next);
         for _ in 0..12 {
             tokio::time::sleep(Duration::from_millis(15)).await;
@@ -212,6 +222,20 @@ async fn a_path_leads_from_one_song_to_another() {
         let other = w.desk().v.journey.way.clone();
         // There are hardly more songs here than one path has.
         assert!(other != way && other.len() > 12, "{tag}: {way:?} {other:?}");
+        // The old path still plays. This one begins with the button, and is not taken for it.
+        let songs = w.desk().v.journey.songs.clone();
+        assert_ne!(whole(w.desk())[1..], uris(&songs)[3..], "{tag}");
+        let play = w.top("Play");
+        w.press(play);
+        until(&mut w, "the new path", |d| d.local.is_playing() && whole(d) == uris(&songs[1..])).await;
+        w.frames(20);
+        w.save(&shot("6b-other"));
+        assert!((w.top("Pause").y - play.y).abs() < 2., "{tag}: now it is the one that plays");
+        // Another list has shuffle again.
+        w.desk().player.play_context("Songs".into(), "spotify:playlist:x".into(), songs.to_vec(), 0);
+        until(&mut w, "shuffle", |d| d.local.context_label == "Songs" && d.local.shuffle).await;
+        w.wait().await;
+        assert!((w.top("Play").y - play.y).abs() < 2., "{tag}");
         w.click("Save as a playlist");
         w.wait().await;
         w.frames(30);
@@ -388,6 +412,7 @@ async fn a_song_is_pulled_longer() {
         until(&mut w, "no end", |d| d.length_label() == "∞").await;
         w.wait().await;
         w.save(&shot("9-endless"));
+        assert_eq!(w.desk().queue_time(), None, "{tag}: the queue never goes on");
         w.key(Key::Char('z'), true, false);
         until(&mut w, "what was there before", |d| d.is_stretched() && d.length_label() != "∞").await;
         // The same menu by the keyboard.
@@ -438,6 +463,60 @@ async fn a_song_is_pulled_longer() {
     }
 }
 
+/// After a start the last song is there, but nothing of it was loaded. It is as long as it is pulled once it plays.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_is_pulled_longer_before_it_plays() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("y10-{tag}-{s}");
+        play_verses(&mut w, true).await;
+        let song = w.desk().local.now_playing.clone().unwrap();
+        let there = |w: &mut Walk, song: Track| {
+            let ms = song.duration_ms / 10;
+            w.desk().player.send(PlayerCommand::Stop);
+            w.desk().player.send(PlayerCommand::Restore { label: String::new(), uri: String::new(), tracks: vec![song], index: 0, position_ms: ms, volume: 0.5 })
+        };
+        let uri = song.uri.clone();
+        there(&mut w, song);
+        until(&mut w, "the song", |d| d.local.source.is_none() && d.local.position_ms == 8_000).await;
+        w.desk().v.expanded = true;
+        w.wait().await;
+        let far = ((NORMAL.0 as f32 - 14. - end_of_bar(&w).x) / 1.14).clamp(48., 150.) * 0.46;
+        pull_end(&mut w, far);
+        w.events(&[E::PointerUp]);
+        until(&mut w, "a longer song", |d| d.is_stretched()).await;
+        w.wait().await;
+        w.save(&shot("j-not-loaded"));
+        let total = |d: &Desk| d.local.longer.as_ref().and_then(|l| l.total_ms(80_000)).unwrap_or(0);
+        let ms = total(w.desk());
+        assert!(!w.desk().local.is_on() && ms > 100_000, "{tag}: {ms}");
+        w.desk().player.toggle_pause();
+        until(&mut w, "the music", |d| d.local.is_playing()).await;
+        w.wait().await;
+        assert!(total(w.desk()).abs_diff(ms) < 8_000, "{tag}: {ms} and {}", total(w.desk()));
+
+        // One that is not on this computer has to come first.
+        there(&mut w, Track { uri: "spotify:track:0000000000000000000000".into(), title: "Far away".into(), playable: true, duration_ms: 200_000, ..Default::default() });
+        until(&mut w, "the other song", |d| d.local.source.is_none() && d.local.position_ms == 20_000).await;
+        w.wait().await;
+        pull_end(&mut w, 70.);
+        w.events(&[E::PointerUp]);
+        let said = tr("Follows as soon as the song plays");
+        let start = Instant::now();
+        while !w.host.ctx.toast_texts().any(|t| t == said) {
+            assert!(start.elapsed().as_secs() < 25, "{tag}: nobody says why");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1)
+        }
+        w.frames(30);
+        w.save(&shot("k-follows"));
+        assert!(!w.desk().keeps_its_length() && !w.desk().is_stretched(), "{tag}: nobody knows that yet");
+        assert!(w.desk().local.now_playing.as_ref().is_some_and(|t| t.uri != uri))
+    }
+}
+
 /// The same in a small window and in the bar below, with the keyboard, and with a song that has no such places.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -448,6 +527,8 @@ async fn a_song_keeps_its_length_without_places() {
         let shot = |s: &str| format!("y10-{tag}-{s}");
         play_verses(&mut w, true).await;
         w.click("More controls");
+        w.wait().await;
+        w.click("Sound");
         w.wait().await;
         w.click("Song length");
         w.wait().await;

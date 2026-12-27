@@ -4,6 +4,7 @@
 //! build without the variable still talks to Spotify. Paste one of the `BAD_*` links into
 //! search to open a failing, endless, empty, malformed or very long page.
 use super::*;
+use rustify_core::concerts::{Concert, ConcertPage, Events, Offer, Tour, Town};
 
 pub const BAD_OFFLINE: &str = "spotify:album:offline";
 pub const BAD_ENDLESS: &str = "spotify:album:endless";
@@ -257,6 +258,7 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         feed: if owner == "You" { None } else { feed("playlist", uri) },
         made_for: if owner == "Spotify" { "Mira".into() } else { String::new() },
         public: Some(true),
+        people: people(uri).unwrap_or_default(),
     })
 }
 fn album(id: &str) -> Option<Page> {
@@ -299,6 +301,7 @@ fn artist(id: &str) -> Option<Page> {
         related: ARTISTS.iter().filter(|r| r.0 != id).map(artist_card).collect(),
         appears_on: ALBUMS.iter().filter(|r| r.2 != id).take(3).map(album_card).collect(),
         latest: own.first().map(|r| album_card(r)),
+        concerts: concerts_of(id),
         featuring: PLAYLISTS.iter().filter(|p| p.2 == "Spotify").map(list_card).collect(),
         feed: feed("artist", id),
         releases: ALBUMS
@@ -468,6 +471,39 @@ pub fn friends_now(later: bool) -> Vec<rustify_core::friends::Friend> {
     all.sort_by_key(|f| std::cmp::Reverse(f.at));
     all
 }
+/// Who works on a playlist. Only the kitchen has more people than its owner.
+pub fn people(uri: &str) -> Option<Vec<rustify_core::sharing::Person>> {
+    use rustify_core::sharing::{Level, Person};
+    let who = |id: &str, name: &str, picture: &str| Person {
+        username: id.into(),
+        name: name.into(),
+        picture: if picture.is_empty() { ImageSet::default() } else { art(picture) },
+        owner: id == "mira",
+        level: Level::Contributor,
+    };
+    if uri == "spotify:playlist:m_road" {
+        return Some(vec![who("mira", "Mira", "avatar")]);
+    }
+    uri.ends_with("m_kitchen").then(|| vec![who("mira", "Mira", "avatar"), who("ida", "Ida", "p_vera"), who("tomas", "Tomas Berg", "room"), who("loop", "Loop Collective, the whole crew of it", "marea"), who("lev", "Лев Каменский", "")])
+}
+/// A link into this playlist, or into a new Blend.
+pub fn invitation(list: Option<&str>) -> Option<String> {
+    Some(match list {
+        Some(uri) => rustify_core::sharing::list_link(uri, "9f1c04de77ab"),
+        None => "https://open.spotify.com/blend/taste-match/5b1f0c7d2e".into(),
+    })
+}
+pub fn blend(id: &str) -> Option<rustify_core::sharing::Blend> {
+    use rustify_core::sharing::{Blend, BlendState};
+    let state = match id {
+        "gone" => return None,
+        "full" => BlendState::Full,
+        "mine" => BlendState::Joined,
+        _ => BlendState::Open,
+    };
+    let people = people("spotify:playlist:m_kitchen")?.into_iter().skip(1).take(if id == "both" { 1 } else { 4 }).collect();
+    Some(Blend { title: "Join Ida’s Blend".into(), about: "One playlist from what all of you play".into(), people, state, list: (state == BlendState::Joined).then(|| "spotify:playlist:blend".into()) })
+}
 pub fn friends() -> Option<Vec<rustify_core::friends::Friend>> {
     Some(friends_now(false))
 }
@@ -504,6 +540,69 @@ fn search(q: &str) -> Page {
         ..Default::default()
     };
     Page::Search(data)
+}
+/// Towns with their place, the region and the country.
+const TOWNS: [(&str, &str, &str); 6] = [("Bergen", "u4ez", "Vestland, Norway"), ("Berlin", "u33d", "Berlin, Germany"), ("Berlin", "drsz", "New Hampshire, United States"), ("Bern", "u0m7", "Bern, Switzerland"), ("Oslo", "u4xs", "Oslo, Norway"), ("Санкт-Петербург", "udtt", "Россия")];
+pub fn towns(name: &str) -> Option<Vec<Town>> {
+    let name = name.to_lowercase();
+    // The name of a town that Spotify does not answer to.
+    let of = |(n, t): (usize, &(&str, &str, &str))| Town { id: (1000 + n).to_string(), place: t.1.into(), name: t.0.into(), whole: format!("{}, {}", t.0, t.2) };
+    (name != "offline").then(|| TOWNS.iter().enumerate().filter(|(_, t)| t.0.to_lowercase().starts_with(&name)).map(of).collect())
+}
+/// The `n`-th concert of the artist `id`, so many days from now.
+fn concert_of(id: &str, n: usize, days: i64, city: &str) -> Concert {
+    let who = artist_ref(id);
+    let at = stats::iso(stats::day_of(session::now_ms() / 1000) + days);
+    let halls = ["Harbour Hall", "The Lamp Room", "Kulturhuset", "Дом культуры на Лесной", "Old Tram Depot", "Philharmonic Hall, Great Hall on the second floor"];
+    let art = ARTISTS.iter().find(|a| a.0 == id).map_or(ImageSet::default(), |a| art(a.2));
+    Concert {
+        uri: format!("spotify:concert:{id}{n}"),
+        title: who.name.clone(),
+        at: if n == 4 { at } else { format!("{at}T{}:{}", 18 + n % 4, ["00", "30"][n % 2]) },
+        city: city.into(),
+        venue: halls[n % halls.len()].into(),
+        artists: vec![who],
+        art,
+        canceled: n == 3,
+    }
+}
+fn concerts_of(id: &str) -> Vec<Concert> {
+    let cities = ["Oslo", "Bergen", "Berlin", "Санкт-Петербург", "Bern", "Ghent", "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch", "Porto", "Leeds"];
+    let many = match id {
+        "vera" => 9,
+        "juno" => 1,
+        // Of most of them Spotify knows none.
+        _ => 0,
+    };
+    (0..many).map(|n| concert_of(id, n, 6 + n as i64 * 11, cities[n])).collect()
+}
+/// What is on in a town. The list comes in two parts.
+pub fn events(town: &str, days: Option<(String, String)>, next: Option<&str>) -> Option<Events> {
+    let fits = |c: &Concert| days.as_ref().is_none_or(|(from, to)| c.day() >= from.as_str() && c.day() <= to.as_str());
+    let some = |from: usize, many: usize| (from..from + many).map(|n| concert_of(ARTISTS[n % ARTISTS.len()].0, 10 + n, n as i64 * 3, town)).filter(fits).collect::<Vec<_>>();
+    match town {
+        "Berlin" => None,
+        "Bern" => Some(Events::default()),
+        _ if next.is_some() => Some(Events { all: some(24, 9), ..Default::default() }),
+        _ => Some(Events { picked: some(3, 3), all: some(0, 24), next: Some("more".into()) }),
+    }
+}
+fn concert(uri: &str) -> Option<ConcertPage> {
+    let id = uri.rsplit(':').next()?;
+    let (who, n) = id.split_at(id.find(|c: char| c.is_ascii_digit())?);
+    let n: usize = n.parse().ok()?;
+    let page = concerts_of(who).into_iter().find(|c| c.uri == uri).unwrap_or_else(|| concert_of(who, n, n as i64 * 3, "Oslo"));
+    let offer = |seller: &str, price: &str, gone: bool| Offer { seller: seller.into(), link: format!("https://tickets.example/{id}/{}", seller.len()), gone, price: price.into() };
+    let others = ARTISTS.iter().filter(|a| a.0 != who).take(2);
+    Some(ConcertPage {
+        doors: if n == 4 { String::new() } else { format!("{}:30", 17 + n % 4) },
+        age: if n % 2 == 1 { "18+".into() } else { String::new() },
+        artists: std::iter::once(who).chain(others.map(|a| a.0)).map(|a| (artist_ref(a), ARTISTS.iter().find(|r| r.0 == a).map_or(ImageSet::default(), |r| art(r.2)))).collect(),
+        offers: if n == 4 { Vec::new() } else { vec![offer("Small Hours Tickets", "45.50 EUR", false), offer("Harbour Hall", "", false), offer("Second Row Resale", "120 EUR", true)] },
+        related: (0..3).map(|i| concert_of(ARTISTS[i + 1].0, 20 + i, 2 + i as i64 * 5, &page.city)).collect(),
+        concert: page,
+        ..Default::default()
+    })
 }
 fn browse() -> Page {
     Page::Browse(
@@ -583,7 +682,10 @@ fn build(r: &Route) -> Option<Page> {
     };
     match r {
         Route::Home(f) => Some(Page::Home(home(f))),
-        Route::Search(q) if q.is_empty() => Some(browse()),
+        Route::Search(q) if q.is_empty() => match browse() {
+            Page::Browse(tiles) => Some(Page::Browse(concerts::with_events(tiles))),
+            _ => None,
+        },
         Route::Search(q) => Some(search(q)),
         Route::Library(f) if f.is_empty() => Some(Page::Library(library())),
         Route::Library(_) => Some(Page::Library(LibraryV3 { items: library().items.into_iter().filter(|i| i.kind == LibraryKind::Playlist).collect(), total_count: 4 })),
@@ -623,7 +725,14 @@ fn build(r: &Route) -> Option<Page> {
             recent_artists: ARTISTS.iter().take(6).map(artist_card).collect(),
             ..Default::default()
         })),
-        Route::Files | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey => None,
+        Route::Tour(u, place) => {
+            let id = u.rsplit(':').next()?;
+            let all = concerts_of(id);
+            let near = all.iter().filter(|c| !place.is_empty() && TOWNS.iter().any(|t| t.1 == place && t.0 == c.city)).cloned().collect();
+            Some(Page::Tour(Tour { artist: artist_ref(id), near, all }))
+        }
+        Route::Concert(u) => concert(u).map(|c| Page::Concert(Box::new(c))),
+        Route::Files | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey | Route::Concerts => None,
     }
 }
 /// A few lines of the list of AutoEq, and filters as its files have them.
@@ -764,4 +873,61 @@ fn every_linked_page_exists() {
     }
     let uris: HashSet<_> = all_tracks().into_iter().map(|t| t.uri).collect();
     assert_eq!(uris.len(), all_tracks().len());
+}
+
+/// Somebody in a Jam, as Spotify describes them.
+pub fn jammer(id: &str, name: &str, picture: &str, came: u64) -> serde_json::Value {
+    let url = art(picture).sources.first().map(|s| s.url.clone()).unwrap_or_default();
+    serde_json::json!({ "id": format!("m-{id}"), "username": id, "display_name": name, "large_image_url": url, "is_current_user": id == "mira", "joined_timestamp": came })
+}
+/// A Jam of the first of these people at this time.
+pub fn jam_of(people: Vec<serde_json::Value>, at: u64) -> serde_json::Value {
+    let (host, device) = (people[0]["id"].clone(), if people[0]["username"] == "mira" { "Rustify" } else { "Kitchen" });
+    serde_json::json!({
+        "session_id": format!("jam-{}", host.as_str().unwrap_or_default()),
+        "join_session_token": "3vYQ7fKq2Lw9ZbT1xAa5Rd",
+        "session_owner_id": host,
+        "session_members": people,
+        "is_session_owner": device == "Rustify",
+        "active": true,
+        "queue_only_mode": false,
+        "maxMemberCount": 32,
+        "timestamp": at,
+        "host_device_info": { "device_name": device },
+        "user_capabilities": { "invite": true, "remove_participants": true },
+    })
+}
+pub fn jam(ask: jam::Ask) -> jam::News {
+    use jam::{Ask, News};
+    use rustify_core::jam::{push, Push, Session, Trouble};
+    let read = |v: serde_json::Value| match push(&v) {
+        Some(Push::Now(s)) => *s,
+        _ => Session::default(),
+    };
+    let friends = || vec![jammer("ida", "Ida", "p_vera", 1), jammer("tomas", "Tomas Berg", "room", 2), jammer("lev", "Лев Каменский", "", 3)];
+    match ask {
+        Ask::Now => News::Now(Ok(None)),
+        Ask::Start => News::Began(Ok(read(jam_of(vec![jammer("mira", "Mira", "avatar", 1)], 10)))),
+        Ask::Look(token) => {
+            let found = match token.as_str() {
+                "over" => Err(Trouble::Over),
+                "away" => Err(Trouble::Away),
+                _ => Ok(read(jam_of(friends(), 10))),
+            };
+            News::Looked(token, found)
+        }
+        Ask::Join(token) => {
+            let mut all = friends();
+            all.push(jammer("mira", "Mira", "avatar", 9));
+            let found = if token == "free" { Err(Trouble::Refused) } else { Ok(read(jam_of(all, 11))) };
+            News::Joined(token, found)
+        }
+        Ask::Leave(..) => News::Left(Ok(())),
+        Ask::Remove(_, who) => {
+            let done = who != "m-loop";
+            News::Removed(who, done)
+        }
+        Ask::AddOnly(on) => News::AddOnly(on, true),
+        Ask::Add(_, _, title) => News::Added(title, Ok(())),
+    }
 }

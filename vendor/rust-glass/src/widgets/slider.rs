@@ -28,12 +28,13 @@ pub struct Slider<'a> {
     tracking: bool,
     origin: Option<f32>,
     bare: f32,
+    trackless: f32,
 }
 
 impl<'a> Slider<'a> {
     /// Creates a slider for `value` within `range`.
     pub fn new(value: &'a mut f32, range: RangeInclusive<f32>) -> Self {
-        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false, origin: None, bare: 0.0 }
+        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false, origin: None, bare: 0.0, trackless: 0.0 }
     }
     /// Follow a moving clock at the host's cadence without restarting the
     /// spring for every small update. Presses and large seeks still animate.
@@ -75,6 +76,11 @@ impl<'a> Slider<'a> {
     /// that is drawn by something else, below the slider.
     pub fn bare(mut self, amount: f32) -> Self {
         self.bare = amount.clamp(0.0, 1.0);
+        self
+    }
+    /// Leaves out so much of the track, from 0 to 1, and keeps the thumb on what is drawn there.
+    pub fn trackless(mut self, amount: f32) -> Self {
+        self.trackless = amount.clamp(0.0, 1.0);
         self
     }
     /// Where the travel of the thumb begins, from the start of the track, and as far from its end
@@ -171,7 +177,8 @@ impl Widget for Slider<'_> {
         if self.bare > 0.0 {
             glass.presence *= if flat { shown } else { shown.max((f.lift * 1.4).clamp(0.0, 1.0)) };
         }
-        let (track_c, accent) = (track_c.fade(shown), accent.fade(shown));
+        let line = shown * (1.0 - self.trackless);
+        let (track_c, accent) = (track_c.fade(line), accent.fade(line));
         let step = self.step;
         let mut p = ui.painter();
         p.fill(track, Corner::Circular(track_h), track_c);

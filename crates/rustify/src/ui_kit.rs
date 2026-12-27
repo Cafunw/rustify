@@ -145,6 +145,21 @@ pub fn glow_color(color: u32) -> Color {
     let (hue, sat, _) = Color::hex(color).to_hsv();
     Color::from_hsv(hue, sat.max(0.52), 0.84)
 }
+/// The light around a cover, in the first of its three colors that is strong, or else has any. A cover in black and
+/// white has none, and a light with a hue of its own would not be from the cover.
+pub fn cover_light(colors: [u32; 3]) -> Color {
+    let has = |least: f32| {
+        colors.iter().find(|c| {
+            let (_, sat, val) = Color::hex(**c).to_hsv();
+            sat >= 0.15 && sat * val >= least
+        })
+    };
+    match has(0.2).or_else(|| has(0.06)) {
+        Some(c) => glow_color(*c),
+        None if css::apple() => WHITE,
+        None => accent_color(),
+    }
+}
 pub fn background_bleed(ctx: &mut Context, g: ImageId, c: Color, bleed: f32) {
     let s = ctx.screen;
     let (w, h) = (s.width(), s.height());
@@ -974,6 +989,18 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
 pub fn button_width(ui: &mut Ui, s: &str, size: f32, pad: f32, least: f32) -> f32 {
     (ui.ctx.measure(s, size, Weight::Semibold).x + pad).max(least)
 }
+/// The main button of a page or a dialog: its upper and its lower color, and the color of its words. It has the accent
+/// unless a theme gives it one of its own. `turned` says that greys are painted the other way round.
+pub fn main_button(t: &css::CustomTheme, turned: bool) -> [Color; 3] {
+    let top = t.button_active_bg.or(t.accent).unwrap_or(ACCENT);
+    let pale = t.button_active_bg.is_none() && themes::contrast(WHITE, top) < 3.;
+    let words = match (pale, turned && t.button_active_bg.is_none()) {
+        (true, false) => t.ink.unwrap_or(INK),
+        (false, true) => Color::BLACK,
+        _ => WHITE,
+    };
+    [top, t.button_active_bg_bottom.unwrap_or(top), t.button_active_color.unwrap_or(words)]
+}
 /// What a button is for, which decides its color.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tone {
@@ -995,10 +1022,7 @@ pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Co
     let op = theme.button_opacity.unwrap_or(1.);
     let (top, bottom, words) = match tone {
         Tone::Danger => (DANGER, DANGER, WHITE),
-        Tone::Main => {
-            let top = theme.button_active_bg.unwrap_or(Color::BLUE);
-            (top, theme.button_active_bg_bottom.unwrap_or(top), theme.button_active_color.unwrap_or(WHITE))
-        }
+        Tone::Main => main_button(&theme, ui.ctx.negative()).into(),
     };
     let corner = button_corner(gel.rect.height());
     if theme.button_bg.is_none() && !ui.surface.is_glass() {
@@ -1450,8 +1474,7 @@ pub fn choose(ui: &mut Ui, look: Choices, items: &[(Rect, &str)], size: f32, on:
     let (top, bottom, words) = if chips {
         (text_color(), text_color(), ink_color())
     } else {
-        let top = theme.button_active_bg.unwrap_or(Color::BLUE);
-        (top, theme.button_active_bg_bottom.unwrap_or(top), theme.button_active_color.unwrap_or(WHITE))
+        main_button(&theme, ui.ctx.negative()).into()
     };
     let mut colors = Vec::with_capacity(items.len());
     for ((id, gel, h), k) in parts.iter().zip(&under) {
@@ -2438,6 +2461,38 @@ impl Desk {
 mod tests {
     use super::*;
 
+    #[test]
+    fn main_buttons_have_the_accent_and_words_that_can_be_read() {
+        use css::CustomTheme;
+        let own = |accent| CustomTheme { accent: Some(accent), ..Default::default() };
+        assert_eq!(main_button(&CustomTheme::default(), false), [ACCENT, ACCENT, INK]);
+        let (blue, green) = (Color::hex(0x0091ff), Color::hex(0x1ed760));
+        assert_eq!(main_button(&own(blue), false), [blue, blue, WHITE]);
+        assert_eq!(main_button(&own(green), false), [green, green, INK]);
+        // In a light window black is painted white, and the other way round.
+        assert_eq!((main_button(&own(blue), true)[2], main_button(&own(green), true)[2]), (Color::BLACK, WHITE));
+        // What a theme says holds.
+        let t = CustomTheme { button_active_bg: Some(green), button_active_color: Some(blue), ..own(blue) };
+        assert_eq!(main_button(&t, true), [green, green, blue]);
+        for skin in [Skin::Spotify, Skin::Apple] {
+            let [top, _, words] = main_button(&css::resolve_in(Default::default(), skin), false);
+            assert!(themes::contrast(top, words) >= 3., "{skin:?}")
+        }
+    }
+    #[test]
+    fn the_light_has_a_color_of_the_cover() {
+        let hue = |c: Color| (c.to_hsv().0 * 360.).round();
+        // Mostly grey with a rest of violet, and a red sign on it.
+        assert_eq!(hue(cover_light([0x5a5562, 0xc02020, 0x201c22])), 0.);
+        assert_eq!(cover_light([0x101a30, 0x0c1424, 0x141c36]), glow_color(0x101a30), "a dark blue one is blue");
+        css::set_skin(Skin::Glass);
+        for grey in [[0x111111, 0xeeeeee, 0x808080], [0x5a5562, 0x47434d, 0x1c1b1e]] {
+            assert_eq!(cover_light(grey), accent_color(), "neither red nor violet")
+        }
+        css::set_skin(Skin::Apple);
+        assert_eq!(cover_light([0x111111, 0xeeeeee, 0x808080]), WHITE);
+        css::set_skin(Skin::Glass)
+    }
     #[test]
     fn chips_that_do_not_fit_go_to_the_next_line() {
         assert_eq!(flow(&[60., 60., 60.], 4., 188.), [(0., 0), (64., 0), (128., 0)]);

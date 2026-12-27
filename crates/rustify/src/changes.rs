@@ -3,6 +3,7 @@ use super::*;
 pub use actions::PlaylistPosition as Position;
 use actions::RootlistPosition as Root;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 #[derive(Clone)]
 pub enum Change {
     Like(Track, bool),
@@ -23,8 +24,9 @@ pub enum Change {
     Place(String, Root),
     /// Takes an edit of the songs of a playlist back.
     Restore(String, Back),
-    /// Makes a playlist have these songs and no others, in this order. The words tell that it is done.
-    Put(String, Arc<[Track]>, &'static str),
+    /// Makes a playlist have the first songs and no others, in this order. The second ones are those it had when that
+    /// was decided: what was done to it somewhere else since then stays. The words tell that it is done.
+    Put(String, Arc<[Track]>, Arc<[Track]>, &'static str),
 }
 use Change::*;
 /// One request that edits the songs of a playlist.
@@ -74,6 +76,25 @@ pub struct Undo {
     back: Option<Change>,
     /// The edit takes back another one, which stays there when it fails.
     undoes: Option<(u64, Change)>,
+    /// Some of it is at Spotify already, however it ends.
+    begun: Arc<AtomicBool>,
+    /// Nobody asked for it just now, so what the listener does meanwhile waits for it.
+    pub behind: bool,
+    /// The songs that go into a new playlist once it has an address.
+    adds: Option<Arc<[Track]>>,
+}
+/// Sends one request of an edit. When Spotify has enough of them for a moment, or there is no way to it, nothing of
+/// this one was done yet, and it is sent again a little later.
+async fn patient<F: std::future::Future<Output = Result<(), SpotifyError>>>(send: impl Fn() -> F) -> Result<(), SpotifyError> {
+    for wait in [1, 3, 8] {
+        match send().await {
+            Err(SpotifyError::Status { status: 429, .. }) => (),
+            Err(SpotifyError::Http(e)) if e.is_connect() => (),
+            done => return done,
+        }
+        tokio::time::sleep(Duration::from_secs(wait)).await
+    }
+    send().await
 }
 /// The rows with these ids, those next to each other together.
 fn runs(l: &PlaylistPage, ids: &[String]) -> Vec<Run> {
@@ -157,7 +178,8 @@ impl Back {
     }
 }
 impl Step {
-    async fn send(self, a: &ApiClient, u: &str) -> Result<(), SpotifyError> {
+    /// `begun` is set with the first request that was answered.
+    async fn send(self, a: &ApiClient, u: &str, begun: &AtomicBool) -> Result<(), SpotifyError> {
         // Behind the same row the part that comes last has to be put there first.
         let parts = |len: usize, pos: &Position| {
             let mut parts: Vec<_> = (0..len).step_by(AT_ONCE).map(|i| i..len.min(i + AT_ONCE)).collect();
@@ -168,19 +190,23 @@ impl Step {
         };
         match self {
             Step::Add(ts, pos) => {
-                let uris: Vec<String> = ts.into_iter().map(|t| t.uri).collect();
+                // Spotify takes no files of this computer, and would refuse the songs next to them too.
+                let uris: Vec<String> = ts.into_iter().map(|t| t.uri).filter(|u| !local_files::is_local_uri(u)).collect();
                 for part in parts(uris.len(), &pos) {
-                    actions::add_to_playlist(a, u, &uris[part], pos.clone(), None).await?
+                    patient(|| actions::add_to_playlist(a, u, &uris[part.clone()], pos.clone(), None)).await?;
+                    begun.store(true, Relaxed)
                 }
             }
             Step::Remove(ids) => {
                 for part in ids.chunks(AT_ONCE) {
-                    actions::remove_from_playlist(a, u, part).await?
+                    patient(|| actions::remove_from_playlist(a, u, part)).await?;
+                    begun.store(true, Relaxed)
                 }
             }
             Step::Move(ids, pos) => {
                 for part in parts(ids.len(), &pos) {
-                    actions::move_playlist_items(a, u, &ids[part], pos.clone()).await?
+                    patient(|| actions::move_playlist_items(a, u, &ids[part.clone()], pos.clone())).await?;
+                    begun.store(true, Relaxed)
                 }
             }
         }
@@ -258,7 +284,7 @@ impl Change {
             Add(u, ts) => Restore(u.clone(), Back::Added(ts.clone())),
             Remove(u, ids) => Restore(u.clone(), Back::Removed(rows(u, ids)?)),
             Move(u, ids, _) => Restore(u.clone(), Back::Moved(rows(u, ids)?)),
-            Put(u, ..) => Put(u.clone(), list(u)?.tracks.clone().into(), tr("The playlist is as it was")),
+            Put(u, ts, ..) => Put(u.clone(), list(u)?.tracks.clone().into(), ts.clone(), tr("The playlist is as it was")),
             Create(..) | Delete(_) | Place(..) | Restore(..) => return None,
         })
     }
@@ -269,9 +295,21 @@ impl Change {
             Remove(_, ids) => vec![Step::Remove(ids.clone())],
             Move(_, ids, pos) => vec![Step::Move(ids.clone(), pos.clone())],
             Restore(_, back) => back.steps(l),
-            Put(_, ts, _) => versions::steps_to(l, ts),
+            Put(_, ts, ..) => versions::steps_to(l, ts),
             _ => Vec::new(),
         }
+    }
+    /// Whether it means the same when another edit is saved before it.
+    fn can_wait(&self) -> bool {
+        matches!(self, Like(..) | Likes(..) | Save(..) | Follow(..) | Pin(..) | Add(..) | Remove(..))
+    }
+    /// How many files of this computer it brings back into a playlist, which only Spotify itself can, and how many songs
+    /// that are none.
+    fn local(&self) -> (usize, usize) {
+        let Restore(_, Back::Removed(runs)) = self else { return (0, 0) };
+        let all = runs.iter().map(|r| r.songs.len()).sum::<usize>();
+        let local = runs.iter().flat_map(|r| &r.songs).filter(|s| local_files::is_local_uri(&s.1.uri)).count();
+        (local, all - local)
     }
     /// The rows of the list `l` that go somewhere else in it, by their ids.
     pub fn moved_rows(&self, l: &PlaylistPage) -> HashSet<String> {
@@ -305,10 +343,10 @@ impl Change {
             Move(..) => tr("Track moved"),
             Place(..) => tr("Playlist moved"),
             Restore(_, back) => back.message(),
-            Put(_, _, done) => done,
+            Put(.., done) => done,
         }
     }
-    async fn apply(self, j: &Jobs) -> Result<Option<String>, SpotifyError> {
+    async fn apply(self, j: &Jobs, begun: &AtomicBool) -> Result<Option<String>, SpotifyError> {
         let a = &j.api;
         let user = &j.user;
         match self {
@@ -361,18 +399,18 @@ impl Change {
             Public(u, on) => actions::set_playlist_public(a, user, &u, on).await?,
             Delete(u) if u.contains(":folder:") => actions::delete_folder(a, user, &u).await?,
             Delete(u) => actions::delete_playlist(a, user, &u).await?,
-            Add(u, ts) => Step::Add(ts.to_vec(), Position::Bottom).send(a, &u).await?,
-            Remove(u, ids) => Step::Remove(ids).send(a, &u).await?,
-            Move(u, ids, pos) => Step::Move(ids, pos).send(a, &u).await?,
+            Add(u, ts) => Step::Add(ts.to_vec(), Position::Bottom).send(a, &u, begun).await?,
+            Remove(u, ids) => Step::Remove(ids).send(a, &u, begun).await?,
+            Move(u, ids, pos) => Step::Move(ids, pos).send(a, &u, begun).await?,
             Restore(ref u, _) | Put(ref u, ..) => {
                 // The page may be older than what is in the list by now.
                 let l = rustify_core::catalog::load_playlist_for(&SpClient::new(a.clone()), a, u, None).await?;
                 if l.uids.len() != l.tracks.len() {
                     return Err(SpotifyError::Status { status: 0, body: format!("the rows of {u} have no ids") });
                 }
-                let steps = if let Put(_, ts, _) = &self { versions::sent_to(&l, ts) } else { self.steps(&l) };
+                let steps = if let Put(_, ts, from, _) = &self { versions::sent_to(&l, &versions::with_since(&l.tracks, from, ts)) } else { self.steps(&l) };
                 for step in steps {
-                    step.send(a, u).await?
+                    step.send(a, u, begun).await?
                 }
             }
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
@@ -462,7 +500,7 @@ impl Change {
                         l.title = n.clone();
                         l.description = d.clone()
                     }
-                    Put(_, ts, _) => versions::show_as(l, ts),
+                    Put(_, ts, ..) => versions::show_as(l, ts),
                     _ => self.steps(l).into_iter().for_each(|step| step.show(l)),
                 }
                 l.total_tracks = l.tracks.len() as u64;
@@ -477,10 +515,32 @@ pub fn likeable(t: &Track) -> bool {
     t.narration.is_none() && (t.uri.starts_with("spotify:track:") || t.uri.starts_with("spotify:episode:"))
 }
 impl Desk {
-    pub fn change(&mut self, ctx: &mut Context, c: Change) {
+    /// Whether an edit can begin now. Says so if another one has to be saved first.
+    pub fn can_edit(&self, ctx: &mut Context) -> bool {
         if self.pending.is_some() {
+            ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"))
+        }
+        self.pending.is_none()
+    }
+    /// Whether what is being saved is nothing that the listener did, and that can go on behind the next edit.
+    pub fn edits_behind(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.behind)
+    }
+    pub fn change(&mut self, ctx: &mut Context, c: Change) {
+        if self.edits_behind() && c.can_wait() {
+            // The same heart once more takes that back.
+            let same = |w: &Change| matches!((w, &c), (Like(a, _), Like(b, _)) if a.uri == b.uri) || matches!((w, &c), (Save(a, _), Save(b, _)) if a.uri == b.uri);
+            match self.v.edits_wait.iter().position(same) {
+                Some(at) => drop(self.v.edits_wait.remove(at)),
+                None => {
+                    self.v.edits_wait.push(c);
+                    ctx.toast(Some(Icon::Clock), tr("Follows as soon as the playlist is updated"))
+                }
+            }
+            return;
+        }
+        if !self.can_edit(ctx) {
             self.v.glide.by_hand = false;
-            ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
             return;
         }
         self.go_to_pasted(ctx, &c);
@@ -504,6 +564,11 @@ impl Desk {
         let Some(at) = at else { return };
         let (n, c) = list.remove(at);
         ctx.close_toast(n);
+        match c.local() {
+            (0, _) => (),
+            (_, 0) => return ctx.toast(Some(Icon::Info), tr("Local files can’t be added to a playlist.")),
+            (local, _) => ctx.toast(Some(Icon::Info), i18n::tn("{count} local file is left out.", "{count} local files are left out.", local as u64)),
+        }
         self.edit(c.clone(), Some((n, c)))
     }
     fn edit(&mut self, c: Change, undoes: Option<(u64, Change)>) {
@@ -548,7 +613,14 @@ impl Desk {
         } else {
             None
         };
+        let begun = Arc::new(AtomicBool::new(false));
+        let adds = if let Create(_, false) = c { self.v.create_add_track.take() } else { None };
+        #[cfg(feature = "lab")]
+        let has_songs = adds.is_some();
         self.pending = Some(Undo {
+            adds,
+            begun: begun.clone(),
+            behind: false,
             what: c.clone(),
             pages: old,
             keys,
@@ -565,20 +637,24 @@ impl Desk {
         });
         let j = self.jobs.clone();
         #[cfg(feature = "lab")]
+        if self.v.edits_go_on {
+            return;
+        }
+        #[cfg(feature = "lab")]
         if self.v.edits_are_saved {
             // A new playlist has an address only where something is done with it.
-            let new = self.v.create_add_track.is_some().then(|| "spotify:playlist:saved".to_owned());
+            let new = has_songs.then(|| "spotify:playlist:saved".to_owned());
             return j.send(Event::Changed(Ok(new.filter(|_| matches!(c, Create(_, false))))));
         }
         // Many songs are sent in many requests.
         let patience = 40
             + match &c {
                 Add(_, ts) => ts.len() as u64 / 50,
-                Put(_, ts, _) => ts.len() as u64 / 2,
+                Put(_, ts, ..) => ts.len() as u64 / 2,
                 _ => 0,
             };
         tokio::spawn(async move {
-            let result = match tokio::time::timeout(Duration::from_secs(patience), c.apply(&j)).await {
+            let result = match tokio::time::timeout(Duration::from_secs(patience), c.apply(&j, &begun)).await {
                 Ok(Ok(new)) => Ok(new),
                 _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
             };
@@ -595,7 +671,6 @@ impl Desk {
         let mut undo_after = self.v.undo_waits.take();
         match res {
             Err(msg) => {
-                self.v.create_add_track = None;
                 self.smart_failed();
                 if let Some((u, value)) = undo.membership {
                     self.v.membership.insert(u, value);
@@ -611,13 +686,20 @@ impl Desk {
                 self.pages.extend(undo.pages);
                 // It would be the one before that now.
                 undo_after = undo_after.filter(Option::is_some);
+                // Songs are put in place in many requests. When only some of them got through, the way back is still known.
+                let part = matches!(undo.what, Put(..)) && undo.begun.load(Relaxed);
+                let again = undo.undoes.as_ref().map(|u| u.0);
                 self.v.undos.extend(undo.undoes);
+                let back = undo.back.filter(|_| part).map(|b| self.can_undo(b)).or(again.filter(|_| part));
                 self.tell_liked(msg);
                 if let Some(Page::List(l)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref)
                 {
                     self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
                 }
-                ctx.toast(Some(Icon::Warning), msg)
+                match back {
+                    Some(n) => ctx.toast_action(Some(Icon::Warning), tr("Only a part of the changes was saved"), tr("Undo"), n),
+                    None => ctx.toast(Some(Icon::Warning), msg),
+                }
             }
             Ok(new) => {
                 self.keep_edit(ctx, &undo.what);
@@ -626,17 +708,12 @@ impl Desk {
                 if self.v.smart.brings() {
                     undo.back = None
                 }
-                let said = self.smart_saved(&undo.what).unwrap_or_else(|| undo.message.to_owned());
+                let said = self.smart_saved(&undo.what, undo.adds.is_some()).unwrap_or_else(|| undo.message.to_owned());
                 self.open_brought(&undo.what);
                 self.prompt_made(&undo.what);
                 self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
-                    let n = self.v.undo_number;
-                    self.v.undo_number += 1;
-                    if self.v.undos.len() == UNDOS {
-                        self.v.undos.remove(0);
-                    }
-                    self.v.undos.push((n, back));
+                    let n = self.can_undo(back);
                     ctx.toast_action(Some(Icon::Check), said, tr("Undo"), n)
                 } else if !said.is_empty() {
                     ctx.toast(Some(Icon::Check), said)
@@ -649,8 +726,8 @@ impl Desk {
                     }
                 }
                 if let Some(u) = new {
-                    self.smart_born(&u);
-                    if let Some(tracks) = self.v.create_add_track.take() {
+                    self.smart_born(&u, undo.adds.is_some());
+                    if let Some(tracks) = undo.adds.take() {
                         add_after = Some((u, tracks));
                     } else {
                         self.go(Route::item(&u))
@@ -682,9 +759,26 @@ impl Desk {
         if let Some(number) = undo_after {
             self.undo(ctx, number)
         }
+        while self.pending.is_none() && !self.v.edits_wait.is_empty() {
+            let c = self.v.edits_wait.remove(0);
+            // It may have come to that in another way.
+            if !matches!(&c, Like(t, on) if self.saved(&t.uri) == *on) {
+                self.change(ctx, c)
+            }
+        }
         if let Some((t, on, tells)) = self.v.like_waits.take() {
             self.like_blind(ctx, t, on, tells)
         }
+    }
+    /// Remembers how to take the last edit back, and returns the number of that.
+    fn can_undo(&mut self, back: Change) -> u64 {
+        let n = self.v.undo_number;
+        self.v.undo_number += 1;
+        if self.v.undos.len() == UNDOS {
+            self.v.undos.remove(0);
+        }
+        self.v.undos.push((n, back));
+        n
     }
     /// Finishes an edit that was saved while the window is in no hurry to draw, or away.
     pub fn finish_behind(&mut self, ctx: &mut Context, away: bool) {

@@ -55,7 +55,7 @@ pub struct State {
     lists: HashMap<String, (usize, HashSet<u64>)>,
     strip: Strip,
     /// The filters that were kept before the last change, and the message that offers them.
-    back: Option<(u64, Vec<Saved>)>,
+    back: Option<(u64, usize, Saved)>,
     none: Arc<Rules>,
 }
 /// A part of a window that opens for what there is to choose.
@@ -238,7 +238,7 @@ impl Desk {
         h.finish()
     }
     /// The page that has exactly these songs, if they are those of one.
-    fn page_with(&self, tracks: &[Track]) -> Option<Same> {
+    pub fn page_with(&self, tracks: &[Track]) -> Option<Same> {
         let mine = |p: &&Arc<Page>| p.playback().is_some_and(|(_, _, ts)| std::ptr::eq(ts, tracks));
         [&self.route, &Route::item(LIKED)].into_iter().filter_map(|r| self.pages.get(r)).find(mine).cloned().map(Same)
     }
@@ -584,24 +584,35 @@ impl Desk {
         false
     }
     fn forget_filter(&mut self, ctx: &mut Context, n: usize) {
-        if let Some((n, _)) = self.v.focus.back.take() {
+        if let Some((n, ..)) = self.v.focus.back.take() {
             ctx.close_toast(n)
         }
         let number = self.v.undo_number;
         self.v.undo_number += 1;
-        self.v.focus.back = Some((number, self.extra.filters.clone()));
         let gone = self.extra.filters.remove(n);
         self.save();
-        ctx.toast_action(Some(Icon::Trash), tf("“{name}” deleted", &[("name", &ellipsize(&gone.name, 30))]), tr("Undo"), number)
+        ctx.toast_action(Some(Icon::Trash), tf("“{name}” deleted", &[("name", &ellipsize(&gone.name, 30))]), tr("Undo"), number);
+        self.v.focus.back = Some((number, n, gone))
+    }
+    /// The number of the filter that was forgotten last, while it can be brought back.
+    pub fn filter_deed(&self) -> Option<u64> {
+        self.v.focus.back.as_ref().map(|b| b.0)
     }
     /// Takes back that a filter was forgotten, if that is what `number` stands for, or, without one, if it was the
     /// last thing done.
     pub fn undo_filter(&mut self, ctx: &mut Context, number: Option<u64>) -> bool {
-        let Some(n) = self.v.focus.back.as_ref().map(|b| b.0) else { return false };
-        if !number.map_or(n + 1 == self.v.undo_number, |x| x == n) {
+        let Some(n) = self.filter_deed() else { return false };
+        let last = self.pending.is_none() && self.last_deed() == Some(n);
+        if !number.map_or(last, |x| x == n) {
             return false;
         }
-        self.extra.filters = self.v.focus.back.take().map(|b| b.1).unwrap_or_default();
+        if let Some((_, at, filter)) = self.v.focus.back.take() {
+            let all = &mut self.extra.filters;
+            // One that was saved since then may have its name.
+            if !all.iter().any(|s| s.name == filter.name) {
+                all.insert(at.min(all.len()), filter)
+            }
+        }
         self.save();
         ctx.close_toast(n);
         ctx.request_repaint();
@@ -749,10 +760,7 @@ impl Desk {
                 if own != LIKED {
                     all.push(Test::In(LIKED.into(), tr("Liked Songs").into()))
                 }
-                let mine: HashSet<&str> = self.own_lists().map(|i| i.uri.as_str()).collect();
-                let mut lists: Vec<&LibraryItem> = self.library().iter().filter(|i| i.kind == LibraryKind::Playlist && i.uri.starts_with("spotify:playlist:") && i.uri != own).collect();
-                lists.sort_by_key(|i| !mine.contains(i.uri.as_str()));
-                all.extend(lists.iter().map(|i| Test::In(i.uri.clone(), i.name.clone())));
+                all.extend(self.lists_to_choose(own).into_iter().map(|(uri, name)| Test::In(uri, name)));
                 all.extend(rules.of(kind).map(|r| r.test.clone()).filter(|t| rules.state(t).is_some() && !all.iter().any(|a| a.same(t))).collect::<Vec<_>>());
                 if all.len() > 12 {
                     let a = row(ui, 48.);

@@ -16,6 +16,8 @@ use tokio::sync::oneshot;
 /// The first look at them after the start, when everything else is there, and the next ones.
 const BEGINS: Duration = Duration::from_secs(25);
 const AGAIN: Duration = Duration::from_secs(3600);
+/// Until all of the listener's playlists are known.
+const SOON: Duration = Duration::from_secs(60);
 /// After something was changed that they are made of.
 const AFTER_EDIT: Duration = Duration::from_secs(45);
 /// After Spotify did not answer.
@@ -162,7 +164,7 @@ impl Plan {
         let open = wanted.iter().filter(|w| !w.1).count();
         // What nobody knows yet about a song neither brings it nor takes it away.
         let mut wanted: Vec<Track> = wanted.into_iter().filter(|(t, sure)| *sure || is_there(t)).map(|w| w.0).collect();
-        let (mine, out): (HashSet<u64>, HashSet<u64>) = match past {
+        let (mut mine, out): (HashSet<u64>, HashSet<u64>) = match past {
             Some(p) => (there.difference(&p.put).copied().collect(), p.out.union(&p.put).copied().filter(|s| !there.contains(s)).collect()),
             None => {
                 let all: HashSet<u64> = wanted.iter().map(|t| mark(&t.uri)).collect();
@@ -176,6 +178,10 @@ impl Plan {
         }
         wanted.truncate(if most == 0 { FULL } else { most });
         let put: HashSet<u64> = wanted.iter().map(|t| mark(&t.uri)).collect();
+        if past.is_none() {
+            // What the listener had there before stays, however many songs there shall be.
+            mine.extend(there.difference(&put))
+        }
         let songs = if order == Order::Last {
             let stays = now.iter().filter(|t| mine.contains(&mark(&t.uri)) || put.contains(&mark(&t.uri))).cloned();
             stays.chain(wanted.into_iter().filter(|t| !is_there(t))).collect()
@@ -247,6 +253,7 @@ async fn gather(jobs: Jobs, mut ask: Ask) -> Came {
     let mut asked = 0;
     let mut lists: Vec<String> = ask.from.iter().filter_map(Source::list).map(str::to_owned).collect();
     lists.append(&mut ask.more);
+    let whole = lists.clone();
     let mut albums: Vec<String> = Vec::new();
     if ask.from.contains(&Source::New) {
         match jobs.fetch_fresh(&Route::Home(WHATS_NEW.into())).await {
@@ -275,6 +282,7 @@ async fn gather(jobs: Jobs, mut ask: Ask) -> Came {
             Err(_) => missing = true,
         }
     }
+    missing |= whole.iter().filter_map(|u| ask.have.get(u)).any(|p| partial(p));
     let of = |uri: &str| ask.have.get(uri).and_then(|p| p.playback()).map(|p| p.2.to_vec());
     let mut seen = HashSet::new();
     let mut songs = Vec::new();
@@ -296,6 +304,11 @@ async fn gather(jobs: Jobs, mut ask: Ask) -> Came {
         songs.extend(some.into_iter().flatten().filter(|t| t.uri.starts_with("spotify:track:") && seen.insert(mark(&t.uri))))
     }
     Came { pages: ask.have, songs: songs.into(), missing }
+}
+/// Whether some songs of a playlist may be missing. When Spotify does not answer as usual they come one by one, and
+/// without the ids of their rows.
+fn partial(page: &Page) -> bool {
+    matches!(page, Page::List(l) if !pages::is_liked(&l.uri) && (l.uids.len() != l.tracks.len() || l.tracks.is_empty() && l.total_tracks > 0))
 }
 /// The songs of an album, each with what only the page of it says.
 fn record(page: &Arc<Page>) -> Option<Vec<Track>> {
@@ -320,6 +333,8 @@ struct Run {
     known: Option<u64>,
     open: Vec<Track>,
     quiet: Instant,
+    /// One of its lists was edited since the songs were asked for.
+    old: bool,
 }
 /// What becomes true once an edit is saved: the playlist, what is remembered of it, and what is said then.
 struct Waits {
@@ -346,7 +361,7 @@ pub struct State {
     /// A new one that has no address yet, and what is remembered of it.
     born: Option<(Option<Smart>, Past, String)>,
     waits: Option<Waits>,
-    back: Option<(u64, Vec<Smart>)>,
+    back: Option<(u64, usize, Smart)>,
     /// The number of the last question.
     asked: u64,
     /// The new releases do not change any more.
@@ -550,9 +565,14 @@ impl Desk {
             return;
         }
         let smart = smart.clone();
-        // One that was deleted somewhere else is left alone.
+        // One that was deleted somewhere else is left alone. In a folder it is not to be seen in the library at once.
         if !self.own_lists().any(|i| i.uri == smart.uri) {
-            self.v.smart.next.insert(smart.uri, now + AGAIN);
+            let wait = match self.v.keep.owns(&smart.uri) {
+                Some(true) => return self.smart_begin(smart, false),
+                Some(false) => AGAIN,
+                None => SOON,
+            };
+            self.v.smart.next.insert(smart.uri, now + wait);
             return;
         }
         self.smart_begin(smart, false)
@@ -592,7 +612,7 @@ impl Desk {
     fn smart_begin(&mut self, smart: Smart, by_hand: bool) {
         let n = self.smart_ask(&smart, HashMap::new());
         let now = Instant::now();
-        self.v.smart.run = Some(Run { n, smart, by_hand, since: now, came: None, known: None, open: Vec::new(), quiet: now })
+        self.v.smart.run = Some(Run { n, smart, by_hand, since: now, came: None, known: None, open: Vec::new(), quiet: now, old: false })
     }
     fn smart_came(&mut self, ctx: &mut Context, n: u64, came: Came) {
         for (uri, p) in &came.pages {
@@ -667,6 +687,10 @@ impl Desk {
         // Another person may be there by now.
         let me = mark(&self.jobs.user);
         let Some(mut run) = self.v.smart.run.take().filter(|r| r.smart.user == me) else { return };
+        // What was loaded does not have the last edit of the listener, and would take it back.
+        if run.old && self.pending.is_none() {
+            return self.smart_begin(run.smart, run.by_hand);
+        }
         let uri = run.smart.uri.clone();
         let again = |d: &mut Self, wait| _ = d.v.smart.next.insert(uri.clone(), Instant::now() + wait);
         let Some(came) = &run.came else {
@@ -724,7 +748,11 @@ impl Desk {
         }
         self.pages.insert(Route::item(&uri), page);
         self.v.smart.waits = Some(Waits { uri: uri.clone(), said: plan.done(&run.smart.name), past: plan.past, new: false });
-        self.change(ctx, Change::Put(uri, plan.songs.into(), tr("The playlist is up to date")))
+        let (from, behind) = (now.tracks.clone().into(), !run.by_hand);
+        self.change(ctx, Change::Put(uri, plan.songs.into(), from, tr("The playlist is up to date")));
+        if let Some(p) = &mut self.pending {
+            p.behind = behind
+        }
     }
     /// Waits for a yes. The same is said only once.
     fn smart_hold(&mut self, ctx: &mut Context, smart: &Smart, plan: &Plan) {
@@ -745,9 +773,13 @@ impl Desk {
             self.open_smart(ctx, &uri, "", true)
         }
     }
-    /// An edit was saved. Returns what is said about it, if that is something else than usual.
-    pub fn smart_saved(&mut self, what: &Change) -> Option<String> {
+    /// An edit was saved, `songs` come into the new playlist. Returns what is said about it, if that is something else
+    /// than usual.
+    pub fn smart_saved(&mut self, what: &Change, songs: bool) -> Option<String> {
         let lists: Vec<String> = what.keys().iter().map(|k| k.uri().to_owned()).filter(|u| !u.is_empty()).collect();
+        if let Some(run) = &mut self.v.smart.run {
+            run.old |= lists.iter().any(|u| *u == run.smart.uri || run.smart.needs(u))
+        }
         for uri in &lists {
             let needs: Vec<String> = self.extra.smart.iter().filter(|s| s.needs(uri)).map(|s| s.uri.clone()).collect();
             needs.iter().for_each(|s| self.v.smart.soon(s, AFTER_EDIT))
@@ -769,7 +801,7 @@ impl Desk {
                 }
             }
             // What is put into a new one comes right after it, and then there is something to say.
-            Change::Create(..) if self.v.smart.born.is_some() && self.v.create_add_track.is_some() => return Some(String::new()),
+            Change::Create(..) if self.v.smart.born.is_some() && songs => return Some(String::new()),
             Change::Create(..) => return self.v.smart.born.as_ref().map(|b| b.2.clone()),
             Change::Put(uri, ..) | Change::Add(uri, _) if self.v.smart.waits.as_ref().is_some_and(|w| w.uri == *uri) => {
                 let w = self.v.smart.waits.take()?;
@@ -792,15 +824,15 @@ impl Desk {
             self.v.smart.soon(&w.uri, LATER)
         }
     }
-    /// A new playlist has its address.
-    pub fn smart_born(&mut self, uri: &str) {
+    /// A new playlist has its address, and `songs` come into it next.
+    pub fn smart_born(&mut self, uri: &str, songs: bool) {
         let Some((smart, past, said)) = self.v.smart.born.take() else { return };
         if let Some(smart) = smart {
             self.extra.smart.push(Smart { uri: uri.into(), ..smart });
             self.v.smart.next.insert(uri.into(), Instant::now() + AGAIN);
             self.save()
         }
-        if self.v.create_add_track.is_some() {
+        if songs {
             self.v.smart.waits = Some(Waits { uri: uri.into(), past, said, new: true })
         }
     }
@@ -921,7 +953,8 @@ impl Desk {
                 sized_spinner(ui, vec2(a.left() + w + 18., a.top() + y + 19.), 0.8 * k, 6.)
             }
         }
-        if !(done && ready) {
+        // A new one stays in the window until it can be made.
+        if !(done && ready) || new && !self.can_edit(ui.ctx) {
             return false;
         }
         self.smart_done(ui.ctx, o, plan.cloned().unwrap_or_default());
@@ -954,13 +987,14 @@ impl Desk {
     }
     /// Makes it a playlist like all others.
     fn end_smart(&mut self, ctx: &mut Context, uri: &str) {
-        if let Some((n, _)) = self.v.smart.back.take() {
+        if let Some((n, ..)) = self.v.smart.back.take() {
             ctx.close_toast(n)
         }
         let number = self.v.undo_number;
         self.v.undo_number += 1;
-        self.v.smart.back = Some((number, self.extra.smart.clone()));
-        self.extra.smart.retain(|s| s.uri != uri);
+        if let Some(at) = self.extra.smart.iter().position(|s| s.uri == uri) {
+            self.v.smart.back = Some((number, at, self.extra.smart.remove(at)))
+        }
         self.v.smart.held.remove(uri);
         if self.v.smart.run.as_ref().is_some_and(|r| r.smart.uri == uri) {
             self.v.smart.run = None
@@ -970,15 +1004,26 @@ impl Desk {
     }
     /// Takes that back, if it is what `number` stands for, or, without one, if it was the last thing done.
     pub fn undo_smart(&mut self, ctx: &mut Context, number: Option<u64>) -> bool {
-        let Some(n) = self.v.smart.back.as_ref().map(|b| b.0) else { return false };
-        if !number.map_or(n + 1 == self.v.undo_number, |x| x == n) {
+        let Some(n) = self.smart_deed() else { return false };
+        let last = self.pending.is_none() && self.last_deed() == Some(n);
+        if !number.map_or(last, |x| x == n) {
             return false;
         }
-        self.extra.smart = self.v.smart.back.take().map(|b| b.1).unwrap_or_default();
+        if let Some((_, at, smart)) = self.v.smart.back.take() {
+            let all = &mut self.extra.smart;
+            // It may have been made one again since then.
+            if !all.iter().any(|s| s.uri == smart.uri) {
+                all.insert(at.min(all.len()), smart)
+            }
+        }
         self.save();
         ctx.close_toast(n);
         ctx.request_repaint();
         true
+    }
+    /// The number of the last one that was made a playlist like all others, while that can be taken back.
+    pub fn smart_deed(&self) -> Option<u64> {
+        self.v.smart.back.as_ref().map(|b| b.0)
     }
     /// Everything that can be set, one below the other.
     fn smart_parts(&mut self, ui: &mut Ui, o: &mut Open, songs: &Arc<[Track]>) {
@@ -1028,11 +1073,9 @@ impl Desk {
     /// Where the songs come from. Each can be on.
     fn smart_from(&mut self, ui: &mut Ui, smart: &mut Smart, typed: &mut String) {
         let mut all = vec![Source::Liked, Source::Played, Source::Noted, Source::New];
-        let mine: HashSet<&str> = self.own_lists().map(|i| i.uri.as_str()).collect();
-        let mut lists: Vec<&LibraryItem> = self.library().iter().filter(|i| i.kind == LibraryKind::Playlist && i.uri.starts_with("spotify:playlist:") && i.uri != smart.uri).collect();
-        lists.sort_by_key(|i| !mine.contains(i.uri.as_str()));
+        let lists = self.lists_to_choose(&smart.uri);
         let many = lists.len() > 12;
-        all.extend(lists.iter().map(|i| Source::List(i.uri.clone(), i.name.clone())));
+        all.extend(lists.into_iter().map(|(uri, name)| Source::List(uri, name)));
         let on = |s: &Source| smart.from.iter().any(|f| f.same(s));
         // A list that is not in the library any more is still one of them.
         let gone: Vec<Source> = smart.from.iter().filter(|f| !all.iter().any(|s| s.same(f))).cloned().collect();
@@ -1240,6 +1283,22 @@ mod tests {
         assert_eq!((names(&plan.songs), plan.goes.len()), ("x a y b".into(), 0));
         let next = Plan::new(&plan.songs, sure("b"), Some(&plan.past), Order::Last, 0, |_| ());
         assert_eq!(names(&next.goes), "a", "it came from the rules");
+    }
+    #[test]
+    fn a_number_of_songs_takes_none_that_were_there_before() {
+        let plan = Plan::new(&songs("x a b c y"), sure("a b c d"), None, Order::Last, 2, |_| ());
+        assert!(plan.nothing(), "{plan:?}");
+        let sorted = Plan::new(&songs("c x b a"), sure("a b c d"), None, Order::Newest, 2, by_name);
+        assert_eq!((names(&sorted.songs), sorted.goes.len()), ("a b c x".into(), 0));
+        // The rules only have put two of them, and c stays also when it does not fit any more.
+        let next = Plan::new(&sorted.songs, sure("d"), Some(&sorted.past), Order::Newest, 2, by_name);
+        assert_eq!((names(&next.songs), names(&next.goes)), ("c d x".into(), "a b".into()));
+    }
+    #[test]
+    fn a_list_without_its_rows_is_not_taken_for_the_whole() {
+        let page = |tracks: &str, ids: usize, total: u64| Page::List(PlaylistPage { uri: "spotify:playlist:a".into(), tracks: songs(tracks), uids: vec!["1".into(); ids], total_tracks: total, ..Default::default() });
+        assert!(partial(&page("a b", 0, 3)) && partial(&page("", 0, 3)));
+        assert!(!partial(&page("a b", 2, 2)) && !partial(&page("", 0, 0)));
     }
     #[test]
     fn a_full_playlist_keeps_what_it_has_or_the_first_of_its_order() {

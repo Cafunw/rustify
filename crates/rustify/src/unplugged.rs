@@ -93,21 +93,28 @@ impl Desk {
         let h = PAD + WORDS + 12. + if stacked { 2. * BUTTON + GAP } else { BUTTON } + PAD;
 
         let screen = ctx.screen;
-        let bar = if self.v.expanded || !self.v.player_bar.is_positive() { None } else { Some(self.v.player_bar) };
+        // The visualizer lies over the bar and over everything else, so the card goes up to the corner and above it.
+        let over = self.v.visual.way();
+        let bar = if self.v.expanded || over >= 1. || !self.v.player_bar.is_positive() { None } else { Some(self.v.player_bar) };
         let anchor = if button.is_positive() { button } else { self.v.more };
-        let from = match bar {
-            Some(bar) if anchor.is_positive() => vec2(anchor.center().x, bar.center().y),
-            Some(bar) => bar.center(),
-            None => vec2(screen.right() - 24. - w * 0.5, 0.),
+        let spot = |bar: Option<Rect>| {
+            let from = match bar {
+                Some(bar) if anchor.is_positive() => vec2(anchor.center().x, bar.center().y),
+                Some(bar) => bar.center(),
+                None => vec2(screen.right() - 24. - w * 0.5, 0.),
+            };
+            let below = bar.is_none_or(|bar| bar.center().y < screen.center().y);
+            let y = match bar {
+                Some(bar) if below => bar.bottom() + 12.,
+                Some(bar) => bar.top() - 12. - h,
+                None => chrome::top_inset(42.) + 12.,
+            };
+            let x = (from.x - w * 0.5).clamp(screen.left() + 12., (screen.right() - 12. - w).max(screen.left() + 12.));
+            (from, below, vec2(x.round(), y.round()))
         };
-        let below = bar.is_none_or(|bar| bar.center().y < screen.center().y);
-        let y = match bar {
-            Some(bar) if below => bar.bottom() + 12.,
-            Some(bar) => bar.top() - 12. - h,
-            None => chrome::top_inset(42.) + 12.,
-        };
-        let x = (from.x - w * 0.5).clamp(screen.left() + 12., (screen.right() - 12. - w).max(screen.left() + 12.));
-        let a = rect(x.round(), y.round(), w, h);
+        let (from, below, at) = spot(bar);
+        let at = if bar.is_some() && over > 0. { lerp2(at, spot(None).2, over) } else { at };
+        let a = rect(at.x, at.y, w, h);
 
         let (goes, opens, seen) = stages(t);
         let side = if below { -1. } else { 1. };
@@ -130,7 +137,7 @@ impl Desk {
         };
         let presence = if css::skin() == Skin::Glass { smoothstep(0., 0.2, t) } else { seen };
         let (mut close, mut play, mut stay) = (false, false, false);
-        Panel::new("unplugged", now).padding(0.).corner(round).material(glass).presence(presence).order(Order::Popover).show(ctx, |ui| {
+        Panel::new("unplugged", now).padding(0.).corner(round).material(glass).presence(presence).order(if over > 0. { Order::Popup } else { Order::Popover }).show(ctx, |ui| {
             ui.enabled &= on;
             ui.clip = ui.clip.intersect(now);
             let a = a.translate(vec2(0., slides * side));
@@ -154,7 +161,9 @@ impl Desk {
             stay = outline(ui, "play-always", b2, always)
         });
         if close {
-            self.v.unplugged.closed = true
+            self.v.unplugged.closed = true;
+            // Without the card nothing tells that the music may begin again by itself.
+            self.player.send(PlayerCommand::SetPaused(true))
         }
         if stay {
             self.set_plays_on(true);

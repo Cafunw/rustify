@@ -173,7 +173,8 @@ impl Theme {
             let least = |c: Color| grounds.iter().map(|g| contrast(on(*g, c), *g)).fold(f32::MAX, f32::min);
             let text = t.text.unwrap_or(WHITE);
             let button = on(panel, t.button_bg.unwrap_or(Color::white(0.13)));
-            let main = on(panel, t.button_active_bg.unwrap_or(Color::BLUE));
+            let [main, _, words] = main_button(&t, false);
+            let main = on(panel, main);
             let play = on(panel, t.play_bg.unwrap_or(text));
             for (what, ratio, need) in [
                 ("Text", least(text), 4.5),
@@ -181,7 +182,7 @@ impl Theme {
                 ("Accent", least(t.accent.unwrap_or(ACCENT)), 3.),
                 ("Icons", least(t.icon_color.or(t.muted).unwrap_or(MUTED)), 3.),
                 ("Button text", contrast(on(button, t.button_color.unwrap_or(text)), button), 3.),
-                ("Active button text", contrast(on(main, t.button_active_color.unwrap_or(WHITE)), main), 3.),
+                ("Active button text", contrast(on(main, words), main), 3.),
                 ("Play icon", contrast(on(play, t.play_color.or(t.ink).unwrap_or(INK)), play), 3.),
             ] {
                 if ratio < need && out.iter().all(|o| o.0 != what) {
@@ -198,7 +199,7 @@ fn luminance(c: Color) -> f32 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 /// From 1 to 21, as the accessibility guidelines for the web count it.
-fn contrast(a: Color, b: Color) -> f32 {
+pub fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -613,9 +614,9 @@ fn picture(ui: &mut Ui, a: Rect, own: CustomTheme, skin: Skin) {
     let play = Rect::from_center_size(at(39.2, 28.2, 0., 0.).min, Vec2::splat(8.4 * k));
     p.gradient(play, Corner::Capsule, t.play_bg.unwrap_or(text), t.play_bg_bottom.or(t.play_bg).unwrap_or(text), vec2(0., 1.));
     p.icon(play.center(), 5. * k, Icon::Play, t.play_color.or(t.ink).unwrap_or(INK));
-    let main = t.button_active_bg.unwrap_or(Color::BLUE);
+    let [main, _, on_it] = main_button(&t, false);
     for (x, ground, words) in [
-        (47., main, t.button_active_color.unwrap_or(WHITE)),
+        (47., main, on_it),
         (65., t.button_bg.unwrap_or(Color::white(0.15)), t.button_color.unwrap_or(text)),
     ] {
         p.fill(at(x, 25., 15.5, 6.4), button, ground);

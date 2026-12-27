@@ -34,7 +34,7 @@ pub struct Beside {
     /// When the main window drew last.
     main_at: f64,
     /// One was moved at this time, which is not saved yet.
-    moved: Option<Instant>,
+    pub moved: Option<Instant>,
     pub lyrics: overlay::Over,
     pub aside: aside::Aside,
     pub next: upnext::Next,
@@ -79,6 +79,17 @@ pub fn settle(screens: &[Screen], left: Option<Place>, size: [f32; 2], usual: im
     }
     let s = screens.iter().find(|s| s.primary).or(screens.first())?;
     Some(usual(s, pixels(size, s)))
+}
+/// The place of a window that has grown upwards, lower where its upper edge would be outside the free part of the
+/// screen that has most of it.
+pub fn below_the_edge(p: Place, screens: &[Screen]) -> Place {
+    let seen = |s: &&Screen| {
+        let size = pixels(p.size, s);
+        let on = |at: i32, len: i32, from: i32, room: u32| ((at as i64 + len as i64).min(from as i64 + room as i64) - (at as i64).max(from as i64)).max(0);
+        on(p.at[0], size[0], s.at.0, s.size.0) * on(p.at[1], size[1], s.at.1, s.size.1)
+    };
+    let top = screens.iter().max_by_key(seen).map_or(i32::MIN, |s| s.free_at.1);
+    Place { at: [p.at[0], p.at[1].max(top)], ..p }
 }
 
 /// A small button of these windows, on something dark in every look.
@@ -187,5 +198,17 @@ pub mod tests {
         assert_eq!(opens(&[main], place(1890, 500)), (1320, 980), "only an edge of it would show");
         assert_eq!(opens(&[main], place(500, 1070)), (1320, 980));
         assert_eq!(settle(&[], None, [600., 100.], corner), None);
+    }
+    #[test]
+    fn a_window_that_grows_stays_below_the_edge_of_its_screen() {
+        let bar = Screen { free_at: (0, 30), ..screen((0, 0), (1920, 1080), 1., true) };
+        let above = screen((0, -1440), (2560, 1440), 1.5, false);
+        let grown = |screens: &[Screen], x, y| below_the_edge(Place { at: [x, y], size: [760., 196.] }, screens).at;
+        assert_eq!(grown(&[bar], 300, -57), [300, 30], "it grows downwards");
+        assert_eq!(grown(&[bar], 300, 500), [300, 500], "there is room above");
+        assert_eq!(grown(&[bar, above], 300, -57), [300, 30], "most of it is on the lower one");
+        assert_eq!(grown(&[bar, above], 300, -900), [300, -900]);
+        assert_eq!(grown(&[bar, above], 300, -1500), [300, -1440]);
+        assert_eq!(grown(&[], 300, -57), [300, -57])
     }
 }

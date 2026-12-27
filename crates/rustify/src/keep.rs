@@ -183,8 +183,16 @@ fn file(dir: &Path, uri: &str) -> PathBuf {
     let id: String = uri.rsplit(':').next().unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c)).collect();
     dir.join(format!("{id}.json"))
 }
+/// Nothing if there is none. One that is there and cannot be read is not written over by [`write`], and one that makes
+/// no sense is put aside.
 pub fn read(dir: &Path, uri: &str) -> Option<Kept> {
-    serde_json::from_slice(&std::fs::read(file(dir, uri)).ok()?).ok()
+    let file = file(dir, uri);
+    let text = user_data::read_settings(&file)?;
+    let kept = serde_json::from_slice(&text);
+    if kept.is_err() {
+        let _ = std::fs::write(file.with_extension("json.bak"), &text);
+    }
+    kept.ok()
 }
 pub fn write(dir: &Path, k: &Kept) {
     if let Ok(text) = serde_json::to_vec(k) {
@@ -273,6 +281,10 @@ impl Keep {
     /// Whether one of the listener's own playlists has a song. Nothing if it was not looked through yet.
     pub fn has(&self, list: &str, song: u64) -> Option<bool> {
         self.held.iter().find(|h| h.uri == list).map(|h| h.has(song))
+    }
+    /// Whether this is one of the listener's own playlists, wherever it lies in the library. Nothing before Spotify was asked.
+    pub fn owns(&self, list: &str) -> Option<bool> {
+        self.looked.then(|| self.held.iter().any(|h| h.uri == list))
     }
     /// Another number once there is something else in them.
     pub fn sign(&self) -> u64 {
@@ -369,6 +381,15 @@ impl Desk {
     /// The listener's own playlists in the library.
     pub fn own_lists(&self) -> impl Iterator<Item = &LibraryItem> {
         self.library().iter().filter(|i| i.kind == LibraryKind::Playlist && i.subtitle == "You" && i.uri.starts_with("spotify:playlist:"))
+    }
+    /// The playlists something can be made of, but for `except`, by their addresses and names: the listener's own ones first,
+    /// also those in folders, and then all others of the library.
+    pub fn lists_to_choose(&self, except: &str) -> Vec<(String, String)> {
+        let of = |i: &LibraryItem| (i.uri.clone(), i.name.clone());
+        let rest = self.library().iter().filter(|i| i.kind == LibraryKind::Playlist && i.uri.starts_with("spotify:playlist:"));
+        let all = self.own_lists().map(of).chain(self.v.keep.held.iter().map(|h| (h.uri.clone(), h.name.clone()))).chain(rest.map(of));
+        let mut seen = HashSet::from([except.to_owned()]);
+        all.filter(|l| seen.insert(l.0.clone())).collect()
     }
     pub fn lists_read(&mut self, held: Vec<Held>) {
         let k = &mut self.v.keep;
@@ -492,13 +513,19 @@ impl Desk {
         });
         picked
     }
-    /// In how many of the listener's playlists a song is, but for the one that is open, and what the first of them
-    /// are called.
-    pub fn labels(&self, uri: &str) -> (usize, String) {
+    /// The listener's playlists that a song is in, but for the one that is open.
+    fn others_with(&self, uri: &str) -> impl Iterator<Item = &Held> {
         let (song, here) = (mark(uri), self.route.uri());
+        self.v.keep.held.iter().filter(move |h| h.uri != here && h.has(song))
+    }
+    pub fn lists_count(&self, uri: &str) -> usize {
+        self.others_with(uri).count()
+    }
+    /// How many those are, and what the first of them are called.
+    pub fn labels(&self, uri: &str) -> (usize, String) {
         let mut names = String::new();
         let mut n = 0;
-        for h in self.v.keep.held.iter().filter(|h| h.uri != here && h.has(song)) {
+        for h in self.others_with(uri) {
             if n > 0 && n < 4 {
                 names += ", "
             }
@@ -630,6 +657,11 @@ mod tests {
         write(&dir, &k);
         assert_eq!(read(&dir, "spotify:playlist:p").as_ref(), Some(&k));
         assert!(read(&dir, "spotify:playlist:q").is_none());
+        // One that was cut off makes no sense, and is still there for somebody who can read it.
+        let half = &serde_json::to_vec(&k).unwrap()[..40];
+        std::fs::write(file(&dir, "spotify:playlist:p"), half).unwrap();
+        assert!(read(&dir, "spotify:playlist:p").is_none());
+        assert_eq!(std::fs::read(dir.join("p.json.bak")).unwrap(), half);
         assert_eq!(file(&dir, "spotify:playlist:../../x"), dir.join("x.json"), "an address leads nowhere else");
         let held = k.held();
         assert_eq!((held.songs.len(), held.rev.as_str()), (3, "one"));

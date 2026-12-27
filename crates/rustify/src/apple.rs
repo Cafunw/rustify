@@ -408,7 +408,7 @@ fn makes_room(route: &Route, page: Option<&Page>) -> Option<bool> {
     match Place::of(route) {
         Some(place) => Some(place == Place::Songs),
         None if *route == Route::Settings => Some(false),
-        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Coming(_) | Page::Files(_))),
+        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Coming(_) | Page::Files(_) | Page::Concert(_) | Page::Tour(_))),
     }
 }
 /// The best match of a search and the songs next to it on a page of this width: how wide the first one is
@@ -794,7 +794,16 @@ fn slim_in(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, label: &str, line: 
     let mut bare = 1.;
     if let Some((wave, high)) = wave {
         wave.paint(ui, high(h), value, [Color::white(0.7 + 0.3 * h), Color::white(0.27)], (h, 0.));
-        bare -= wave.shown()
+        bare -= wave.shown();
+        let colors = [Color::white(0.62 + 0.38 * h), Color::white(0.2)].map(|c| c.fade(bare));
+        wave.groove.line(ui, line, 0., value, colors);
+        wave.groove.ends(ui, line, 0., lerp(line.height() + 5., high(h).height(), wave.shown()));
+        let tall = lerp(line.height(), high(h).height(), wave.shown());
+        wave.groove.glow(ui, Rect::from_center_size(line.center(), vec2(line.width(), tall)), 0., value, h, wave.shown());
+        if r.hovered && !r.held {
+            wave.groove.tell(ui, id, line, 0.)
+        }
+        bare *= 1. - wave.groove.shown()
     }
     ui.painter().fill(line, Corner::Capsule, Color::white(0.2 * bare));
     // As a part of the whole bar, so that both ends keep its shape.
@@ -987,6 +996,8 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.speed_menu(ctx);
+        self.part_menu(ctx);
         self.signal_path(ctx);
         self.reasons_popup(ctx);
         self.headphones_menu(ctx);
@@ -1654,7 +1665,7 @@ impl Desk {
         let own = Tools { field: 0., gap: 0., share: shares, previews: previews.is_some() }.wide();
         let least = 44. * (searches as u8 + what.is_some() as u8) as f32 + if subject.is_some() { own + 8. } else { 0. };
         let room = right - least - history.right() - 52.;
-        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats | Route::Journey);
+        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats | Route::Journey | Route::Concerts);
         // While something is to be found on the page, the search of Spotify makes room for that.
         let gives = if searches && self.v.apple.find_asked { (room - 36.).clamp(0., FIELD - 36.) } else { 0. };
         let (least, fits) = (least + gives, room - gives >= LEAST);
@@ -1935,6 +1946,7 @@ impl Desk {
     pub fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
         let now = self.seek_at(ui.ctx);
         let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"), &self.v.wave);
+        self.part_from_bar(ui, a);
         self.seek_to(to, done, now)
     }
     fn seek_at(&self, ctx: &Context) -> f32 {
@@ -2075,6 +2087,9 @@ impl Desk {
                 if glyph(ui, label, at(w - n), z, i, tr(label), 0.92, self.v.pane == pane).clicked() {
                     self.flip(pane)
                 }
+                if pane == Pane::Connect {
+                    self.jam_mark(ui, self.v.devices_button)
+                }
             }
             ui.opacity = opacity
         }
@@ -2105,7 +2120,10 @@ impl Desk {
             self.song_menu(ui.ctx)
         }
         self.reason_dot(ui, vec2(art.right() - 1., art.top() + 1.), "bar");
-        let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40., 34.);
+        // The mark of another speed stands before the dots.
+        let there = self.speed_mark_there(ui);
+        let mark = speed::MARK * there.min(1.);
+        let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40. - mark, 34.);
         if was < 0.5 {
             self.v.right_targets.push((words, Menu::track(t.clone(), None)))
         }
@@ -2113,6 +2131,7 @@ impl Desk {
         // The dots leave nothing behind.
         ui.opacity = opacity * (1. - was);
         self.more_button(ui, rect(a.left() + right - 32., mid - 13., 26., 26.), true);
+        self.speed_mark(ui, rect(words.right() - speed::MARK + mark, mid - 16., speed::MARK, 32.), there);
         (ui.opacity, ui.enabled) = (opacity, enabled);
         if was > 0.01 {
             let soft = 6.;
@@ -2130,6 +2149,7 @@ impl Desk {
             let high = |h| rect(x, a.top() + lerp(43., 35.5, h), wide, lerp(8., 15., h));
             let (to, done, h) = slim_in(ui, "seek", zone, now, tr("Seek"), line, Some((&self.v.wave, &high)));
             ui.ctx.set(id, h);
+            self.part_from_bar(ui, zone);
             let past = (self.audio.duration_ms as f32 * self.seek_to(to, done, now)) as u64;
             if h > 0.01 {
                 let line = rect(x, a.top() + 18., wide, 18.);
@@ -2268,6 +2288,7 @@ impl Desk {
             Pane::Connect => tr("Devices"),
             Pane::AudioOutput => tr("Audio output"),
             Pane::Friends => tr("Friend activity"),
+            Pane::Jam => tr("Jam"),
             _ => "",
         };
         // The lyrics have the sheet for themselves, as in Music. Their button in the player closes them.
@@ -2286,6 +2307,7 @@ impl Desk {
                 Pane::Connect => self.connect_pane(ui),
                 Pane::AudioOutput => self.devices(ui),
                 Pane::Friends => self.friends(ui),
+                Pane::Jam => self.jam_pane(ui),
                 _ => match self.audio.now_playing.clone() {
                     Some(t) => self.verse(ui, ui.available(), &t, self.audio.position_ms, false),
                     None => {
@@ -2751,7 +2773,9 @@ impl Desk {
             let line = Rect::from_center_size(vec2(a.center().x, a.top() + 62.), vec2(w, lerp(5., 10., self.v.wave.shown())));
             let seen = self.stretch_bar(ui, line, line.right());
             let left = self.left_label(past);
-            right(ui, sub(a, w - 80., 72., 80., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, MUTED.fade(seen))
+            right(ui, sub(a, w - 80., 72., 80., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, MUTED.fade(seen));
+            let there = self.speed_mark_there(ui);
+            self.speed_mark(ui, sub(a, (w - speed::MARK) * 0.5, 66., speed::MARK, 28.), there)
         }
         let m = vec2(a.center().x, a.top() + 116.);
         let far = (w * 0.5 - 12.).min(176.);
@@ -3111,6 +3135,7 @@ impl Desk {
                 self.v.apple.kinds.insert(all, title);
             }
         }
+        self.tour_shelf(ui, a);
         self.shelf_strip_to(ui, "Appears on", None, &made.guest, size, Some((Route::Shelf(a.uri.clone(), ArtistShelf::AppearsOn), 0)));
         self.shelf_strip_to(ui, "Similar artists", None, &a.related, FACE, Some((Route::Shelf(a.uri.clone(), ArtistShelf::Related), 0)));
         self.shelf_strip_to(ui, &pages::shelf_title(ArtistShelf::Featuring, &a.name), None, &a.featuring, size, Some((Route::Shelf(a.uri.clone(), ArtistShelf::Featuring), 0)));
@@ -4175,10 +4200,7 @@ impl Desk {
         self.mood_chips(ui);
         self.filter_strip(ui, &l.tracks);
         let sort = self.playlist_sort_for(&l.uri, true);
-        let sorted = match sort.key {
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => Rc::new(self.song_order(&l.tracks, sort)),
-            _ => remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort)),
-        };
+        let sorted = self.page_order(ui.ctx, "songs-sorted", &l.tracks, sort);
         let order = self.in_mood(&l.tracks, sorted.to_vec());
         let order = self.found_in_page(ui.ctx, &l.tracks, Some(&order)).unwrap_or(order);
         self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, limit: usize::MAX, art: true });

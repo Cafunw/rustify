@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ImageSource {
     pub url: String,
     #[serde(default)]
@@ -14,7 +14,7 @@ pub struct ImageSource {
     pub height: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ImageSet {
     pub sources: Vec<ImageSource>,
 }
@@ -398,6 +398,8 @@ pub struct PlaylistPage {
     pub made_for: String,
     /// Whether everybody can see it, when that is known.
     pub public: Option<bool>,
+    /// Who works on it, the owner first. Empty when Spotify does not say, and mostly only the owner.
+    pub people: Vec<crate::sharing::Person>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -481,6 +483,8 @@ pub struct ArtistPage {
     pub latest: Option<Card>,
     /// The one that comes next.
     pub coming: Option<Box<crate::prerelease::Announced>>,
+    /// Where they play, as far as Spotify says so together with the rest of the page.
+    pub concerts: Vec<crate::concerts::Concert>,
     /// Facts of all records on this page, by URI.
     pub releases: HashMap<String, ReleaseFacts>,
     /// Short previews of the songs, where Spotify has them.
@@ -1401,7 +1405,8 @@ fn browse_tile(item: &Value) -> Option<BrowseCard> {
         return Some(BrowseCard { uri, title: text(rep, "/title/transformedLabel")?, color: color(rep), art });
     }
     if data.get("__typename").and_then(Value::as_str) == Some("BrowseClientFeature") {
-        let uri = text(data, "/featureUri").filter(|u| u.starts_with("spotify:page:") || u.starts_with("spotify:genre:"))?;
+        let known = ["spotify:page:", "spotify:genre:", "spotify:concerts", "spotify:app:concerts"];
+        let uri = text(data, "/featureUri").filter(|u| known.iter().any(|k| u.starts_with(k)))?;
         let art = image_set_from_sources(data.get("artwork").or_else(|| data.get("iconOverlay")).unwrap_or(&Value::Null));
         return Some(BrowseCard { uri, title: text(data, "/title/transformedLabel")?, color: color(data), art });
     }
@@ -1775,6 +1780,7 @@ pub fn parse_playlist_page(v: &Value, uri: &str) -> PlaylistPage {
         feed: None,
         made_for: String::new(),
         public: None,
+        people: Vec::new(),
     }
 }
 
@@ -2179,6 +2185,7 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         appears_on,
         latest,
         coming,
+        concerts: crate::concerts::on_tour(a),
         releases,
         feed: crate::feed::link(a),
     }
@@ -2899,6 +2906,7 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
         feed: crate::feed::link(pl),
         made_for: made_for(pl),
         public: is_public(pl),
+        people: crate::sharing::people_in(pl),
     }
 }
 
@@ -4315,10 +4323,11 @@ mod tests {
         let tile = |uri: &str, title: &str| json!({"uri": uri, "content": {"__typename": "BrowseSectionContainerWrapper", "data": {"__typename": "BrowseSectionContainer",
             "data": {"cardRepresentation": {"title": {"transformedLabel": title}, "backgroundColor": {"hex": "#112233"}}}}}});
         let list = json!({"uri": "spotify:playlist:a", "content": {"__typename": "PlaylistResponseWrapper", "data": {"__typename": "Playlist", "uri": "spotify:playlist:a", "name": "A", "description": "What is <b>in</b> it"}}});
-        let feature = json!({"uri": "spotify:xlink:c", "content": {"__typename": "BrowseXlinkResponseWrapper", "data": {"__typename": "BrowseClientFeature", "featureUri": "spotify:concerts", "title": {"transformedLabel": "Live Events"}}}});
+        // Of the features of Spotify itself only the concerts have a page here.
+        let feature = |uri: &str, title: &str| json!({"uri": "spotify:xlink:c", "content": {"__typename": "BrowseXlinkResponseWrapper", "data": {"__typename": "BrowseClientFeature", "featureUri": uri, "title": {"transformedLabel": title}}}});
         let v = json!({"data": {"browse": {"__typename": "BrowseSectionContainer", "header": {"title": {"transformedLabel": "Music"}}, "sections": {"pagingInfo": {"nextOffset": 10}, "items": [
             {"uri": "spotify:section:a", "data": {"__typename": "BrowseGenericSectionData", "title": {"transformedLabel": "Lists"}}, "sectionItems": {"totalCount": 23, "items": [list]}},
-            {"uri": "spotify:section:b", "targetLocation": "spotify:page:all", "data": {"__typename": "BrowseGridSectionData", "title": {"transformedLabel": "Browse all"}}, "sectionItems": {"totalCount": 53, "items": [tile("spotify:page:pop", "Pop"), feature]}},
+            {"uri": "spotify:section:b", "targetLocation": "spotify:page:all", "data": {"__typename": "BrowseGridSectionData", "title": {"transformedLabel": "Browse all"}}, "sectionItems": {"totalCount": 53, "items": [tile("spotify:page:pop", "Pop"), feature("spotify:concerts", "Live Events"), feature("spotify:something", "Something")]}},
             {"uri": "spotify:section:c", "data": {"__typename": "BrowseRelatedSectionData"}, "sectionItems": {"totalCount": 1, "items": [tile("spotify:page:rock", "Rock")]}},
             {"uri": "spotify:section:d", "data": {"__typename": "BrowseGenericSectionData"}, "sectionItems": {"totalCount": 0, "items": []}}
         ]}}}});
@@ -4326,7 +4335,8 @@ mod tests {
         assert_eq!((page.title.as_str(), next, page.sections.len()), ("Music", Some(10), 3));
         let [lists, all, related] = &page.sections[..] else { panic!("three sections") };
         assert_eq!((lists.shelf.cards[0].subtitle.as_str(), lists.shelf.total, lists.shelf.uri.as_str(), lists.whole), ("What is in it", 23, "spotify:section:a", false));
-        assert_eq!((all.tiles.len(), all.tiles[0].color, all.shelf.uri.as_str(), all.whole), (1, 0x112233, "spotify:page:all", true));
+        assert_eq!((all.tiles.len(), all.tiles[0].color, all.shelf.uri.as_str(), all.whole), (2, 0x112233, "spotify:page:all", true));
+        assert_eq!((all.tiles[1].uri.as_str(), all.tiles[1].title.as_str()), ("spotify:concerts", "Live Events"));
         assert!(related.related && related.tiles[0].title == "Rock");
     }
     #[test]

@@ -3,7 +3,7 @@
 use super::*;
 use beside::{settle, tool, Place, NEXT};
 use rust_glass::{animation::Spring, geometry::lerp, Screen, WindowInfo, WindowPlace, WindowSpec};
-use rustify_player::AbRepeat;
+use rustify_player::{AbRepeat, Longer};
 
 /// The window. The plate has room around it for its shadow, and the window stands at the very edge of the
 /// screen, so that the card comes from there.
@@ -55,16 +55,22 @@ fn after(a: &PlayerState) -> Option<usize> {
     // What the DJ says before it is no song.
     a.upcoming.iter().position(|i| i.track.narration.is_none())
 }
+/// For how many ms the song is still heard. Nothing for one without an end.
+pub fn still_plays(a: &PlayerState, longer: Option<&Longer>) -> Option<f64> {
+    // Behind the end that the listener has set, the rest of it is heard.
+    let end = a.ends_ms.filter(|end| *end > a.position_ms).unwrap_or(a.duration_ms);
+    // One that was made longer goes back before it ends.
+    let adds = longer.map_or(Some(0.), |l| l.adds())?;
+    Some((end.saturating_sub(a.position_ms) as f64 + adds).max(0.) / a.speed().max(0.1) as f64)
+}
 /// The song that comes by itself when this one ends, and in how many seconds that is.
 fn comes(a: &PlayerState) -> Option<(usize, f64)> {
-    let song = a.now_playing.as_ref().filter(|t| t.narration.is_none())?;
+    a.now_playing.as_ref().filter(|t| t.narration.is_none())?;
     let stays = !a.auto_advance || a.repeat == RepeatMode::Track || matches!(a.ab_repeat, AbRepeat::Active { .. });
     if stays || !a.is_playing() || a.duration_ms == 0 {
         return None;
     }
-    let left = a.duration_ms.saturating_sub(a.position_ms) as f64 / 1000.;
-    let pace = if rustify_player::is_speech(song) { a.pace.max(0.1) as f64 } else { 1. };
-    Some((after(a)?, left / pace))
+    Some((after(a)?, still_plays(a, a.longer.as_ref())? / 1000.))
 }
 fn playing_now(a: &PlayerState) -> (String, u64) {
     (a.now_playing.as_ref().map(|t| t.uri.clone()).unwrap_or_default(), a.playback_generation)
@@ -369,6 +375,17 @@ mod tests {
         assert_eq!(comes(&PlayerState { repeat: RepeatMode::Track, ..playing(192_000, &next) }), None);
         assert_eq!(comes(&PlayerState { ab_repeat: AbRepeat::Active { start_ms: 1, end_ms: 9 }, ..playing(192_000, &next) }), None);
         assert_eq!(comes(&PlayerState { duration_ms: 0, ..playing(0, &next) }), None, "nobody knows when");
+        // A song that was made longer or shorter ends at another time.
+        let longer = |length, plan: &[(f64, f64)]| {
+            let plan = plan.iter().map(|(from, to)| rustify_player::Leap { from: *from, to: *to }).collect::<Vec<_>>();
+            Some(rustify_player::Longer { uri: "spotify:track:a".into(), length, plan: Arc::new(plan), taken: 1, gained: 0., without: Default::default() })
+        };
+        let ms = rustify_player::Length::Ms(230_000);
+        let at = |longer| comes(&PlayerState { longer, ..playing(192_000, &next) });
+        assert_eq!(at(longer(ms, &[(100_000., 90_000.), (195_000., 165_000.)])), Some((0, 38.)), "it goes back once more");
+        assert_eq!(at(longer(ms, &[(100_000., 90_000.)])), Some((0, 8.)), "that was the last time");
+        assert_eq!(at(longer(ms, &[(100_000., 110_000.), (194_000., 198_000.)])), Some((0, 4.)));
+        assert_eq!(at(longer(rustify_player::Length::Endless, &[(100_000., 90_000.)])), None);
         // The clock of an episode runs faster than the one on the wall.
         let episode = Track { uri: "spotify:episode:a".into(), ..song("a") };
         assert_eq!(comes(&PlayerState { now_playing: Some(episode), ..playing(192_000, &next) }), Some((0, 4.)));

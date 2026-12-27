@@ -40,6 +40,10 @@ impl Leaper {
         self.leaps.clear();
         self.reader.seek(frame)
     }
+    /// What comes next, without the jumps in it.
+    pub(crate) fn samples(&self) -> &[f32] {
+        self.reader.samples()
+    }
     /// Adds what comes next to `to`. `false` where the song is over.
     pub(crate) fn read(&mut self, to: &mut Vec<f32>) -> Result<bool, String> {
         let have = self.reader.samples().len() / self.channels;

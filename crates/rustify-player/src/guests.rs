@@ -11,6 +11,7 @@ pub struct GuestState {
     pub since: usize,
 }
 /// What can be done with them.
+#[derive(Clone)]
 pub enum Guest {
     /// These songs come, each behind the song of the list that has that address. `revision` is the list they are for.
     Come { revision: u64, songs: Vec<(String, Track)> },
@@ -222,7 +223,7 @@ impl QueueModel {
         came
     }
     /// Returns whether anything is different.
-    fn guests(&mut self, what: Guest) -> bool {
+    pub(super) fn guests(&mut self, what: Guest) -> bool {
         match what {
             Guest::Come { revision, songs } => revision == self.revision && self.before_dj.is_none() && self.invite(songs),
             Guest::Leave => {

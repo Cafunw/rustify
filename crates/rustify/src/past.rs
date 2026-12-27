@@ -9,6 +9,8 @@ use std::time::Instant;
 
 /// The key takes back only what was just done. Whoever wants more has the list.
 const RECENT: Duration = Duration::from_secs(15 * 60);
+/// For so long after an edit it takes that back, also when somebody has jumped in the song since then.
+const EDITED: Duration = Duration::from_secs(2 * 60);
 /// A message that nobody could read in time is not shown any more.
 const NEWS: Duration = Duration::from_secs(5);
 /// Width of the list, and the height of its lines and of their covers.
@@ -26,6 +28,8 @@ pub struct Earlier {
     /// The queues that can be taken back, and a jump in the song that plays, by the numbers that edits have too.
     queues: Vec<(u64, u64)>,
     jump: Option<(u64, rustify_player::Jump, Instant)>,
+    /// The greatest number that an edit has had, and since when.
+    edited: Option<(u64, Instant)>,
     button: Rect,
     opened: f64,
     /// One was asked for: from where, when, and which queue was there.
@@ -63,16 +67,22 @@ impl Desk {
     fn earlier_id() -> Id {
         Id::new("earlier-queues")
     }
-    /// The number of what was done last and can be taken back: an edit, a cleared queue, one that was replaced, a
-    /// jump, another length, stars, a note or a request that was taken off its playlist.
+    /// The number of what was done last and can be taken back, but for what only changes what is heard: an edit, a
+    /// cleared queue, stars, a note, a request that was taken off its playlist, a filter that was forgotten or a
+    /// playlist that no longer fills itself.
+    fn last_edit(&self) -> Option<u64> {
+        let kept = [self.v.note_gone.as_ref().map(|g| g.number), self.v.prompts.gone(), self.v.stars.given(), self.filter_deed(), self.smart_deed()];
+        self.v.undos.last().map(|u| u.0).into_iter().chain(kept.into_iter().chain([self.v.queue_cleared.map(|c| c.0)]).flatten()).max()
+    }
+    /// The same with all others: a queue that was replaced, a jump, another length, and a guest that was sent away.
     pub fn last_deed(&self) -> Option<u64> {
         let (e, a) = (&self.v.earlier, &self.local);
+        let edit = self.last_edit();
+        let edited = e.edited.is_some_and(|(n, at)| edit == Some(n) && at.elapsed() < EDITED);
         let here = self.remote_target().is_none();
         let queue = e.queues.last().filter(|(_, id)| here && a.past.iter().any(|p| p.id == *id && p.at.elapsed() < RECENT));
-        let jump = e.jump.as_ref().filter(|j| here && j.1.generation == a.playback_generation && j.2.elapsed() < RECENT);
-        let kept = [self.v.note_gone.as_ref().map(|g| g.number), self.v.prompts.gone(), self.v.stars.given()];
-        let played = [self.v.queue_cleared.map(|c| c.0), queue.map(|q| q.0), jump.map(|j| j.0), self.length_deed(), self.guest_deed()];
-        self.v.undos.last().map(|u| u.0).into_iter().chain(kept.into_iter().chain(played).flatten()).max()
+        let jump = e.jump.as_ref().filter(|j| here && !edited && j.1.generation == a.playback_generation && j.2.elapsed() < RECENT);
+        [edit, queue.map(|q| q.0), jump.map(|j| j.0), self.length_deed(), self.guest_deed()].into_iter().flatten().max()
     }
     /// Brings back the queue or the place in the song that `number` stands for, or, without one, if that was the last
     /// thing done.
@@ -115,7 +125,11 @@ impl Desk {
     pub fn follow_past(&mut self, ctx: &mut Context) {
         let a = self.local.clone();
         let here = self.remote_target().is_none();
+        let edit = self.last_edit();
         let e = &mut self.v.earlier;
+        if edit > e.edited.map(|d| d.0) {
+            e.edited = edit.map(|n| (n, Instant::now()))
+        }
         if a.past_serial != e.serial {
             let before = std::mem::replace(&mut e.serial, a.past_serial);
             e.queues.retain(|(n, id)| {
@@ -125,12 +139,12 @@ impl Desk {
                 }
                 there
             });
-            if let Some(p) = a.past.first().filter(|p| !p.undone && p.id > before) {
+            // Another song of the same list is no surprise, and nothing that a key would have to take back.
+            if let Some(p) = a.past.first().filter(|p| !p.undone && p.id > before && p.heard && (p.other || p.own)) {
                 let n = self.v.undo_number;
                 self.v.undo_number += 1;
                 e.queues.push((n, p.id));
-                // Another song of the same list is no surprise.
-                if here && p.heard && (p.other || p.own) && p.at.elapsed() < NEWS {
+                if here && p.at.elapsed() < NEWS {
                     for (old, _) in &e.queues {
                         ctx.close_toast(*old)
                     }

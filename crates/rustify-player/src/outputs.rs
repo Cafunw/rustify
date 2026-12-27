@@ -46,6 +46,8 @@ pub(super) struct Outputs {
     chosen: bool,
     /// The device before it was lost.
     fell: bool,
+    /// The song that is loading takes over from one that was heard.
+    flows: bool,
     looked: Option<Instant>,
     /// The output here and its volume, while a speaker in the network has the sound.
     home: (Option<String>, f32),
@@ -145,13 +147,25 @@ impl Engine {
     /// Keeps the place while the device may still come back. `false` when it is not known which one it was.
     pub(super) fn wait_for_output(&mut self, position_ms: u64) -> bool {
         let Some(sink) = self.outputs.sink.clone() else { return false };
-        self.outputs.fell = true;
+        (self.outputs.fell, self.outputs.flows) = (true, false);
         self.outputs.away = Some(Away { sink, since: Instant::now(), stopped: false, generation: self.state.playback_generation });
         self.state.playing = false;
         self.state.audio_loading = true;
         self.state.position_ms = position_ms;
         self.publish();
         true
+    }
+    /// A song is asked for. Where many are skipped, only the first of them was heard.
+    pub(super) fn song_asked(&mut self) {
+        if !self.state.audio_loading {
+            self.outputs.flows = self.state.playing
+        }
+    }
+    /// The device left while the next song was loading, and nobody wants to hear that one on `player` instead.
+    pub(super) fn left_while_loading(&mut self, player: &AudioOutput) -> bool {
+        let flows = std::mem::take(&mut self.outputs.flows) && !self.outputs.goes_on && !self.pending_paused;
+        let (Some(old), Some(now)) = (&self.outputs.sink, player.sink()) else { return false };
+        flows && old.id != now.id && AudioOutput::sinks().iter().all(|s| s.id != old.id)
     }
     /// The device left while nothing was heard. What plays next is on another one, unless this one is there again.
     pub(super) fn lost_in_silence(&mut self) {
@@ -180,6 +194,10 @@ impl Engine {
     /// A command while the device is waited for. `true` when that is all there is to do about it.
     pub(super) fn while_away(&mut self, command: &PlayerCommand) -> bool {
         if !self.holds() {
+            // Whoever wants no music now is not to be surprised by it either, once the device is back.
+            if matches!(command, PlayerCommand::SetPaused(true)) {
+                self.outputs.away = None
+            }
             return false;
         }
         match command {
@@ -326,7 +344,46 @@ mod tests {
         assert!(engine.while_away(&PlayerCommand::TogglePause));
         pretend::plug("Earbuds", false);
         assert!(engine.look_for_output().is_none() && engine.pending.is_none() && engine.state.paused);
+
+        // The same for somebody who goes on elsewhere, or falls asleep, once the music has stopped.
+        engine.state.playing = true;
+        pretend::unplug("Earbuds");
+        engine.reopen_output(50_000);
+        until(&mut engine, |e| e.state.gone.is_some());
+        assert!(!engine.while_away(&PlayerCommand::SetPaused(true)));
+        pretend::plug("Earbuds", false);
+        assert!(engine.look_for_output().is_none() && engine.pending.is_none());
+        assert!(engine.state.gone.is_some(), "it is still told where the music stopped");
         pretend::unplug("Earbuds")
+    }
+
+    #[test]
+    fn a_song_that_was_loading_stops_with_its_device() {
+        let (mut engine, _tx) = engine();
+        let output = |engine: &Engine| AudioOutput::play_owned(vec![0.; 44_100], 44_100, 1, Some("Plugs"), engine.eq.clone(), 1., "loading");
+        pretend::plug("Plugs", false);
+        engine.output = Some("Plugs".into());
+        engine.outputs.sink = AudioOutput::sink_for(Some("Plugs"));
+        for heard in [true, false] {
+            engine.begin_track(crate::blends::track("a"));
+            (engine.state.playing, engine.state.audio_loading) = (heard, false);
+            // Two are skipped, and only the first of them was heard.
+            engine.begin_track(crate::blends::track("b"));
+            engine.begin_track(crate::blends::track("c"));
+            pretend::unplug("Plugs");
+            let player = output(&engine).unwrap();
+            assert_eq!(engine.left_while_loading(&player), heard);
+            assert!(!engine.left_while_loading(&player), "asked for only once");
+            pretend::plug("Plugs", false)
+        }
+        engine.begin_track(crate::blends::track("a"));
+        (engine.state.playing, engine.state.audio_loading) = (true, false);
+        engine.begin_track(crate::blends::track("b"));
+        pretend::unplug("Plugs");
+        engine.start_output(output(&engine), 200_000, 2, Default::default());
+        assert!(engine.player.is_none() && !engine.state.playing);
+        until(&mut engine, |e| e.state.gone.is_some());
+        assert_eq!(engine.state.gone.as_deref(), Some(&Gone { name: "Plugs".into(), position_ms: 0 }))
     }
 
     #[test]

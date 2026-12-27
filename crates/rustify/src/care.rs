@@ -14,8 +14,9 @@ pub enum News {
     Looked(bool),
     /// The file of the playlist with this address.
     Kept(String, Box<keep::Kept>),
-    /// What can take the place of a song that does not play, in the playlist with the first address.
-    Instead(String, String, Option<Track>),
+    /// What can take the place of a song that does not play, in the playlist with the first address, and whether
+    /// Spotify has answered that.
+    Instead(String, String, Option<Track>, bool),
     /// The order that was worked out for the songs of the playlist with this address, and whether its first one stays.
     Arranged(String, bool, Vec<usize>),
     /// What DJ picked for this playlist, and what it was asked for.
@@ -36,7 +37,7 @@ impl Desk {
             News::Seen(page, rev) => self.keep_page(&page, rev),
             News::Looked(all) => self.lists_looked(ctx, all),
             News::Kept(uri, kept) => self.versions_read(ctx, &uri, &kept),
-            News::Instead(list, song, with) => self.found_instead(&list, &song, with),
+            News::Instead(list, song, with, sure) => self.found_instead(&list, song, with, sure),
             News::Arranged(list, first, order) => self.arranged(ctx, &list, first, order),
             News::Prompted(list, text, songs) => self.prompt_answered(ctx, list, text, songs),
             News::Suggested(list, songs) => self.suggested(&list, songs),

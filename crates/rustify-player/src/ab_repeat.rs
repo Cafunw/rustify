@@ -13,6 +13,8 @@ pub enum AbRepeat {
 pub enum AbRepeatAction {
     SetStart,
     SetEnd,
+    /// Both at once, wherever the song is.
+    Span { start_ms: u64, end_ms: u64 },
     Clear,
 }
 
@@ -32,6 +34,8 @@ impl AbRepeat {
                     }
                 }
             }
+            AbRepeatAction::Span { start_ms, end_ms } if end_ms <= duration_ms && end_ms.saturating_sub(start_ms) >= MIN_AB_GAP_MS =>
+                *self = Self::Active { start_ms, end_ms },
             _ => {}
         }
         *self != before
@@ -97,6 +101,9 @@ mod tests {
         assert_eq!(markers.seek_target(1000), 100);
         markers.clear();
         assert_eq!(markers.seek_target(1000), 1000);
+        assert!(!markers.apply(Span { start_ms: 300, end_ms: 700 }, 0, 1000) && !markers.apply(Span { start_ms: 300, end_ms: 1001 }, 0, 1000));
+        assert!(markers.apply(Span { start_ms: 300, end_ms: 900 }, 0, 1000));
+        assert_eq!(markers.bounds(), Some((300, 900)));
     }
 }
 

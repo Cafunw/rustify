@@ -193,7 +193,7 @@ impl Desk {
     }
     /// What is open next to the page: the song that plays, the queue, or devices.
     pub fn side_panel(&mut self, ui: &mut Ui) {
-        const PANES: [Pane; 5] = [Pane::Queue, Pane::Connect, Pane::AudioOutput, Pane::Details, Pane::Friends];
+        const PANES: [Pane; 6] = [Pane::Queue, Pane::Connect, Pane::AudioOutput, Pane::Details, Pane::Friends, Pane::Jam];
         let code = |p: Pane| PANES.iter().position(|x| *x == p).unwrap_or(3) as u8;
         let now = ui.ctx.time;
         if self.v.pane_seen != Some(self.v.pane) {
@@ -235,6 +235,7 @@ impl Desk {
         let title = match pane {
             Pane::Connect => tr("Devices"),
             Pane::Friends => tr("Friend activity"),
+            Pane::Jam => tr("Jam"),
             _ => tr("Audio output"),
         };
         text(ui, sub(head, 0., 0., head.width() - 36., HEAD), title, TEXT, Weight::Bold, WHITE);
@@ -243,6 +244,7 @@ impl Desk {
             match pane {
                 Pane::Connect => self.connect_pane(ui),
                 Pane::Friends => self.friends(ui),
+                Pane::Jam => self.jam_pane(ui),
                 _ => self.devices(ui),
             }
         });

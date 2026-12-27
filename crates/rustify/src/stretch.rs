@@ -27,6 +27,8 @@ enum Found {
     Beats(f64),
     Looking,
     There(Arc<Places>),
+    /// The song is not on this computer yet. It is looked through once it plays.
+    Later,
     /// No place sounds like another, or nobody can read the song. The words are in English until they are shown.
     Never(&'static str),
 }
@@ -134,7 +136,7 @@ impl Desk {
     pub fn can_stretch(&self) -> bool {
         self.audio.duration_ms > 0 && self.movable().is_some_and(|t| !rustify_player::is_speech(t))
     }
-    fn longer(&self) -> Option<&Longer> {
+    pub fn longer(&self) -> Option<&Longer> {
         self.audio.longer.as_ref().filter(|_| !self.plays_elsewhere())
     }
     /// How long it still goes on after `past`. `None` where there is no end.
@@ -200,6 +202,9 @@ impl Desk {
             }
             ctx.request_repaint_after(Duration::from_millis(100))
         }
+        if matches!(self.v.stretch.found, Found::Later) && self.local.source.is_some() {
+            self.v.stretch.found = Found::Beats(ctx.time)
+        }
         // The menu asks as soon as it is open, to offer only what the song can be.
         if self.v.menu_exit.is_none() && matches!(self.v.menu, Some(Menu::Length)) {
             self.look_for_places(ctx)
@@ -226,6 +231,7 @@ impl Desk {
         self.v.stretch.found = match places {
             Some(p) if !p.lengths().is_empty() => Found::There(p),
             Some(_) => Found::Never("No two places of this song sound alike."),
+            None if self.local.source.is_none() => Found::Later,
             None => Found::Never("This song could not be analyzed."),
         };
         if let Some(length) = self.v.stretch.wanted.take() {
@@ -270,6 +276,9 @@ impl Desk {
         let Found::There(places) = &self.v.stretch.found else {
             self.v.stretch.wanted = length;
             if length.is_some() {
+                if matches!(self.v.stretch.found, Found::Later) {
+                    ctx.toast(Some(Icon::Clock), tr("Follows as soon as the song plays"))
+                }
                 self.look_for_places(ctx)
             }
             return false;
@@ -450,7 +459,7 @@ impl Desk {
                 Some(Length::Endless) => format!("∞  {}", tr("Endless")),
             };
             bubble(ui.ctx, id.with("said"), vec2(end.x + out, line.top() - 8.), cannot.unwrap_or(&text))
-        } else if self.v.stretch.wanted.is_some() {
+        } else if self.v.stretch.wanted.is_some() && !matches!(self.v.stretch.found, Found::Later) {
             bubble(ui.ctx, id.with("looks"), vec2(end.x, line.top() - 8.), tr("Looking for places that sound alike…"));
             ui.ctx.request_repaint_after(Duration::from_millis(100))
         }

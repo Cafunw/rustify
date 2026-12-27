@@ -138,6 +138,14 @@ pub struct Visual {
     bar: usize,
 }
 impl Visual {
+    /// How far it is open, from 0 to 1.
+    pub fn way(&self) -> f32 {
+        self.t.clamp(0., 1.)
+    }
+    /// Its picture goes with the window, and is painted again once there is one.
+    pub fn sleep(&mut self) {
+        self.image = None
+    }
     /// Nothing of the window behind it is seen.
     pub fn covers(&self) -> bool {
         self.open && self.t >= 0.999
@@ -463,8 +471,14 @@ impl Desk {
             }
         }
         let (scene, skin) = (self.scene(), css::skin());
-        let art = song.as_ref().and_then(|t| self.art.palette(&t.art));
-        let to = lit(art.unwrap_or([0x7a5cff, 0x2f9bd8, 0xd85c9c]));
+        // Nothing else asks for the cover while the controls are away.
+        if let Some(t) = &song {
+            self.art.picture(ctx, &self.jobs, &t.art, 48., self.extra.artwork);
+        }
+        let art = song.as_ref().and_then(|t| self.art.palette(&t.art)).map(lit);
+        // Until it is there the colors of the last song stay.
+        let waits = song.as_ref().is_some_and(|t| !t.art.sources.is_empty());
+        let to = art.or(self.v.visual.colors.filter(|_| waits)).unwrap_or_else(|| lit([0x7a5cff, 0x2f9bd8, 0xd85c9c]));
         let v = &mut self.v.visual;
         let dt = (time - v.at).clamp(0., 0.1) as f32;
         v.at = time;

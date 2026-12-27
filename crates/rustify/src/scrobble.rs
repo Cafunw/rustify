@@ -195,7 +195,7 @@ impl Office {
         let files = home.clone();
         let read = move || {
             let Some(dir) = files else { return Default::default() };
-            let queue = std::fs::read(dir.join("unsent-plays.jsonl")).map(|b| Queue::read(&String::from_utf8_lossy(&b)));
+            let queue = user_data::read_settings(&dir.join("unsent-plays.jsonl")).map(|b| Queue::read(&String::from_utf8_lossy(&b)));
             (Accounts::load(&dir.join("scrobble.json")), queue.unwrap_or_default())
         };
         let (accounts, queue) = tokio::task::spawn_blocking(read).await.unwrap_or_default();

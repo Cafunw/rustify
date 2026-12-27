@@ -390,6 +390,7 @@ async fn settings_move_to_another_computer() {
     w.desk().extra.offset = 700;
     w.desk().extra.eq_gains[0] = 6.;
     w.desk().extra.zoom = 1;
+    w.desk().extra.may_sleep = true;
     w.desk().extra.connect_id = "of-the-other-computer".into();
     user_data::write_settings(&css, b":root { --accent: #ff8800; }").unwrap();
     let there = dir.join("there.jsonl");
@@ -426,11 +427,30 @@ async fn settings_move_to_another_computer() {
             w.wait().await;
             let d = w.desk();
             assert_eq!((d.extra.offset, d.extra.eq_gains[0], d.extra.zoom, d.extra.skin), (700, 6., 0, Some(skin)), "{tag} {name}");
+            assert!(d.extra.may_sleep, "{tag} {name}");
+            // The player has heard of it too: the computer may fall asleep while this plays.
+            d.player.send(PlayerCommand::SetPaused(false));
+            for _ in 0..20 {
+                w.frames(1);
+                tokio::time::sleep(Duration::from_millis(20)).await
+            }
+            assert!(w.desk().local.is_playing() && !awake::HELD.load(std::sync::atomic::Ordering::Relaxed), "{tag} {name}");
+            let d = w.desk();
             assert!(d.extra.connect_id != "of-the-other-computer");
             assert_eq!(std::fs::read(&css).unwrap(), b"/* mine */", "{tag}: nobody asked for the look");
             assert_eq!(std::fs::read_to_string(&here).unwrap().lines().count(), 3, "{tag}: a song was counted twice");
             w.save(&format!("system-move-{tag}-{name}-loaded"));
             w.click("Undo");
+            w.wait().await;
+            for _ in 0..200 {
+                if awake::HELD.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                w.frames(1);
+                tokio::time::sleep(Duration::from_millis(20)).await
+            }
+            assert!(awake::HELD.load(std::sync::atomic::Ordering::Relaxed), "{tag} {name}: as it was before");
+            w.desk().player.send(PlayerCommand::SetPaused(true));
             w.wait().await;
             let d = w.desk();
             assert_eq!((d.extra.offset, d.extra.eq_gains[0]), (0, 0.), "{tag} {name}");
@@ -456,4 +476,27 @@ async fn settings_move_to_another_computer() {
         None => std::fs::remove_file(&css).unwrap(),
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Each setting stands under the heading that it belongs to.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn settings_stand_under_their_headings() {
+    for (skin, tag) in skins() {
+        // High enough for all of them at once.
+        let mut w = Walk::new((1000, 7600)).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::Settings).await;
+        w.save(&format!("settings-{tag}-all"));
+        let all: Vec<(String, f32)> = w.host.ctx.access_nodes().iter().map(|n| (n.label.clone(), n.rect.top())).collect();
+        let at = |label: &str| all.iter().find(|n| n.0 == label).unwrap_or_else(|| panic!("{tag}: no {label}")).1;
+        let (loads, looks) = (at("Change…"), at("Themes"));
+        for label in ["Shuffle", "Auto-advance", "Remember my place in lists", "Media keys", "Spotify Connect (beta)"] {
+            assert!(at(label) < loads, "{tag}: {label} is no download")
+        }
+        for label in ["Waveform as the progress bar", "Your memories on Home", "Recommended songs below my playlists", "Canvas in Now Playing"] {
+            assert!(at(label) > looks, "{tag}: {label} is how it looks")
+        }
+    }
+    css::set_skin(Skin::Glass);
 }

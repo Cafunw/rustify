@@ -96,6 +96,9 @@ impl<'a> Head<'a> {
                     h.owner_id = &l.owner_id
                 }
                 h.facts = vec![count(l.total_tracks, "{count} song", "{count} songs"), long(l.total_ms)];
+                if l.people.len() > 1 {
+                    h.facts.push(count(l.people.len() as u64, "{count} person", "{count} people"))
+                }
                 if css::apple() && !is_liked(&l.uri) {
                     h.facts.insert(0, l.public.map_or("", |p| if p { tr("Public") } else { tr("Private") }).to_owned())
                 }
@@ -275,6 +278,7 @@ impl Desk {
             (Route::Theme(id), _) => self.theme_page(ui, id),
             (Route::Stats, _) => self.stats_page(ui),
             (Route::Journey, _) => self.journey_page(ui),
+            (Route::Concerts, _) => self.concerts_page(ui),
             (Route::Home(id), _) => self.home(ui, route, id, p),
             (_, None) => self.pending(ui, route),
             (Route::Recents(from), Some(Page::Recent(r))) => self.recents(ui, *from, r),
@@ -290,6 +294,8 @@ impl Desk {
                 Page::Records(a) => self.discography(ui, a),
                 Page::Genre(g) => self.genre_page(ui, g),
                 Page::Files(ts) => self.files(ui, ts),
+                Page::Concert(c) => self.concert_page(ui, c),
+                Page::Tour(t) => self.tour_page(ui, t),
                 _ => (),
             },
         };
@@ -507,7 +513,7 @@ impl Desk {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);
             sort_setting = Some(sort);
-            order = Some(self.song_order(&l.tracks, sort));
+            order = Some(self.page_order(ui.ctx, "song-order", &l.tracks, sort).to_vec());
             if liked_list {
                 self.want_moods(&l.tracks);
                 // Play and Shuffle take those that are shown.
@@ -577,6 +583,7 @@ impl Desk {
                 self.shelf_strip(ui, "Albums", &a.albums);
                 self.shelf_strip(ui, "Singles & EPs", &a.singles);
                 self.shelf_strip(ui, "Compilations", &a.compilations);
+                self.tour_shelf(ui, a);
                 let bio = strip_html(&a.bio);
                 if !bio.is_empty() {
                     ui.space(24.);
@@ -611,7 +618,7 @@ impl Desk {
                     self.playlist_sort_control(ui, &l.uri, liked_list, &l.tracks)
                 };
                 if Some(picked) != sort_setting {
-                    order = Some(self.song_order(&l.tracks, picked));
+                    order = Some(self.page_order(ui.ctx, "song-order", &l.tracks, picked).to_vec());
                     if liked_list {
                         order = order.map(|o| self.in_mood(&l.tracks, o))
                     }
@@ -631,7 +638,7 @@ impl Desk {
                 if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
                     self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
                     if out < 1. {
-                        let old = self.song_order(&l.tracks, sort);
+                        let old = self.page_order(ui.ctx, "song-order-before", &l.tracks, sort).to_vec();
                         order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
                     }
                 }
@@ -1794,7 +1801,12 @@ impl Desk {
             let flat = css::spotify();
             let to = if flat { col } else { col.lerp(INK, 0.6) };
             ui.painter().gradient(b, if flat { 8. } else { 18. }, col.lerp(WHITE, 0.10 * h), to, vec2(0.6, 1.));
-            self.cover(ui, sub(b, b.width() - 80., 16., 64., 64.), &c.art, false, Icon::Music);
+            let art = sub(b, b.width() - 80., 16., 64., 64.);
+            if c.uri == concerts::URI && c.art.sources.is_empty() {
+                ui.painter().icon(art.center(), 40., Icon::Calendar, WHITE.fade(0.85))
+            } else {
+                self.cover(ui, art, &c.art, false, Icon::Music)
+            }
             text(ui, sub(b, 16., 12., b.width() - 108., 28.), title, 17., Weight::Bold, WHITE);
             if r.clicked() {
                 self.open_genre(&c.uri, &c.title)
@@ -1818,7 +1830,11 @@ impl Desk {
             let tile = GenreTile::new(b.size());
             on_color(ui, |ui| {
                 ui.painter().fill(b, 10., col.lerp(Color::WHITE, 0.10 * h));
-                self.cover_turned(ui, tile.cover().translate(b.min), (b, 10.), &c.art, GenreTile::TURN.to_radians());
+                let art = tile.cover().translate(b.min);
+                if c.uri == concerts::URI && c.art.sources.is_empty() {
+                    ui.painter().icon(art.center(), art.width() * 0.6, Icon::Calendar, Color::white(0.85))
+                }
+                self.cover_turned(ui, art, (b, 10.), &c.art, GenreTile::TURN.to_radians());
                 // Broken as it stays when the sheet has arrived, so that its words move only once.
                 let (mut size, least) = GenreTile::TITLE;
                 let lines = loop {
