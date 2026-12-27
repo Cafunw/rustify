@@ -24,6 +24,9 @@ pub enum Column {
     Key,
     /// The listener's other playlists that have it.
     Lists,
+    /// What the listener noted about it.
+    Stars,
+    Tags,
 }
 use Column as C;
 impl Column {
@@ -38,6 +41,8 @@ impl Column {
             C::Tempo => PlaylistSort::Tempo,
             C::Key => PlaylistSort::Key,
             C::Lists => PlaylistSort::Lists,
+            C::Stars => PlaylistSort::Stars,
+            C::Tags => PlaylistSort::Tags,
         }
     }
     pub fn label(self) -> &'static str {
@@ -103,27 +108,37 @@ pub fn mark(uri: &str) -> u64 {
     h.finish()
 }
 
-type Counted = (HashMap<u64, u32>, Option<i64>);
-/// How often each song was played on this computer. The file with that is read once, and then counted on.
+type Counted = (HashMap<u64, (u32, i64)>, Option<i64>);
+/// How often each song was played on this computer, and the day of the last time. The file with that is read once,
+/// and then counted on.
 #[derive(Default)]
 pub struct Own {
-    songs: HashMap<u64, u32>,
+    songs: HashMap<u64, (u32, i64)>,
     /// The day of the first one, in days since 1970.
     pub since: Option<i64>,
+    /// Another number whenever something was counted.
+    pub version: u64,
     /// The lines of the file that are in it.
     lines: Option<u64>,
     coming: Option<(u64, mpsc::Receiver<Counted>)>,
 }
 impl Own {
     pub fn of(&self, uri: &str) -> u32 {
-        self.songs.get(&mark(uri)).copied().unwrap_or(0)
+        self.songs.get(&mark(uri)).map_or(0, |s| s.0)
     }
-    /// A line was written after `lines` others.
-    pub fn add(&mut self, uri: &str, play: bool, lines: u64) {
+    /// The same with the day of the last time. Nothing before the file was read.
+    pub fn plays(&self, uri: &str) -> Option<(u32, Option<i64>)> {
+        self.lines?;
+        Some(self.songs.get(&mark(uri)).map_or((0, None), |s| (s.0, Some(s.1))))
+    }
+    /// A line about something that was heard on `day` was written after `lines` others.
+    pub fn add(&mut self, uri: &str, play: bool, day: i64, lines: u64) {
         if self.lines == Some(lines) {
             self.lines = Some(lines + 1);
             if play {
-                *self.songs.entry(mark(uri)).or_default() += 1
+                let song = self.songs.entry(mark(uri)).or_default();
+                *song = (song.0 + 1, song.1.max(day));
+                self.version += 1
             }
         }
     }
@@ -131,8 +146,8 @@ impl Own {
         if let Some((at, rx)) = &self.coming {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
-                Ok((songs, since)) => (self.songs, self.since, self.lines) = (songs, since, Some(*at)),
-                Err(_) => self.lines = Some(*at),
+                Ok((songs, since)) => (self.songs, self.since, self.lines, self.version) = (songs, since, Some(*at), self.version + 1),
+                Err(_) => (self.lines, self.version) = (Some(*at), self.version + 1),
             }
             self.coming = None
         }
@@ -153,15 +168,16 @@ const RETRY: Duration = Duration::from_secs(20);
 enum Came {
     Days(Vec<u64>, Option<HashMap<String, u32>>),
     Tempos(Vec<u64>, Option<HashMap<String, Tempo>>),
+    Tags(Vec<u64>, Option<HashMap<String, Vec<String>>>),
 }
-/// What Spotify was asked about songs for their columns.
+/// What Spotify was asked about songs for their columns, and for rules about them.
 pub struct Facts {
     days: HashMap<u64, u32>,
-    /// Whether there was an answer for the songs that were asked for: about their days, and about their tempos.
-    asked: [HashMap<u64, bool>; 2],
+    /// Whether there was an answer for the songs that were asked for: about their days, their tempos and their tags.
+    asked: [HashMap<u64, bool>; 3],
     /// How many songs still wait for one, and when it failed.
-    waits: [usize; 2],
-    failed: [Option<Instant>; 2],
+    waits: [usize; 3],
+    failed: [Option<Instant>; 3],
     /// Another number whenever something came.
     pub version: u64,
     tx: mpsc::Sender<Came>,
@@ -170,11 +186,12 @@ pub struct Facts {
 impl Default for Facts {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { days: HashMap::new(), asked: Default::default(), waits: [0; 2], failed: [None; 2], version: 0, tx, rx }
+        Self { days: HashMap::new(), asked: Default::default(), waits: [0; 3], failed: [None; 3], version: 0, tx, rx }
     }
 }
-const DAYS: usize = 0;
-const TEMPOS: usize = 1;
+pub const DAYS: usize = 0;
+pub const TEMPOS: usize = 1;
+pub const TAGS: usize = 2;
 /// What has to be asked for before a list can be sorted by this.
 fn source(key: PlaylistSort) -> Option<usize> {
     match key {
@@ -184,6 +201,15 @@ fn source(key: PlaylistSort) -> Option<usize> {
     }
 }
 impl Facts {
+    /// What Spotify said about this song, if it has said something: the day it came out, or nothing.
+    pub fn day(&self, uri: &str) -> Option<Option<u32>> {
+        let song = mark(uri);
+        (self.asked[DAYS].get(&song) == Some(&true)).then(|| self.days.get(&song).copied())
+    }
+    /// Whether it has said something about this one.
+    pub fn said(&self, what: usize, uri: &str) -> bool {
+        self.asked[what].get(&mark(uri)) == Some(&true)
+    }
     /// Those of `uris` that nobody asked for yet, which are asked for now.
     fn missing<'a>(&mut self, what: usize, uris: impl Iterator<Item = &'a str>) -> Vec<String> {
         if self.failed[what].is_some_and(|at| at.elapsed() < RETRY) {
@@ -222,7 +248,7 @@ impl Facts {
 fn fetch(jobs: &Jobs, what: usize, uris: Vec<String>, tx: mpsc::Sender<Came>) {
     let sp = SpClient::new(jobs.api.clone());
     tokio::spawn(async move {
-        let mut left = uris.chunks(if what == DAYS { RELEASED_BATCH } else { rustify_core::mix::TEMPO_BATCH });
+        let mut left = uris.chunks([RELEASED_BATCH, rustify_core::mix::TEMPO_BATCH, rustify_core::moods::TAG_BATCH][what]);
         let marks = |some: &[String]| some.iter().map(|u| mark(u)).collect::<Vec<_>>();
         while let Some(some) = left.next() {
             #[cfg(feature = "lab")]
@@ -230,6 +256,7 @@ fn fetch(jobs: &Jobs, what: usize, uris: Vec<String>, tx: mpsc::Sender<Came>) {
                 tokio::time::sleep(lab::fixture::LATENCY).await;
                 let _ = tx.send(match what {
                     DAYS => Came::Days(marks(some), Some(lab::fixture::released(some))),
+                    TAGS => Came::Tags(marks(some), Some(lab::fixture::tags(some))),
                     _ => Came::Tempos(marks(some), Some(lab::fixture::tempos(some))),
                 });
                 continue;
@@ -240,6 +267,16 @@ fn fetch(jobs: &Jobs, what: usize, uris: Vec<String>, tx: mpsc::Sender<Came>) {
                     let there = days.is_some();
                     (Came::Days(marks(some), days), there)
                 }
+                TAGS => {
+                    let tags = sp.tags(some).await.ok();
+                    let there = tags.is_some();
+                    // Those without any have to be known, too.
+                    let all = |mut tags: HashMap<String, Vec<String>>| {
+                        some.iter().for_each(|u| _ = tags.entry(u.clone()).or_default());
+                        tags
+                    };
+                    (Came::Tags(marks(some), tags.map(all)), there)
+                }
                 _ => {
                     let tempos = sp.tempos(some).await.ok();
                     let there = tempos.is_some();
@@ -249,7 +286,11 @@ fn fetch(jobs: &Jobs, what: usize, uris: Vec<String>, tx: mpsc::Sender<Came>) {
             let _ = tx.send(came);
             if !there {
                 let rest: Vec<u64> = left.flat_map(marks).collect();
-                let _ = tx.send(if what == DAYS { Came::Days(rest, None) } else { Came::Tempos(rest, None) });
+                let _ = tx.send(match what {
+                    DAYS => Came::Days(rest, None),
+                    TAGS => Came::Tags(rest, None),
+                    _ => Came::Tempos(rest, None),
+                });
                 return;
             }
         }
@@ -339,6 +380,7 @@ fn is_record(uri: &str) -> bool {
 impl Desk {
     /// Takes in what came for the columns, and keeps the count of the songs that were played if somebody looks at it.
     pub fn know_songs(&mut self) {
+        self.v.stars.look();
         while let Ok(came) = self.v.facts.rx.try_recv() {
             let f = &mut self.v.facts;
             match came {
@@ -350,11 +392,24 @@ impl Desk {
                     f.answered(TEMPOS, songs, tempos.is_some());
                     self.mixer.tempos.extend(tempos.into_iter().flatten())
                 }
+                Came::Tags(songs, tags) => {
+                    f.answered(TAGS, songs, tags.is_some());
+                    self.v.moods.tags.extend(tags.into_iter().flatten())
+                }
             }
         }
         let shown = self.extra.columns.iter().any(|c| c.on.contains(&C::Mine));
         if shown || matches!(self.route, Route::Item(ref u, _) if u.starts_with("spotify:track:")) || self.extra.playlist_sort.values().any(|s| s.key == PlaylistSort::Mine) {
             self.v.meter.count_songs()
+        }
+    }
+    /// Asks for what is not known yet about these songs: [`DAYS`], [`TEMPOS`] or [`TAGS`].
+    pub fn ask_facts(&mut self, what: usize, tracks: &[Track]) {
+        let tags = &self.v.moods.tags;
+        let new = tracks.iter().map(|t| t.uri.as_str()).filter(|u| what != TAGS || !tags.contains_key(*u));
+        let missing = self.v.facts.missing(what, new);
+        if !missing.is_empty() {
+            fetch(&self.jobs, what, missing, self.v.facts.tx.clone())
         }
     }
     /// The orders a list can be put in.
@@ -365,6 +420,9 @@ impl Desk {
             all.push(By::Plays)
         }
         all.push(By::Mine);
+        if !self.v.stars.is_empty() {
+            all.push(By::Stars)
+        }
         if tracks.iter().take(30).any(|t| t.uri.starts_with("spotify:track:")) {
             all.extend([By::Released, By::Tempo, By::Key])
         }
@@ -384,10 +442,12 @@ impl Desk {
             PlaylistSort::Tempo => tempo(t).map(|t| t.bpm),
             PlaylistSort::Key => tempo(t).and_then(|t| wheel(&t.key)),
             PlaylistSort::Lists => Some(self.labels(&t.uri).0).filter(|n| *n > 0).map(|n| n as f32),
+            PlaylistSort::Stars => Some(self.v.stars.of(&t.uri).stars).filter(|n| *n > 0).map(|n| n as f32),
+            PlaylistSort::Tags => Some(self.v.stars.of(&t.uri).tags.len()).filter(|n| *n > 0).map(|n| n as f32),
             _ => None,
         };
         match sort.key {
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => ordered(&tracks.iter().map(value).collect::<Vec<_>>(), sort.desc),
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => ordered(&tracks.iter().map(value).collect::<Vec<_>>(), sort.desc),
             _ => playlist_sort_order(tracks, sort),
         }
     }
@@ -419,6 +479,8 @@ impl Desk {
             // Tempo and key take the place of how often a song was played.
             (C::Plays, some(&|t| t.playcount.is_some()), !mix && (record || !apple)),
             (C::Mine, lasts, false),
+            (C::Stars, lasts, false),
+            (C::Tags, lasts, false),
             (C::Lists, songs && self.has_labels(), false),
             (C::Added, dated, liked || flat || apple),
         ]
@@ -470,6 +532,8 @@ impl Desk {
             C::Tempo => 76.,
             C::Key => name.clamp(74., 110.),
             C::Lists => 158.,
+            C::Stars => 98.,
+            C::Tags => 142.,
         }
     }
     /// Lays out the columns between the title, which begins `text_x` from the left, and `end`.
@@ -729,6 +793,17 @@ impl Desk {
                         names
                     }
                 }
+                C::Tags => self.v.stars.of(&t.uri).tags.iter().map(|t| &**t).collect::<Vec<_>>().join(", "),
+                C::Stars => {
+                    let n = self.v.stars.of(&t.uri).stars;
+                    // Those that could be given are only there under the pointer and the keyboard.
+                    let near = self.over(ui, b) || ui.ctx.has_focus(ui.make_id((id, "stars")));
+                    let quiet = ui.ctx.animate_bool(id.with("near"), near, Tuning::SNAP).clamp(0., 1.);
+                    if let Some(n) = dials::stars(ui, (id, "stars"), a, 16., Some(n), quiet, tr("Your stars")) {
+                        self.give_stars(ui.ctx, t, n)
+                    }
+                    continue;
+                }
                 C::Released => {
                     let day = self.v.facts.days.get(&mark(&t.uri)).copied();
                     self.fact_comes(ui, id, c, a, day.is_some(), t, DAYS);
@@ -826,10 +901,10 @@ mod tests {
     #[test]
     fn own_plays_are_read_once_and_counted_on() {
         let mut own = Own::default();
-        own.add("a", true, 0);
+        own.add("a", true, 7, 0);
         assert_eq!(own.of("a"), 0, "nobody asked yet");
         let wait = |own: &mut Own, lines: u64, songs: &[(&str, u32)]| {
-            let songs: Counted = (songs.iter().map(|(u, n)| (mark(u), *n)).collect(), Some(5));
+            let songs: Counted = (songs.iter().map(|(u, n)| (mark(u), (*n, 6))).collect(), Some(5));
             for _ in 0..500 {
                 let songs = songs.clone();
                 own.look(lines, move || songs);
@@ -841,8 +916,10 @@ mod tests {
             panic!("it never came")
         };
         wait(&mut own, 1, &[("a", 2)]);
-        own.add("a", true, 1);
-        own.add("b", false, 2);
+        assert_eq!((own.plays("a"), own.plays("b")), (Some((2, Some(6))), Some((0, None))));
+        own.add("a", true, 9, 1);
+        own.add("b", false, 9, 2);
+        assert_eq!(own.plays("a"), Some((3, Some(9))));
         assert_eq!((own.of("a"), own.of("b"), own.lines), (3, 0, Some(3)));
         // Something else wrote to the file: it is read again.
         wait(&mut own, 9, &[("a", 40)]);

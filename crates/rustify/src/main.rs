@@ -18,6 +18,7 @@ mod debug_info;
 mod device_names;
 mod devices;
 mod compare;
+mod dials;
 mod distance;
 mod dj;
 mod ears;
@@ -74,6 +75,7 @@ mod playback;
 mod proxy;
 mod queue;
 mod repeats;
+mod rules;
 mod session;
 mod shows;
 #[cfg(windows)]
@@ -86,6 +88,7 @@ mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+mod stars;
 mod stats;
 mod tables;
 mod themes;

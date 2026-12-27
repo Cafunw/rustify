@@ -43,7 +43,7 @@ pub struct Piece {
     pub speech: bool,
 }
 impl Piece {
-    fn of(t: &Track) -> Self {
+    pub fn of(t: &Track) -> Self {
         Self {
             uri: t.uri.clone(),
             title: t.title.clone(),
@@ -55,7 +55,7 @@ impl Piece {
             ..Default::default()
         }
     }
-    fn track(&self, plays: u64) -> Track {
+    pub fn track(&self, plays: u64) -> Track {
         let source = |url: &String| ImageSource { url: url.clone(), width: None, height: None };
         Track {
             uri: self.uri.clone(),
@@ -247,7 +247,7 @@ impl Meter {
         // It is tried again with the next piece.
         if add().is_some() {
             r.written = r.heard;
-            self.own.add(&r.piece.uri, r.piece.play, self.lines);
+            self.own.add(&r.piece.uri, r.piece.play, r.piece.day, self.lines);
             r.piece.play = false;
             self.lines += 1
         }
@@ -265,7 +265,8 @@ impl Meter {
             for p in pieces(file) {
                 own.1 = Some(own.1.map_or(p.day, |d| d.min(p.day)));
                 if p.play {
-                    *own.0.entry(columns::mark(&p.uri)).or_default() += 1
+                    let song: &mut (u32, i64) = own.0.entry(columns::mark(&p.uri)).or_default();
+                    *song = (song.0 + 1, song.1.max(p.day))
                 }
             }
             own

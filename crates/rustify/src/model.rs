@@ -594,10 +594,12 @@ pub enum PlaylistSort {
     Key,
     /// In how many of the listener's other playlists it is.
     Lists,
+    Stars,
+    Tags,
 }
 impl PlaylistSort {
     pub fn default_desc(self) -> bool {
-        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released | Self::Lists)
+        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released | Self::Lists | Self::Stars | Self::Tags)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -683,6 +685,8 @@ pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
         PlaylistSort::Tempo => tr("BPM"),
         PlaylistSort::Key => tr("Key"),
         PlaylistSort::Lists => tr("Playlists"),
+        PlaylistSort::Stars => tr("Your stars"),
+        PlaylistSort::Tags => tr("Your tags"),
     }
 }
 #[test]
@@ -739,7 +743,7 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
                 };
             }
             // Nobody knows them from the song alone, see [`Desk::song_order`].
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => std::cmp::Ordering::Equal,
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => std::cmp::Ordering::Equal,
         };
         if desc {
             cmp.reverse()
@@ -1191,6 +1195,7 @@ pub struct View {
     pub local_filter: String,
     pub meter: stats::Meter,
     pub facts: columns::Facts,
+    pub stars: stars::Stars,
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,

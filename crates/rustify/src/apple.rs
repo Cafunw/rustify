@@ -4017,7 +4017,7 @@ impl Desk {
         self.mood_chips(ui);
         let sort = self.playlist_sort_for(&l.uri, true);
         let sorted = match sort.key {
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => Rc::new(self.song_order(&l.tracks, sort)),
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => Rc::new(self.song_order(&l.tracks, sort)),
             _ => remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort)),
         };
         let order = self.in_mood(&l.tracks, sorted.to_vec());

@@ -14,6 +14,7 @@ pub struct Sheet {
 pub enum What {
     Versions(versions::Versions),
     Clean(clean::Clean),
+    Stars(stars::Open),
 }
 impl What {
     /// What stands above it: a title, what it is about, and how tall the window is.
@@ -21,6 +22,7 @@ impl What {
         match self {
             What::Versions(v) => v.head(deep),
             What::Clean(c) => c.head(),
+            What::Stars(o) => o.head(),
         }
     }
 }
@@ -91,6 +93,9 @@ impl Desk {
         }
         .clamp(0., 1.);
         if s.closing.is_some() && t <= 0.001 {
+            if let What::Stars(o) = s.what {
+                self.stars_left(ctx, o)
+            }
             return;
         }
         if t < 1. {
@@ -163,6 +168,10 @@ impl Desk {
         match &mut s.what {
             What::Versions(v) => self.versions(ui, v, &mut s.deep, inner),
             What::Clean(c) => self.clean(ui, c),
+            What::Stars(o) => {
+                self.stars_sheet(ui, o);
+                false
+            }
         }
     }
 }
