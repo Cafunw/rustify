@@ -2008,6 +2008,9 @@ async fn apple_stage_menu() {
     }
     w.click("Exclude from your taste profile");
     w.wait().await;
+    // The list that the first menu asked for fails only now.
+    w.desk().jobs.send(Event::Ignored(None));
+    w.wait().await;
     w.click("More options");
     w.wait().await;
     assert!(w.node("Include in your taste profile").is_some(), "it is not remembered");
@@ -7022,6 +7025,10 @@ async fn apple_person() {
     assert!(!w.desk().v.people["loop"].blocked);
     // Known as hidden and blocked.
     w.desk().v.people.insert("loop".into(), Person { hidden: Some(true), blocked: true, known: true });
+    // What was asked when the page was opened is answered only now, or failed.
+    w.desk().jobs.send(Event::Person("loop".into(), Person { hidden: Some(false), blocked: false, known: true }));
+    w.desk().jobs.send(Event::Person("loop".into(), Person::default()));
+    w.wait().await;
     w.click("More options");
     w.wait().await;
     menu_order(&w, "a blocked listener", &["Follow", "Show their activity", "Unblock", "Report", "Copy link to profile"]);

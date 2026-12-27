@@ -1156,8 +1156,9 @@ pub struct View {
     pub membership: HashMap<String, bool>,
     /// What Spotify says of the listeners whose pages were open, by their names there.
     pub people: HashMap<String, Person>,
-    /// Songs that recommendations are not made from. `None` until a menu asked for them.
-    pub ignored: Option<HashSet<String>>,
+    /// Songs that recommendations are not made from, and whether a menu asked for them.
+    pub ignored: HashSet<String>,
+    pub ignored_asked: bool,
     pub moods: Moods,
     pub revision: u64,
     pub radio_seq: u64,
