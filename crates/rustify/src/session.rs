@@ -735,6 +735,7 @@ impl Desk {
         let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
         self.v.menu = None;
         self.v.cover_view = None;
+        self.v.reel = None;
         self.v.visual.open = false;
         self.v.selecting = false;
         self.v.selected_tracks.clear();
@@ -2049,6 +2050,8 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(diary::BACK) => self.take_history_back(),
+            Some(diary::SHOW) => self.v.diary.show(),
             Some(make_room::UNDO) => self.room_again(),
             Some(coming::OPEN) => self.open_told(),
             Some(scrobble::BACK) => self.signed_in_again(),
@@ -2451,6 +2454,7 @@ impl Desk {
                 }
                 Event::Translation(news) => self.translation_news(ctx, news),
                 Event::Once(news) => self.past_news(ctx, news),
+                Event::Past(news) => self.diary_news(ctx, news),
                 Event::Taste(news) => self.taste_news(ctx, news),
                 Event::Wave(news) => self.wave_news(ctx, news),
                 Event::Played(songs) => {
@@ -2467,10 +2471,14 @@ impl Desk {
                         ctx.request_repaint()
                     }
                 }
+                Event::Origins(news) => self.origins_news(ctx, news),
                 Event::Credits(uri, result) => {
                     if self.v.side_credits.0 == uri {
                         self.v.side_credits.1 = result.as_ref().ok().cloned();
                         ctx.request_repaint()
+                    }
+                    if let Ok(data) = &result {
+                        self.origins_credits(&uri, data)
                     }
                     if let Some(m) = self.v.credits.as_mut().filter(|m| m.track.uri == uri) {
                         match result {

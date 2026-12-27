@@ -98,6 +98,8 @@ impl Desk {
         } else if ctx.close_popups() {
         } else if self.v.menu.is_none() && self.v.feed.is_some() {
             self.close_feed(ctx.time)
+        } else if self.close_reel(ctx.time) {
+            ctx.set_focus(None)
         } else if self.v.menu.is_none() && self.v.visual.open {
             self.close_visual(ctx)
         } else if self.v.search_history_open || self.v.suggest_open {
@@ -174,6 +176,9 @@ impl Desk {
             || self.v.feed.is_some()
         {
             return;
+        }
+        if self.v.reel.is_some() {
+            return self.reel_keys(ctx);
         }
         if self.v.visual.open {
             return self.visual_keys(ctx);
@@ -633,6 +638,7 @@ impl Desk {
         self.dj_panel(ctx);
         ctx.set_negative(light);
         self.visual(ctx);
+        self.reel(ctx);
         // Its menus open above it.
         self.feed_window(ctx);
         self.menu(ctx);

@@ -922,6 +922,8 @@ pub struct Extras {
     pub wave_bar: bool,
     /// Home has no shelves with what was played in earlier years, and with birthdays of albums.
     pub no_past: bool,
+    /// What the listener wants to reach in a year.
+    pub goals: crate::goals::Goals,
     /// Filters that were kept.
     #[serde(default, deserialize_with = "rules::known")]
     pub filters: Vec<focus::Saved>,
@@ -1331,6 +1333,8 @@ pub struct View {
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
+    pub own: habits::Own,
+    pub diary: diary::Diary,
     pub once: once::Once,
     pub taste: taste::Taste,
     pub wave: wave_bar::Wave,
@@ -1391,6 +1395,10 @@ pub struct View {
     pub sleep: Option<SleepTimer>,
     pub credits: Option<credits::Modal>,
     pub cover_view: Option<cover_view::CoverView>,
+    /// The relatives of songs that were asked for, and where their encyclopedia has them.
+    pub origins: HashMap<String, origins::Known>,
+    /// The recap that runs.
+    pub reel: Option<reel::Reel>,
     pub logout: bool,
     pub proxy: proxy::Form,
     /// The proxy changed, so the session has to be built again.
