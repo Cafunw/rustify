@@ -353,13 +353,13 @@ impl Desk {
         out
     }
 
-    /// The end of the bar `line` that can be pulled, and the arcs over it. Returns how much of the time behind it is to be seen meanwhile.
-    pub fn stretch_bar(&mut self, ui: &mut Ui, line: Rect) -> f32 {
+    /// The end of the bar that can be pulled, at `end`, and the arcs over it. `line` is where its times are. Returns how much of the time behind it is to be seen meanwhile.
+    pub fn stretch_bar(&mut self, ui: &mut Ui, line: Rect, end: f32) -> f32 {
         if !self.can_stretch() {
             return 1.;
         }
         let (skin, time, id) = (css::skin(), ui.ctx.time, ui.make_id("stretch"));
-        let end = vec2(line.right(), line.center().y);
+        let end = vec2(end, line.center().y);
         self.arcs(ui, id, line);
         let near = Rect { min: end - vec2(54., 15.), max: end + vec2(20., 15.) };
         let grip = Rect { min: end - vec2(5., 13.), max: end + vec2(13., 13.) };
@@ -442,7 +442,7 @@ impl Desk {
         let close = held || r.hovered || r.focused || pointer.is_some_and(|p| near.contains(p)) && !ui.ctx.input.down;
         let cannot = self.v.stretch.pull.as_ref().filter(|p| p.by.abs() > 12. && now.is_none()).and_then(|p| self.never(p.by > 0.));
         let shows = ui.ctx.animate_bool(id.with("near"), close, Tuning::SNAP).clamp(0., 1.);
-        draw_end(ui, id, line, out, [shows, swing], skin);
+        draw_end(ui, id, end, line.height().min(5.), out, [shows, swing], skin);
         if let Some(to) = said {
             let text = match to {
                 None => format_ms(self.audio.duration_ms),
@@ -581,9 +581,8 @@ fn thread(p: &mut Painter, line: Rect, ends: [f32; 2], grown: f32, wide: f32, co
 
 /// The end of the bar where it is pulled `out` points away from its place. At rest it `shows` near the pointer, and
 /// it fades with how far it still swings.
-fn draw_end(ui: &mut Ui, id: Id, line: Rect, out: f32, [shows, swing]: [f32; 2], skin: Skin) {
-    let (y, end) = (line.center().y, line.right());
-    let wide = line.height();
+fn draw_end(ui: &mut Ui, id: Id, end: Vec2, wide: f32, out: f32, [shows, swing]: [f32; 2], skin: Skin) {
+    let (end, y) = (end.x, end.y);
     let far = out.abs();
     let tip = end + out;
     let white = always_white(ui.ctx);

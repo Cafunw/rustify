@@ -96,7 +96,7 @@ async fn kinds_of_songs_are_passed_over() {
         assert_eq!(titles(&mut w)[..3], [3, 4, 6].map(|n| songs[n].title.clone()), "{tag}");
         // One more is liked while they play.
         w.desk().likes.insert(songs[4].uri.clone());
-        w.frames(4);
+        w.wait().await;
         assert_eq!(titles(&mut w)[..2], [3, 6].map(|n| songs[n].title.clone()), "{tag}");
         w.go(list("m_kitchen")).await;
         let own = retitled(&mut w, "m_kitchen", |n, t| (n == 2).then(|| format!("{} (Live)", t.title)));
@@ -107,7 +107,7 @@ async fn kinds_of_songs_are_passed_over() {
         let whole = titles(&mut w).len();
         assert_eq!(whole, own.len() - 1, "{tag}");
         w.desk().extra.skip_own = true;
-        w.frames(4);
+        w.wait().await;
         let live = own[1..].iter().filter(|t| Kinds::of(t).has(Kinds::LIVE)).count();
         assert!(live > 0 && titles(&mut w).len() == own.len() - 1 - live, "{tag}");
     }

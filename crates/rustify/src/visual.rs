@@ -780,7 +780,7 @@ impl Desk {
         let past = (duration as f32 * now) as u64;
         text(ui, sub(a, 0., 76., 44., 16.), &format_ms(past), 11., Weight::Medium, Color::white(0.72));
         let line = sub(a, 46., 76., a.width() - 92., 16.);
-        let seen = self.stretch_bar(ui, Rect::from_center_size(line.center(), vec2(line.width(), 5.)));
+        let seen = self.stretch_bar(ui, Rect::from_center_size(line.center(), vec2(line.width(), lerp(5., 10., self.v.wave.shown()))), line.right());
         let left = self.left_label(past);
         right(ui, sub(a, a.width() - 44., 76., 44., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, Color::white(0.72 * seen))
     }

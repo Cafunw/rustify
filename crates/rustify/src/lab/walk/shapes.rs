@@ -118,11 +118,8 @@ async fn lyrics_and_new_songs_on_the_picture() {
         // The next song tells its name.
         let before = w.desk().audio.now_playing.clone().expect("a song").uri;
         w.key(Key::Right, true, false);
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(15)).await;
-            w.frames(1)
-        }
-        assert_ne!(w.desk().audio.now_playing.clone().expect("a song").uri, before, "{tag}");
+        // It may wait for the next bar of this one.
+        until(&mut w, "the next song", |d| d.audio.now_playing.as_ref().is_some_and(|t| t.uri != before)).await;
         w.frames(110);
         w.save(&shot("c-next"));
         // They change by themselves once that is chosen.
@@ -417,6 +414,22 @@ async fn a_song_is_pulled_longer() {
         w.save(&shot("b-shorter"));
         let total = w.desk().audio.longer.as_ref().unwrap().total_ms(80_000).unwrap();
         assert!(total < 72_000, "{tag}: {total}");
+        // The wave of the song can be there instead of the line.
+        w.desk().extra.wave_bar = true;
+        until(&mut w, "the wave", |d| d.v.wave.shown() == 1.).await;
+        w.right_press(end_of_bar(&w));
+        w.frames(40);
+        w.click("5 minutes");
+        until(&mut w, "five minutes", |d| d.audio.longer.as_ref().is_some_and(|l| l.total_ms(80_000).is_some_and(|ms| ms.abs_diff(300_000) < 20_000))).await;
+        w.at(vec2(end.x - 60., end.y - 8.));
+        w.wait().await;
+        w.save(&shot("h-wave"));
+        pull_end(&mut w, far);
+        w.frames(20);
+        w.save(&shot("i-wave-pulled"));
+        w.tap(Key::Escape);
+        w.events(&[E::PointerUp]);
+        w.desk().extra.wave_bar = false;
         // Nothing is painted for its own sake while nothing plays.
         w.at(vec2(300., 300.));
         w.wait().await;
