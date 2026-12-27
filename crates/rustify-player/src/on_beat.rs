@@ -1,5 +1,6 @@
 //! A song that somebody asks for while another one plays waits for the next bar of that one, and comes in on it. A
 //! short blend if the tempo of the two fits, and otherwise a cut with the echo of the last beat.
+use super::past::Whole;
 use super::*;
 use rustify_core::mix::{matched, Grid};
 
@@ -39,6 +40,13 @@ struct Turn {
     from_ms: u64,
     at_ms: u64,
     load: Option<Arc<Load>>,
+    /// The queue once it is there. Until then the one that is shown stays the one to work with.
+    to: Whole,
+}
+/// How everything was when a song was asked for.
+pub(super) struct Before {
+    state: PlayerState,
+    queue: Whole,
 }
 
 /// The first bar that begins soon after `pos` and not after `until`, or else the first beat.
@@ -100,9 +108,12 @@ impl Engine {
     fn beats_of(&self, uri: &str) -> Option<&Arc<Grid>> {
         self.on_beat.grids.iter().find(|(u, g)| u == uri && !g.beats.is_empty()).map(|(_, g)| g)
     }
-    /// Has the song in `pending` wait for the next bar, while everything looks as `before`. `false` when it has to
+    pub(super) fn before(&self) -> Before {
+        Before { state: self.state.clone(), queue: self.queue.whole() }
+    }
+    /// Has the song in `pending` wait for the next bar, while everything is as `before`. `false` when it has to
     /// come at once: in a pause, without beats, or for somebody who skips on and on.
-    pub(super) fn wait_for_bar(&mut self, before: PlayerState) -> bool {
+    pub(super) fn wait_for_bar(&mut self, before: Before) -> bool {
         let skims = self.on_beat.asked.replace(Instant::now()).is_some_and(|at| at.elapsed() < SKIMS);
         let (Some(track), Some(now), Some(player)) = (&self.pending, &self.state.now_playing, &self.player) else { return false };
         if skims || !self.state.is_playing() || self.state.mixing || self.state.ab_repeat != AbRepeat::Off || self.pending_seek.is_some()
@@ -123,8 +134,9 @@ impl Engine {
         let since = Instant::now();
         let joining = Joining { track: Arc::new(track.clone()), since, until: since + Duration::from_millis(at - pos) };
         self.coming = Some(ComingSong { track: track.clone(), blend, stage: ComingStage::Fetching });
-        self.on_beat.turn = Some(Turn { track, from_ms: pos, at_ms: at, load });
-        self.state = PlayerState { joining: Some(joining), ..before };
+        self.on_beat.turn = Some(Turn { track, from_ms: pos, at_ms: at, load, to: self.queue.whole() });
+        self.queue.go_to(before.queue);
+        self.state = PlayerState { joining: Some(joining), ..before.state };
         self.publish();
         true
     }
@@ -136,22 +148,71 @@ impl Engine {
     pub(super) fn joins(&self) -> bool {
         self.on_beat.turn.is_some()
     }
+    /// Whether it is of another list than the one that plays.
+    pub(super) fn joins_another_list(&self) -> bool {
+        self.on_beat.turn.as_ref().is_some_and(|t| t.to.revision != self.queue.revision)
+    }
     /// Lets go of the song that waits. Another one is on its way, or none.
-    pub(super) fn drop_joining(&mut self) -> Option<Track> {
+    fn drop_joining(&mut self) -> Option<Turn> {
         let turn = self.on_beat.turn.take()?;
         self.state.joining = None;
         self.coming = None;
         if let Some(player) = &self.player {
             player.drop_next();
         }
+        Some(turn)
+    }
+    /// The song that waits has its place now, and what comes is what comes after it.
+    fn take_turn(&mut self) -> Option<Track> {
+        let turn = self.drop_joining()?;
+        self.queue.go_to(turn.to);
+        self.sync_queue_state();
         Some(turn.track)
     }
     /// The song that waits comes now. `false` when there is none.
     pub(super) fn join_at_once(&mut self) -> bool {
-        let Some(track) = self.drop_joining() else { return false };
+        let Some(track) = self.take_turn() else { return false };
         self.pending = Some(track);
         self.pending_auto = false;
         self.pending_seek = None;
+        true
+    }
+    /// The same for a change of the list that is shown. Where its rows are then, unless they are gone.
+    fn join_with_rows(&mut self) -> impl Fn(usize) -> Option<usize> {
+        let old = if self.joins_another_list() { Default::default() } else { self.state.upcoming.clone() };
+        self.join_at_once();
+        let new = self.state.upcoming.clone();
+        move |n| {
+            let uri = &old.get(n)?.track.uri;
+            let same = new.iter().enumerate().filter(|(_, u)| u.track.uri == *uri);
+            same.map(|(i, _)| i).min_by_key(|i| (i + 1).abs_diff(n))
+        }
+    }
+    /// Changes what comes with the song that waits, and leaves what is shown until then.
+    fn change_waiting(&mut self, change: impl FnOnce(&mut QueueModel)) {
+        let Some(mut turn) = self.on_beat.turn.take() else { return };
+        let shown = self.queue.whole();
+        self.queue.go_to(turn.to);
+        change(&mut self.queue);
+        turn.to = self.queue.whole();
+        self.queue.go_to(shown);
+        self.on_beat.turn = Some(turn)
+    }
+    /// Nobody waits any more, and nothing was asked for.
+    pub(super) fn call_off(&mut self) {
+        if self.joins_another_list() {
+            self.keep_nothing()
+        }
+        if self.drop_joining().is_some() {
+            self.publish()
+        }
+    }
+    /// The output has left before the bar. The song that waited is the one to go on with on the next one.
+    pub(super) fn begin_unheard(&mut self) -> bool {
+        let Some(track) = self.take_turn() else { return false };
+        self.pending_seek = None;
+        self.begin_track(track);
+        (self.state.playing, self.state.audio_loading) = (true, false);
         self.sync_queue_state();
         true
     }
@@ -163,7 +224,7 @@ impl Engine {
         }
         match command {
             PlayerCommand::Next if self.on_beat.asked.is_some_and(|at| at.elapsed() < TWICE) => {
-                self.drop_joining();
+                self.take_turn();
                 return Some(command);
             }
             PlayerCommand::Next | PlayerCommand::ReloadAudio => {
@@ -179,20 +240,15 @@ impl Engine {
                 self.pending_seek = Some(ms)
             }
             // It has just begun.
-            PlayerCommand::Previous if self.player.as_ref().is_some_and(|p| !p.drop_next()) => return Some(command),
-            PlayerCommand::Previous => {
-                // The song that plays is the one before it, unless it is of another list.
-                let track = self.drop_joining();
-                let back = self.queue.previous_track();
-                let stays = back.as_ref().zip(self.state.now_playing.as_ref()).is_some_and(|(a, b)| a.uri == b.uri);
-                self.sync_queue_state();
-                if !stays {
-                    self.pending = back.or(track);
-                    self.pending_auto = false;
-                    self.pending_seek = None
+            PlayerCommand::Previous if self.player.as_ref().is_some_and(|p| !p.drop_next()) => {
+                self.join_at_once();
+                if let Some(back) = self.queue.previous_track() {
+                    self.pending = Some(back);
+                    self.sync_queue_state()
                 }
-                self.publish()
             }
+            PlayerCommand::Previous => self.call_off(),
+            PlayerCommand::BringBack { id, .. } if self.joins_another_list() && self.was_kept_last(id) => self.call_off(),
             PlayerCommand::SetOutput(_) => {
                 self.join_at_once();
                 if let Some(player) = self.player.take() {
@@ -201,9 +257,33 @@ impl Engine {
                 self.apply_meta_command(command);
             }
             PlayerCommand::SetPaused(false) | PlayerCommand::SetAbRepeat { .. } => (),
-            PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayUpcoming(_)
-            | PlayerCommand::Transfer { .. } | PlayerCommand::Restore { .. } | PlayerCommand::BringBack { .. } | PlayerCommand::Stop => {
+            PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) => {
                 self.drop_joining();
+                return Some(command);
+            }
+            PlayerCommand::PlayUpcoming(_) | PlayerCommand::Transfer { .. } | PlayerCommand::Restore { .. }
+            | PlayerCommand::BringBack { .. } | PlayerCommand::Stop => {
+                self.call_off();
+                return Some(command);
+            }
+            // Those are rows of the list without the skip.
+            PlayerCommand::MoveUpcoming { from, to } => {
+                let row = self.join_with_rows();
+                return row(from).map(|from| PlayerCommand::MoveUpcoming { from, to: row(to).unwrap_or(0) });
+            }
+            PlayerCommand::InsertUpcoming { at, tracks } => {
+                let last = at.min(self.state.upcoming.len()).checked_sub(1);
+                let row = self.join_with_rows();
+                return Some(PlayerCommand::InsertUpcoming { at: last.and_then(row).map_or(0, |n| n + 1), tracks });
+            }
+            // Some lists have an order of their own, and are started together with that.
+            PlayerCommand::SetShuffle(on) if self.joins_another_list() => self.change_waiting(|queue| queue.set_shuffle(on)),
+            // What comes after the song that waits is meant.
+            PlayerCommand::AddToQueue(_) | PlayerCommand::PlayNext(_) | PlayerCommand::PlayAfter(_) | PlayerCommand::ClearQueue { .. }
+            | PlayerCommand::UndoClear | PlayerCommand::ToggleShuffle | PlayerCommand::SetShuffle(_) | PlayerCommand::CycleRepeat
+            | PlayerCommand::SetRepeat(_) | PlayerCommand::SetAutoplay(_) | PlayerCommand::SetFreshness { anew: true, .. }
+            | PlayerCommand::SetRules(_) | PlayerCommand::AppendDj { .. } => {
+                self.join_at_once();
                 return Some(command);
             }
             other => return Some(other),
@@ -217,10 +297,13 @@ impl Engine {
             self.join_at_once();
             return;
         };
+        if player.is_lost() {
+            return;
+        }
         let ready = matches!(coming.stage, ComingStage::Ready(..));
         let (mut at, uri) = (turn.at_ms, turn.track.uri.clone());
         let Some(now) = self.state.now_playing.as_ref().map(|t| t.uri.clone()) else { return };
-        if matches!(coming.stage, ComingStage::Failed) || player.is_finished() || player.is_lost() {
+        if matches!(coming.stage, ComingStage::Failed) || player.is_finished() {
             self.join_at_once();
             return;
         }
@@ -256,6 +339,7 @@ impl Engine {
     /// The song that waited is the one that is heard now. `false` when none did.
     pub(super) fn joined(&mut self) -> bool {
         let Some(turn) = self.on_beat.turn.take() else { return false };
+        self.queue.go_to(turn.to);
         self.state.joining = None;
         self.transfer_sync = None;
         self.keep_again();
@@ -353,6 +437,128 @@ mod tests {
         std::thread::sleep(Duration::from_millis(600));
         player.send(PlayerCommand::Previous);
         until(&player, "to be back", |s| title(s) == "b" && s.playing);
+    }
+
+    /// Waits for the next beat of the song that plays, which is almost a second away, with what `ask` asks for.
+    fn waiting(player: &Player, song: &Track, ask: PlayerCommand) -> Arc<PlayerState> {
+        let far = Arc::new(Grid { beats: vec![(0, true), (2_600, true)], wave: Vec::new() });
+        player.send(PlayerCommand::SetGrids(vec![(song.uri.clone(), far)]));
+        until(player, "the music", |s| s.playing && title(s) == song.title && s.position_ms > 1_650);
+        player.send(ask);
+        until(player, "the wait", |s| s.joining.is_some())
+    }
+    fn coming(s: &PlayerState) -> String {
+        s.upcoming.iter().map(|u| u.track.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_row_is_the_one_that_is_shown_while_a_song_waits() {
+        let other = |tracks: &[Track]| PlayerCommand::PlayContext { label: "Other".into(), uri: "spotify:playlist:o".into(), tracks: tracks[2..].to_vec(), start: 0 };
+        let row = PlayerCommand::PlayUpcoming;
+        let moved = |from, to| PlayerCommand::MoveUpcoming { from, to };
+        let put = |at, t: &Track| PlayerCommand::InsertUpcoming { at, tracks: vec![t.clone()] };
+        for n in 0..8 {
+            let (player, t) = play(0);
+            let s = waiting(&player, &t[0], if n < 6 { PlayerCommand::Next } else { other(&t) });
+            assert_eq!((title(&s), coming(&s).as_str(), s.context_index), ("a", "bcd", 0));
+            let (command, song, then) = match n {
+                0 => (row(1), "c", "d"),
+                1 => (row(2), "d", ""),
+                2 => (moved(2, 1), "b", "dc"),
+                // It cannot wait behind another one any more.
+                3 => (moved(0, 2), "b", "cd"),
+                4 => (put(2, &t[0]), "b", "cad"),
+                5 => (PlayerCommand::AddToQueue(t[0].clone()), "b", "acd"),
+                6 => (row(0), "b", "cd"),
+                _ => (put(2, &t[0]), "c", "ad"),
+            };
+            player.send(command);
+            if n == 3 {
+                // Nothing is moved, and the song comes at once.
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let s = until(&player, "the song", |s| title(s) == song && !s.audio_loading && coming(s) == then);
+            assert!(s.is_playing() && s.joining.is_none(), "{n}");
+            assert_eq!(s.context_uri == "spotify:playlist:o", n == 7, "{n}");
+        }
+    }
+
+    #[test]
+    fn a_skip_that_is_called_off_leaves_everything_as_it_was() {
+        let (player, t) = play(0);
+        // One that the listener had put into the queue.
+        player.play_next(t[3].clone());
+        let s = waiting(&player, &t[0], PlayerCommand::Next);
+        assert_eq!(s.joining.as_ref().unwrap().track.title, "d");
+        player.previous();
+        let stays = until(&player, "to go on", |s| s.joining.is_none());
+        assert_eq!((title(&stays), coming(&stays).as_str(), stays.playback_generation), ("a", "dbcd", s.playback_generation));
+        assert!(stays.jumped.is_none() && stays.is_playing());
+        // It plays now, and the song before it is not the one to go on with.
+        player.next();
+        until(&player, "that song", |s| title(s) == "d" && s.playing);
+        let s = waiting(&player, &t[3], PlayerCommand::Next);
+        player.previous();
+        let stays = until(&player, "to go on once more", |s| s.joining.is_none());
+        assert_eq!((title(&stays), coming(&stays).as_str(), stays.playback_generation), ("d", "bcd", s.playback_generation));
+        // It is still the one that the list came to a halt for.
+        until(&player, "what comes after it", |s| title(s) == "b" && s.playing);
+    }
+
+    #[test]
+    fn another_list_that_is_called_off_leaves_nothing_behind() {
+        let (player, t) = play(0);
+        let list = |n: usize| PlayerCommand::PlayContext { label: format!("{n}"), uri: format!("spotify:playlist:{n}"), tracks: t[n..].to_vec(), start: 0 };
+        let s = waiting(&player, &t[0], list(2));
+        let id = s.past[0].id;
+        player.send(PlayerCommand::BringBack { id, undo: true });
+        let stays = until(&player, "to go on", |s| s.joining.is_none());
+        assert_eq!((title(&stays), coming(&stays).as_str(), stays.playback_generation), ("a", "bcd", s.playback_generation));
+        assert!(stays.past.is_empty() && stays.context_uri == s.context_uri && stays.position_ms > 1_650);
+
+        // A list that is started together with its order still waits for the bar.
+        let (player, t) = play(0);
+        player.set_shuffle(true);
+        waiting(&player, &t[0], list(1));
+        player.set_shuffle(false);
+        std::thread::sleep(Duration::from_millis(60));
+        let s = player.snapshot();
+        assert!(s.joining.is_some() && s.shuffle);
+        let s = until(&player, "the list", |s| title(s) == "b" && s.playing);
+        assert_eq!((coming(&s).as_str(), s.shuffle), ("cd", false));
+
+        // Another one instead of the one that waits: the queue that is left is the one that was heard.
+        let (player, t) = play(0);
+        player.play_next(t[3].clone());
+        waiting(&player, &t[0], PlayerCommand::Next);
+        player.send(list(1));
+        let s = until(&player, "the list", |s| title(s) == "b" && s.playing && s.context_uri == "spotify:playlist:1");
+        assert_eq!(s.past.len(), 1);
+        assert_eq!((s.past[0].song.title.as_str(), s.past[0].left), ("a", 4));
+        player.send(PlayerCommand::BringBack { id: s.past[0].id, undo: true });
+        let back = until(&player, "the queue", |s| title(s) == "a" && s.playing);
+        assert_eq!(coming(&back), "dbcd", "nothing is passed over");
+    }
+
+    #[test]
+    fn a_song_does_not_come_out_of_the_loudspeakers_instead() {
+        use rustify_audio::outputs::pretend;
+        let (player, t) = play(0);
+        pretend::plug("Buds", false);
+        player.send(PlayerCommand::SetOutput(Some("Buds".into())));
+        std::thread::sleep(Duration::from_millis(50));
+        waiting(&player, &t[0], PlayerCommand::Next);
+        pretend::unplug("Buds");
+        let s = until(&player, "silence", |s| {
+            assert!(!(title(s) == "b" && s.playing), "it plays on something else");
+            s.gone.is_some()
+        });
+        let gone = s.gone.as_ref().unwrap();
+        assert_eq!((gone.name.as_str(), gone.position_ms, title(&s), s.context_index, s.paused), ("Buds", 0, "b", 1, true));
+        assert!(s.joining.is_none());
+        pretend::plug("Buds", false);
+        until(&player, "the music", |s| title(s) == "b" && s.playing);
+        pretend::unplug("Buds")
     }
 
     #[test]

@@ -1509,6 +1509,10 @@ impl Desk {
                     if self.audio.is_playing() {
                         self.pause_active();
                     }
+                    if self.local.gone.is_some() {
+                        // The headphones that come back are not to wake anybody.
+                        self.player.send(PlayerCommand::SetPaused(true))
+                    }
                     ended = true;
                 } else {
                     self.v.sleep = Some(SleepTimer::Minutes { until, minutes });

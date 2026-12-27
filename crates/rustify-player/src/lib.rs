@@ -1853,7 +1853,7 @@ impl Engine {
 
     /// Forgets the coming song once the output that was to play it is gone.
     fn end_blend(&mut self) {
-        self.drop_joining();
+        self.call_off();
         self.coming = None;
         self.bypassed_from = None;
         self.state.mixing_from = None;
@@ -2211,6 +2211,12 @@ impl Engine {
                 return;
             }
         };
+        if self.left_while_loading(&player) {
+            drop(player);
+            let at = *self.pending_seek.get_or_insert(0);
+            self.wait_for_output(at);
+            return;
+        }
         let paused = std::mem::take(&mut self.pending_paused);
         if paused {
             player.pause();
@@ -2272,6 +2278,7 @@ impl Engine {
 
     fn begin_track(&mut self, track: Track) -> Track {
         self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
+        self.song_asked();
         self.keep_again();
         self.state.ab_repeat_available = false;
         self.state.ab_repeat.clear();
@@ -2909,7 +2916,7 @@ impl Engine {
                         }
                     }
                     PlayerCommand::Next => {
-                        let before = self.state.clone();
+                        let before = self.before();
                         if let Some(t) = self.queue.next_track(false) {
                             self.sync_queue_state();
                             self.pending = Some(t);
@@ -2958,7 +2965,7 @@ impl Engine {
                     }
                     other => {
                         let asked = matches!(&other, PlayerCommand::PlayContext { .. } | PlayerCommand::PlayTrack(_) | PlayerCommand::PlayUpcoming(_));
-                        let before = asked.then(|| self.state.clone());
+                        let before = asked.then(|| self.before());
                         let changes_track = self.apply_meta_command(other);
                         if changes_track && before.is_some_and(|before| self.wait_for_bar(before)) {
                             continue;
@@ -2979,8 +2986,11 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
             }
-            self.absorb_autoplay();
-            self.maybe_prefetch_autoplay();
+            // The queue and the song that is heard may not belong together until the next one is there.
+            if !self.joins() {
+                self.absorb_autoplay();
+                self.maybe_prefetch_autoplay();
+            }
             let Some(player) = self.player.as_ref() else {
                 return;
             };
@@ -3005,6 +3015,7 @@ impl Engine {
             };
             // Open the output again at the same place: now, or on the next press of play.
             if player.is_lost() || moved {
+                let pos = if self.begin_unheard() { 0 } else { pos };
                 self.reopen_output(pos);
                 return;
             }

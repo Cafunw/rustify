@@ -49,7 +49,7 @@ pub struct Jump {
 }
 
 /// All that makes up a queue. What the listener has set for every one is not part of it.
-struct Queue {
+pub(super) struct Queue {
     tracks: Arc<Vec<Track>>,
     label: String,
     uri: String,
@@ -65,11 +65,20 @@ struct Queue {
     similar_next: usize,
     similar_now: Option<usize>,
 }
+/// The same with what an earlier queue does not get back, to go to it as if nothing had been in between.
+pub(super) struct Whole {
+    queue: Queue,
+    pub(super) revision: u64,
+    dj: Option<(bool, RepeatMode, bool)>,
+    cleared: Option<(bool, Vec<Track>)>,
+}
 #[derive(Default)]
 pub(super) struct Kept {
     all: Vec<(Arc<Past>, Queue)>,
     /// Since when the queue is there that plays now.
     since: Option<Instant>,
+    /// What that was before the last queue was left, and the number that this one got.
+    last: Option<(Option<Instant>, Option<u64>)>,
     /// Where the last jumps began, and when the last one was.
     jump: Option<(u64, Instant)>,
     jumps: u64,
@@ -114,7 +123,16 @@ impl QueueModel {
         self.autoplay_tracks = q.similar;
         self.autoplay_next = q.similar_next;
         self.autoplay_current = q.similar_now;
+        self.left_out = self.rules.leave_of(&self.context_uri, &self.context_tracks);
         self.cleared = None
+    }
+    pub(super) fn whole(&self) -> Whole {
+        Whole { queue: self.kept(), revision: self.revision, dj: self.before_dj, cleared: self.cleared.clone() }
+    }
+    pub(super) fn go_to(&mut self, q: Whole) {
+        self.bring_back(q.queue);
+        self.auto_advance |= q.dj.is_some();
+        (self.before_dj, self.revision, self.cleared) = (q.dj, q.revision, q.cleared)
     }
 }
 
@@ -125,7 +143,7 @@ impl Engine {
             PlayerCommand::PlayContext { uri, tracks, .. } if !tracks.is_empty() => self.keep_queue(uri, false),
             PlayerCommand::PlayTrack(_) => self.keep_queue("", false),
             PlayerCommand::SeekMs(ms) => self.keep_jump(*ms),
-            PlayerCommand::Previous if self.place_now() > 3000 && self.player.is_some() => self.keep_jump(0),
+            PlayerCommand::Previous if self.place_now() > 3000 && self.player.is_some() && !self.joins() => self.keep_jump(0),
             _ => (),
         }
     }
@@ -133,8 +151,13 @@ impl Engine {
         self.player.as_ref().map_or(self.pending_seek.unwrap_or(self.state.position_ms), |p| p.position_ms())
     }
     fn keep_queue(&mut self, next: &str, undone: bool) {
+        // What waits for its bar is not heard any more, and it is still the one before that is left.
+        if self.joins_another_list() {
+            self.keep_nothing()
+        }
         self.past.jump = None;
         self.state.jumped = None;
+        self.past.last = Some((self.past.since, None));
         let tried = self.past.since.replace(Instant::now()).is_some_and(|at| at.elapsed() < TRIED);
         // The DJ goes on by itself, and nothing can be put back into it.
         let Some(song) = self.state.now_playing.clone().filter(|t| t.narration.is_none() && self.queue.before_dj.is_none()) else { return };
@@ -183,12 +206,30 @@ impl Engine {
             at: Instant::now(),
         };
         self.state.past_serial += 1;
+        // Another song of the same list leads nowhere else, and many of them would leave no room for the others.
+        let step = |p: &Past| !p.other && !p.own && !p.undone;
+        if step(&past) && self.past.all.first().is_some_and(|(old, _)| step(old) && old.uri == past.uri) {
+            self.past.all.remove(0);
+        }
+        self.past.last = Some((self.past.last.and_then(|l| l.0), Some(past.id)));
         self.past.all.insert(0, (Arc::new(past), self.queue.kept()));
         self.past.all.truncate(KEPT);
         while self.past.all.len() > 1 && self.past.songs() > SONGS {
             self.past.all.pop();
         }
         self.tell_past()
+    }
+    /// Forgets the queue that was left last, because it is still there.
+    pub(super) fn keep_nothing(&mut self) {
+        let Some((since, id)) = self.past.last.take() else { return };
+        self.past.since = since;
+        if id.is_some() {
+            self.past.all.retain(|p| Some(p.0.id) != id);
+            self.tell_past()
+        }
+    }
+    pub(super) fn was_kept_last(&self, id: u64) -> bool {
+        self.past.last.is_some_and(|l| l.1 == Some(id))
     }
     fn tell_past(&mut self) {
         self.state.past = Arc::new(self.past.all.iter().map(|p| p.0.clone()).collect())
@@ -370,6 +411,28 @@ mod tests {
         }
         assert_eq!(e.state.past.len(), KEPT);
         assert_eq!(e.state.past[0].uri, "list 12");
+    }
+
+    #[test]
+    fn many_songs_of_one_list_leave_room_for_the_queue_before_it() {
+        let (mut e, _tx) = engine();
+        play(&mut e, "long", "abcdefgh", 2);
+        for n in 0..14 {
+            heard(&mut e, 60_000);
+            play(&mut e, "one", "abcdefgh", n % 8)
+        }
+        assert_eq!(past(&e), [("one", false), ("long", false)]);
+        assert_eq!(e.state.past[0].song.title, "e", "the one before the last click");
+        // One with songs of the listener is worth more than a click, and so is the way back to another list.
+        heard(&mut e, 60_000);
+        e.queue.add_to_queue(track("x"));
+        play(&mut e, "one", "abcdefgh", 3);
+        heard(&mut e, 60_000);
+        play(&mut e, "one", "abcdefgh", 4);
+        heard(&mut e, 60_000);
+        play(&mut e, "two", "pq", 0);
+        let kept: Vec<_> = e.state.past.iter().map(|p| (p.uri.as_str(), p.own, p.other)).collect();
+        assert_eq!(kept, [("one", false, true), ("one", false, false), ("one", true, false), ("one", false, false), ("long", false, true)]);
     }
 
     #[test]

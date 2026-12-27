@@ -101,6 +101,44 @@ async fn headphones_leave_and_come_back() {
     css::set_skin(Skin::Glass);
 }
 
+/// Once the card is sent away, or the timer has ended, nobody expects the music any more. The headphones are only there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn headphones_that_come_back_wake_nobody() {
+    for (skin, tag) in skins() {
+        for timer in [false, true] {
+            pretend::plug("Headphones", true);
+            let mut w = Walk::new(NORMAL).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.play("water", 1, 112_000, false).await;
+            w.wait().await;
+            pretend::unplug("Headphones");
+            until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
+            w.wait().await;
+            if timer {
+                w.desk().v.sleep = Some(SleepTimer::Minutes { until: Instant::now(), minutes: 5 });
+                w.wait().await;
+                assert!(w.desk().v.sleep.is_none(), "{tag}")
+            } else {
+                let card = w.find("Play here").unwrap();
+                let far = |n: &&Node| (n.rect.center() - card).length();
+                let cross = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Close").min_by(|a, b| far(a).total_cmp(&far(b))).expect("a cross").rect.center();
+                w.press(cross);
+                w.wait().await;
+                assert!(w.node("Play here").is_none(), "{tag}")
+            }
+            pretend::plug("Headphones", true);
+            tokio::time::sleep(Duration::from_millis(1_600)).await;
+            w.wait().await;
+            assert!(!w.desk().audio.is_on() && w.desk().audio.paused, "{tag}: it begins by itself");
+            // By hand it does.
+            w.desk().toggle();
+            until(&mut w, "the music", |d| d.audio.is_playing()).await
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+
 /// The same card in a small window, over the big player and in a long language, and sent away by hand.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

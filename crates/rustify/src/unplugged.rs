@@ -154,7 +154,9 @@ impl Desk {
             stay = outline(ui, "play-always", b2, always)
         });
         if close {
-            self.v.unplugged.closed = true
+            self.v.unplugged.closed = true;
+            // Without the card nothing tells that the music may begin again by itself.
+            self.player.send(PlayerCommand::SetPaused(true))
         }
         if stay {
             self.set_plays_on(true);
