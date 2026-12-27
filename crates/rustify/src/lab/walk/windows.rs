@@ -206,7 +206,7 @@ async fn lyrics_over_other_windows() {
         // Locked, it lets the pointer through and says how that ends.
         w.side(LYRICS, &[E::PointerMoved(vec2(300., 50.))]);
         w.sides(LYRICS, 20);
-        w.side_click(LYRICS, "Let the pointer through");
+        w.side_click(LYRICS, "Click through the lyrics");
         w.side(LYRICS, &[E::PointerLeft]);
         assert!(w.want(LYRICS).click_through && w.desk().extra.desk_lyrics_locked, "{tag}");
         w.sides(LYRICS, 30);
@@ -214,7 +214,7 @@ async fn lyrics_over_other_windows() {
         w.sides(LYRICS, 60 * 4);
         assert!(w.side_find(LYRICS, "Close").is_none(), "{tag}: nothing to press");
         w.frames(30);
-        w.click("Let the pointer through");
+        w.click("Click through the lyrics");
         w.wait().await;
         assert!(!w.want(LYRICS).click_through, "{tag}: unlocked in the settings");
 

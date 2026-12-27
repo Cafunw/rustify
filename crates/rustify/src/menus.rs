@@ -636,8 +636,7 @@ impl Desk {
             self.open_dj();
             return;
         }
-        if matches!(menu, Menu::Short(..)) && self.v.ignored.is_none() {
-            self.v.ignored = Some(HashSet::new());
+        if matches!(menu, Menu::Short(..)) && !std::mem::replace(&mut self.v.ignored_asked, true) {
             self.jobs.ignored()
         }
         self.popup_from(ctx, menu, None)
@@ -844,7 +843,7 @@ impl Desk {
         let mut list = Vec::new();
         let n = self.copied();
         if n > 0 && (own || uri == LIKED) {
-            let label = if n == 1 { tr("Paste song").to_owned() } else { tf("Paste {count} songs", &[("count", &n.to_string())]) };
+            let label = if n == 1 { tr("Paste song").to_owned() } else { i18n::tn("Paste {count} song", "Paste {count} songs", n as u64) };
             list.push(Entry::new(Icon::Plus, label, Do::Paste(uri.to_owned())))
         }
         if own || uri == LIKED {
@@ -937,7 +936,7 @@ impl Desk {
                             continue;
                         }
                         if part == Part::Radio {
-                            let ignored = self.v.ignored.as_ref().is_some_and(|s| s.contains(&t.uri));
+                            let ignored = self.v.ignored.contains(&t.uri);
                             let (icon, label) = if ignored { (Icon::Check, tr("Include in your taste profile")) } else { (Icon::Minus, tr("Exclude from your taste profile")) };
                             list.push(Entry::new(icon, label, Do::Ignore(t.uri.clone(), !ignored)))
                         }

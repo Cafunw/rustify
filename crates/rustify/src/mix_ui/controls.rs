@@ -168,7 +168,7 @@ fn control<T: Copy + PartialEq>(
         (tr("Custom"), WHITE)
     } else if customise {
         // Pressing the line does it too, so the word has the color of that line.
-        (tr("Customise"), Color::hex(color))
+        (tr("Customize"), Color::hex(color))
     } else {
         (labels[selected], MUTED.lerp(WHITE, hover))
     };

@@ -196,7 +196,7 @@ impl Clean {
         let mut about = self.name.clone();
         if let Some(f) = &self.found {
             let (goes, comes) = f.chosen();
-            for (n, one, many) in [(goes.len(), "{count} song goes", "{count} songs go"), (comes.len(), "{count} is replaced", "{count} are replaced")] {
+            for (n, one, many) in [(goes.len(), "{count} song to remove", "{count} songs to remove"), (comes.len(), "{count} song to replace", "{count} songs to replace")] {
                 if n > 0 {
                     about += " · ";
                     about += &i18n::tn(one, many, n as u64)
@@ -311,12 +311,12 @@ impl Desk {
                     picking::mark(ui, vec2(a.left() + 21., a.center().y), 1., on, h, text_color());
                     let places = d.rows.iter().map(|r| (r + 1).to_string()).collect::<Vec<_>>().join(", ");
                     words(ui, a, 46., 118., &t.title, &t.artist_names, text_color());
-                    right(ui, sub(a, a.width() - 116., 0., 106., a.height()), &tf("At {places}", &[("places", &places)]), 12.5, Weight::Regular, MUTED);
+                    right(ui, sub(a, a.width() - 116., 0., 106., a.height()), &tf("Rows {places}", &[("places", &places)]), 12.5, Weight::Regular, MUTED);
                     ui.opacity = old
                 }
             }
             if !f.alike.is_empty() {
-                part(ui, tr("Probably the same song"), tr("Choose what stays. The others of its group go."), None);
+                part(ui, tr("Probably the same song"), tr("Choose what stays. The others in the group are removed."), None);
                 for (i, g) in f.alike.iter_mut().enumerate() {
                     let some = g.rows.iter().any(|r| r.1);
                     // What belongs together lies on one piece.
@@ -372,7 +372,7 @@ impl Desk {
                     }
                     let detail = match &l.found {
                         None => tr("Looking for another edition…").to_owned(),
-                        Some(None) => tr("No other edition found. Take it out").to_owned(),
+                        Some(None) => tr("No other edition found · Remove").to_owned(),
                         Some(Some(_)) if l.there => tr("Another edition is in the playlist already. Take this one out").to_owned(),
                         Some(Some(s)) => tf("Replace it with the one from {album}", &[("album", s.album.as_ref().map_or(&s.title, |a| &a.name))]),
                     };

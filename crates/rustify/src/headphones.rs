@@ -335,9 +335,8 @@ impl Desk {
         let hint = match &own {
             None => tr("Evens out what a model does to the sound, by measurements of the AutoEq project.").to_owned(),
             Some(h) => {
-                let count = h.correction.filters.len().to_string();
                 let gain = format!("{} dB", equalizer::signed(h.correction.preamp));
-                let all = tf("{count} filters, preamp {gain}", &[("count", &count), ("gain", &gain)]);
+                let all = i18n::tn_with("{count} filter, preamp {gain}", "{count} filters, preamp {gain}", h.correction.filters.len() as u64, &[("gain", &gain)]);
                 if h.by.is_empty() { all } else { format!("{}, {all}", tf("Measured by {name}", &[("name", &h.by)])) }
             }
         };

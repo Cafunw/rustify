@@ -286,8 +286,13 @@ pub fn plural(language: Language, n: u64) -> Plural {
 /// A number with its noun, from the templates `one` and `many`, where `{count}` is the number. The
 /// form for a few is in the catalogs under `many` with `|few` behind it.
 pub fn tn(one: &str, many: &str, n: u64) -> String {
+    tn_with(one, many, n, &[])
+}
+/// The same with more to fill in than the number.
+pub fn tn_with(one: &str, many: &str, n: u64, more: &[(&str, &str)]) -> String {
     let count = format_count(n);
-    let args = [("count", count.as_str())];
+    let mut args = vec![("count", count.as_str())];
+    args.extend(more);
     match plural(current(), n) {
         Plural::One => tf(one, &args),
         Plural::Few => tf(&format!("{many}|few"), &args),
@@ -538,6 +543,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The texts of quotes in a source file, with whether a comma alone is between one and the next.
+    fn quoted(source: &str) -> Vec<(String, bool)> {
+        let (mut found, mut gap) = (Vec::<(String, bool)>::new(), String::new());
+        for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            let mut rest = line;
+            while let Some(from) = rest.find('"') {
+                gap.push_str(&rest[..from]);
+                if std::mem::take(&mut gap).trim() != "," {
+                    found.last_mut().into_iter().for_each(|l| l.1 = false);
+                }
+                let text = &rest[from + 1..];
+                let mut before = ' ';
+                let Some(to) = text.find(|c| std::mem::replace(&mut before, c) != '\\' && c == '"') else { break };
+                found.push((text[..to].to_owned(), true));
+                rest = &text[to + 1..]
+            }
+            gap.push_str(rest);
+        }
+        found
+    }
+
+    /// `tn` asks for the form for a few by a key that no source file shows, so one that is missing is
+    /// seen by nobody but the readers of eleven languages, as an English text.
+    #[test]
+    fn every_noun_has_its_form_for_a_few() {
+        assert_eq!(quoted("tn(\"{n} a\", \"{n} \\\"b\\\"\", n), \"c\"").iter().map(|q| q.1).collect::<Vec<_>>(), [true, false, true]);
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut folders, mut pairs) = (vec![here], 0);
+        let mut missing = std::collections::BTreeSet::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).expect("the sources").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if !path.ends_with("i18n") && !path.ends_with("lab") {
+                        folders.push(path)
+                    }
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let texts = quoted(&std::fs::read_to_string(&path).expect("a source file"));
+                // Many nouns come to `tn` through a list or a closure, so the pair of texts counts.
+                for pair in texts.windows(2).filter(|p| p[0].1) {
+                    let (one, many) = (&pair[0].0, &pair[1].0);
+                    let counts = |s: &str| s.contains("{count}") || s.contains("{n}");
+                    // "Played in the last day" has no number and is one with the days all the same.
+                    let same = counts(one) || one.split(' ').next() == many.split(' ').next();
+                    // A text without any translation yet is no mistake here: it is shown in English anyway.
+                    if same && counts(many) && lookup(Language::Russian, many).is_some() {
+                        pairs += 1;
+                        missing.extend(Language::ALL.into_iter().skip(1).filter(|l| lookup(*l, &format!("{many}|few")).is_none()).map(|l| format!("{many} in {l:?}")));
+                    }
+                }
+            }
+        }
+        assert!(pairs > 40, "only {pairs} nouns were found in the sources");
+        assert!(missing.is_empty(), "no form for a few: {missing:#?}");
     }
 
     #[test]

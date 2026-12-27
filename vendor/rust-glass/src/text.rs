@@ -64,11 +64,17 @@ fn han_language(text: &str, locale: &str) -> &'static str {
 fn parts(text: &str, locale: &str) -> Vec<(std::ops::Range<usize>, Part)> {
     let mut han = None;
     let belongs = |c: char| matches!(c as u32, 0x0590..=0x1FFF | 0x2E80..=0xFFEF) && c.script() == Script::Common;
+    // cosmic-text puts the fonts of one word next to each other from the left, so a full stop of another
+    // font would stand before a word that is read from the right.
+    let sign = |c: char| !c.is_alphanumeric() && !c.is_whitespace() && c.script() == Script::Common;
+    let from_right = |p: &Part| matches!(p, Part::Other((Script::Arabic | Script::Hebrew, _)));
     let mut out: Vec<(std::ops::Range<usize>, Part)> = Vec::new();
     for (i, c) in text.char_indices() {
         let end = i + c.len_utf8();
         let part = if is_cyrillic(c) {
             Part::Cyrillic
+        } else if let Some((_, p)) = out.last().filter(|(_, p)| sign(c) && from_right(p)) {
+            p.clone()
         } else if (c as u32) < 0x0370 {
             Part::Own
         } else {
@@ -90,7 +96,8 @@ fn parts(text: &str, locale: &str) -> Vec<(std::ops::Range<usize>, Part)> {
             Some((range, p)) if *p == part => range.end = end,
             Some((range, Part::Own)) if matches!(part, Part::Other(_)) => {
                 // An opening bracket goes with what follows it.
-                let from = range.start + text[range.clone()].trim_end_matches(belongs).len();
+                let goes = |c: char| belongs(c) || sign(c) && from_right(&part);
+                let from = range.start + text[range.clone()].trim_end_matches(goes).len();
                 if from == range.start {
                     out.pop();
                 } else {
@@ -1159,6 +1166,12 @@ mod tests {
             assert!(i == 0 || x < l.caret(i - 2).0);
         }
         assert_eq!(l.hit(vec2(-9.0, 1.0)), 8, "the text ends on the left");
+
+        // A sign goes on the side where its word ends or begins, also in the middle of a text.
+        let text = "\u{5d0}\u{5d1} \u{ab}\u{5d2}\u{5d3}\u{bb}. \u{5d4}\u{5d5}";
+        let l = t.layout(text, &TextStyle::new(16.0));
+        let at: Vec<f32> = text.char_indices().map(|(i, c)| l.span(i, i + c.len_utf8()).unwrap().0).collect();
+        assert!(at.windows(2).all(|x| x[1] < x[0]), "{at:?}");
 
         // Latin letters around it keep their order, so what is selected can be in two pieces.
         let l = t.layout("ab \u{5d0}\u{5d1} cd", &TextStyle::new(16.0));

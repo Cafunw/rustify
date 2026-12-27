@@ -43,7 +43,7 @@ impl Desk {
         }
         let mut change = None;
         let away = self.is_cast();
-        let room = self.exclusive_switch(ui);
+        let (room, low) = self.exclusive_switch(ui);
         ScrollArea::new().id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
             ui.spacing = 8.;
             let mut rows: Vec<_> = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str()))).collect();
@@ -74,6 +74,9 @@ impl Desk {
                 }
             }
             ui.opacity = seen;
+            if low {
+                self.exclusive_card(ui, None);
+            }
             self.cast_rows(ui)
         });
         if let Some(output) = change {

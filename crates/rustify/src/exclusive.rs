@@ -5,6 +5,8 @@ use rustify_player::{Exclusive, Refusal};
 
 /// How far the words are from the top of the card.
 const TOP: f32 = 46.;
+/// The least room for the outputs and the card below them. With less of it the card goes along with them.
+const PINNED: f32 = 340.;
 
 /// Whether this system can do it. The lab shows it everywhere.
 pub fn offered() -> bool {
@@ -28,7 +30,7 @@ const ALL: [Says; 7] = [
 pub fn why(no: Refusal) -> &'static str {
     match no {
         Refusal::InUse => tr("Another program is using this output, so it stays shared for now."),
-        Refusal::Forbidden => tr("Windows does not allow it for this output. Its properties in the sound settings can."),
+        Refusal::Forbidden => tr("Windows does not allow it for this output. You can change that in the sound settings, in the properties of the output."),
         Refusal::NoFormat => tr("This output takes none of the formats, so it stays shared."),
         Refusal::Failed => tr("This output did not open, so it stays shared."),
     }
@@ -72,8 +74,8 @@ impl Desk {
             Some(Exclusive::Refused(no)) if self.v.refused != Some(no) => {
                 self.v.refused = Some(no);
                 self.because(reasons::What::Refused(no));
-                // The card in the panel says it already.
-                if self.v.pane != Pane::AudioOutput {
+                // The card in the panel says it already, unless one has to scroll to its words.
+                if self.v.pane != Pane::AudioOutput || self.v.exclusive_low {
                     ctx.toast(Some(Icon::Info), why(no))
                 }
             }
@@ -81,12 +83,19 @@ impl Desk {
             _ => {}
         }
     }
-    /// The switch at the bottom of the panel, whatever is above it. Returns the height that is left for that.
-    pub fn exclusive_switch(&mut self, ui: &mut Ui) -> f32 {
+    /// The switch at the bottom of the panel, whatever is above it. Returns the height that is left for that, and whether
+    /// the panel is too low for both: then the switch comes after the outputs, with [`Self::exclusive_card`].
+    pub fn exclusive_switch(&mut self, ui: &mut Ui) -> (f32, bool) {
         let a = ui.available();
-        if !offered() {
-            return a.height();
+        self.v.exclusive_low = offered() && a.height() < PINNED;
+        if !offered() || self.v.exclusive_low {
+            return (a.height(), self.v.exclusive_low);
         }
+        let top = self.exclusive_card(ui, Some(a));
+        (top - a.top() - 10., false)
+    }
+    /// The card with the switch, at the bottom of `pinned` or below what is there already. Returns where it begins.
+    pub fn exclusive_card(&mut self, ui: &mut Ui, pinned: Option<Rect>) -> f32 {
         let mut on = self.extra.is_exclusive();
         let says = match self.local.exclusive.filter(|_| on) {
             None if on => Says::Waits,
@@ -94,7 +103,7 @@ impl Desk {
             Some(Exclusive::Held { .. }) => Says::Plays,
             Some(Exclusive::Refused(no)) => Says::No(no),
         };
-        let inner = a.width() - 36.;
+        let inner = pinned.map_or(ui.available_width(), |a| a.width()) - 36.;
         let words = |ui: &mut Ui, says| {
             let text = match says {
                 Says::Off => tr("Plays past the mixer of Windows, and other programs have no sound.").to_owned(),
@@ -113,7 +122,10 @@ impl Desk {
         let tall = if self.extra.reduce { tall } else { ui.ctx.animate(id.with("tall"), tall, tuning) };
         // The panel of the Spotify version ends without a margin.
         let end = if css::spotify() { 12. } else { 0. };
-        let a = sub(a, 0., a.height() - tall - end, a.width(), tall);
+        let a = match pinned {
+            Some(a) => sub(a, 0., a.height() - tall - end, a.width(), tall),
+            None => row(ui, tall),
+        };
         if css::apple() {
             apple_devices::plate(ui, a, 0.)
         } else {
@@ -140,7 +152,7 @@ impl Desk {
         if r.changed() {
             self.set_exclusive(on)
         }
-        a.top() - ui.available().top() - 10.
+        a.top()
     }
 }
 

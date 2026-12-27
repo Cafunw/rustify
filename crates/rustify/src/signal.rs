@@ -148,8 +148,9 @@ fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<Devic
     let from = if audio.stream_format == Some(100) { tr("Local file") } else { "Spotify" };
     add(Part::Source, from, format!("{value}, {}", khz(source.rate)), if source.lossless { Change::None } else { Change::Lossy });
     if live.shift != 0. {
-        let n = transpose::signed(live.shift.round() as i8);
-        add(Part::Key, tr("Key"), tf("{n} semitones", &[("n", &n)]), Change::Chosen)
+        let shift = live.shift.round() as i8;
+        let words = i18n::tn_with("{n} semitone", "{n} semitones", shift.unsigned_abs() as u64, &[("n", &transpose::signed(shift))]);
+        add(Part::Key, tr("Key"), words, Change::Chosen)
     }
     if live.voice > 0. {
         add(Part::Voice, tr("Voice"), sing::percent(live.voice), Change::Chosen)
@@ -158,10 +159,10 @@ fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<Devic
         add(Part::Speed, tr("Speed"), format!("{:.2}×", live.speed), Change::Chosen)
     }
     if source.rate != out.0 {
-        add(Part::Rate, tr("Sample rate"), tf("{from} to {to}", &[("from", &khz(source.rate)), ("to", &khz(out.0))]), Change::Needed)
+        add(Part::Rate, tr("Sample rate"), tf("{from} → {to}", &[("from", &khz(source.rate)), ("to", &khz(out.0))]), Change::Needed)
     }
     if source.channels > out.1 {
-        add(Part::Channels, tr("Channels"), tf("{from} to {to}", &[("from", &source.channels.to_string()), ("to", &out.1.to_string())]), Change::Needed)
+        add(Part::Channels, tr("Channels"), tf("{from} → {to}", &[("from", &source.channels.to_string()), ("to", &out.1.to_string())]), Change::Needed)
     }
     if audio.level.is_some() {
         add(Part::Level, tr("Same loudness"), decibels(live.level), if (live.level - 1.).abs() > 0.001 { Change::Chosen } else { Change::None })
@@ -190,7 +191,7 @@ fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<Devic
     }
     add(Part::Volume, tr("Volume"), format!("{:.0}%", live.volume * 100.), if live.volume == 1. { Change::None } else { Change::Needed });
     let works = live.limiter < -0.05;
-    let value = if works { format!("{} dB", equalizer::signed(live.limiter)) } else { tr("At rest").to_owned() };
+    let value = if works { format!("{} dB", equalizer::signed(live.limiter)) } else { tr("Not active").to_owned() };
     add(Part::Limiter, tr("Limiter"), value, if works { Change::Needed } else { Change::None });
     let mut to = device.map_or(khz(out.0), DeviceFormat::words);
     // Without the mixer of the system the player does it.
@@ -229,7 +230,7 @@ fn verdict(light: Light, steps: &[Step]) -> String {
         Light::Lossless => tr("Every sample reaches the output the way it is in the file.").to_owned(),
         Light::Enhanced => tf("The file has every sample. This changes them on the way: {steps}.", &[("steps", &named(&[Change::Chosen, Change::Needed]))]),
         Light::High => tf("The file has every sample. This changes them on the way: {steps}.", &[("steps", &named(&[Change::Needed]))]),
-        Light::Lossy => tr("The file leaves out what is hard to hear, to be smaller. No setting brings that back.").to_owned(),
+        Light::Lossy => tr("To be smaller, the file leaves out what is hard to hear. No setting brings that back.").to_owned(),
     }
 }
 
@@ -376,7 +377,7 @@ impl Desk {
         ui.painter().fill(b, Corner::Capsule, Color::white(0.08 + 0.08 * hot));
         let color = blend(ui, Id::new("signal-light"), light.color());
         draw_light(ui, vec2(b.left() + 15., b.center().y), 6.5, color);
-        text(ui, sub(b, 26., 0., w - 34., 28.), label, 13., Weight::Medium, WHITE);
+        text(ui, sub(b, 26., 0., w - 36., 28.), label, 13., Weight::Medium, WHITE);
         if r.clicked() {
             self.toggle_signal(ui.ctx, Some(PopupFrom::Fill { rect: b, corner: Corner::Capsule }));
             // The bar would take it over.
@@ -574,7 +575,7 @@ mod tests {
         use Part::*;
         assert_eq!(steps.iter().map(|s| s.part).collect::<Vec<_>>(), [Source, Key, Voice, Speed, Rate, Level, Transition, Equalizer, Effect, Distance, Crossfeed, Balance, Headphones, Volume, Limiter, Output]);
         let value = |part| steps.iter().find(|s| s.part == part).unwrap().value.as_str();
-        assert_eq!((value(Source), value(Rate), value(Level), value(Volume)), ("FLAC, 16-bit, 44.1 kHz", "44.1 kHz to 48 kHz", "−6 dB", "50%"));
+        assert_eq!((value(Source), value(Rate), value(Level), value(Volume)), ("FLAC, 16-bit, 44.1 kHz", "44.1 kHz → 48 kHz", "−6 dB", "50%"));
         assert_eq!((value(Output), value(Equalizer), value(Limiter)), ("48 kHz, 24-bit", "Flat, −3 dB", "−1.5 dB"));
         let said = verdict(light.unwrap(), &steps);
         assert!(said.contains("Key, Voice, Speed, Sample rate") && !said.contains("Limiter") && said.ends_with("Volume.") && !said.contains("Speakers"), "{said}");

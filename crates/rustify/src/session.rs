@@ -2560,17 +2560,19 @@ impl Desk {
                     self.picked_download_folder(ctx, path);
                 }
                 Event::Person(username, person) => {
-                    self.v.people.insert(username, person);
+                    // What was changed while this was on its way is newer.
+                    let now = self.v.people.entry(username).or_default();
+                    now.hidden = now.hidden.or(person.hidden);
+                    now.blocked |= person.blocked;
+                    now.known |= person.known
                 }
                 Event::Moods(chips) => (self.v.moods.chips, self.v.moods.since) = (chips, Some(Instant::now())),
                 Event::Tags(tags) => self.v.moods.tags.extend(tags),
-                Event::Ignored(Some(songs)) => {
-                    self.v.ignored.get_or_insert_default().extend(songs);
-                }
-                // The next menu asks again.
-                Event::Ignored(None) => self.v.ignored = None,
+                Event::Ignored(Some(songs)) => self.v.ignored.extend(songs),
+                // The next menu asks again. What was changed meanwhile stays.
+                Event::Ignored(None) => self.v.ignored_asked = false,
                 Event::IgnoreChanged(uri, ignore, done) => {
-                    let songs = self.v.ignored.get_or_insert_default();
+                    let songs = &mut self.v.ignored;
                     if ignore == done {
                         songs.insert(uri);
                     } else {

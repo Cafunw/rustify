@@ -51,7 +51,7 @@ impl Desk {
         let id = Id::new("cast-head");
         let t = ui.ctx.animate_bool(id, begun, tuning).clamp(0., 1.);
         let a = row(ui, HEAD);
-        text_snug(ui, sub(a, 4., 0., a.width() - 52., HEAD), tr("In your network"), if css::apple() { 12. } else { 13. }, Weight::Semibold, muted_color());
+        text_snug(ui, sub(a, 4., 0., a.width() - 52., HEAD), tr("On your network"), if css::apple() { 12. } else { 13. }, Weight::Semibold, muted_color());
         if t > 0.001 {
             let opacity = ui.opacity;
             let busy = ui.ctx.animate_bool(id.with("busy"), searching, tuning).clamp(0., 1.);
@@ -68,7 +68,7 @@ impl Desk {
         }
         if t < 0.999 {
             // What is there until somebody looks for speakers.
-            let words = tr("Speakers and TVs in your network can play the files of this computer.");
+            let words = tr("Speakers and TVs on your network can play the files of this computer.");
             if self.cast_offer(ui, Icon::Search, tr("Find speakers and TVs"), words, 1. - t) {
                 self.cast_search()
             }
@@ -104,7 +104,7 @@ impl Desk {
         if begun {
             ui.space(10.);
             let say = if none {
-                tr("No speakers found. They have to be on and in the same network as this computer.")
+                tr("No speakers found. They have to be on and on the same network as this computer.")
             } else {
                 tr("They get the files of this computer, without the equalizer and the effects.")
             };
@@ -115,7 +115,7 @@ impl Desk {
         }
         if self.v.cast.of_system() {
             ui.space(12.);
-            let words = tr("macOS sends them all of its sound, songs of Spotify too. Choose one in its sound settings.");
+            let words = tr("macOS sends all of its sound to these speakers, songs of Spotify too. Choose one in the sound settings of macOS.");
             if self.cast_offer(ui, Icon::Cast, tr("AirPlay speakers"), words, 1.) {
                 airplay::open_settings()
             }

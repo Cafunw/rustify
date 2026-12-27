@@ -128,7 +128,7 @@ impl Desk {
             self.show_overlay(!self.extra.desk_lyrics);
             self.save()
         }
-        if self.extra.desk_lyrics && self.setting_switch(ui, tr("Let the pointer through"), self.extra.desk_lyrics_locked) {
+        if self.extra.desk_lyrics && self.setting_switch(ui, tr("Click through the lyrics"), self.extra.desk_lyrics_locked) {
             self.lock_overlay(!self.extra.desk_lyrics_locked);
             self.save()
         }
@@ -320,7 +320,7 @@ impl Desk {
             let area = plate.shrink2(PAD);
             ui.clip = ui.clip.intersect(plate);
             if locked && hint {
-                let how = if tray::enabled() { tr("The pointer goes through now. Unlock it in the tray or in the settings.") } else { tr("The pointer goes through now. Unlock it in the settings.") };
+                let how = if tray::enabled() { tr("Clicks go through the lyrics now. You can turn that off in the tray or in the settings.") } else { tr("Clicks go through the lyrics now. You can turn that off in the settings.") };
                 let l = clamp(ui, how, 17., Weight::Semibold, area.width(), 2);
                 ui.painter().text(area.center() - l.size * 0.5, &l, WHITE);
                 return;
@@ -356,7 +356,7 @@ impl Desk {
         if tool(ui, "larger", at(1), Icon::Plus, tr("Larger text"), false) {
             self.resize_overlay(info, 1)
         }
-        if tool(ui, "lock", at(2), Icon::Lock, tr("Let the pointer through"), false) {
+        if tool(ui, "lock", at(2), Icon::Lock, tr("Click through the lyrics"), false) {
             self.lock_overlay(true);
             self.save()
         }

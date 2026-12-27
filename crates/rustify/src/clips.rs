@@ -77,7 +77,7 @@ impl Desk {
         if tells && songs.len() == 1 {
             ctx.toast(Some(Icon::Copy), tr("Link copied"))
         } else if tells {
-            ctx.toast(Some(Icon::Copy), &tf("{count} links copied", &[("count", &songs.len().to_string())]))
+            ctx.toast(Some(Icon::Copy), &i18n::tn("{count} link copied", "{count} links copied", songs.len() as u64))
         }
         self.v.clips.lit = Some((songs.iter().map(|t| t.uri.clone()).collect(), ctx.time));
         self.v.clips.songs = songs;
