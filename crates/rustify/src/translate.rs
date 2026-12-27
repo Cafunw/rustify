@@ -8,8 +8,9 @@ use rustify_core::translate::{self, same_language, Trouble, Usage};
 const KEYS: &str = "https://www.deepl.com/your-account/keys";
 /// Songs whose translations are at hand.
 const MOST: usize = 24;
-/// No answer is asked for again after this long.
+/// No answer is asked for again after this long, and after twice as long each time that there is none.
 const AGAIN: Duration = Duration::from_secs(40);
+const RARELY: Duration = Duration::from_secs(320);
 /// A plan without a limit says that it has this many letters or more.
 const ENDLESS: u64 = 1_000_000_000;
 
@@ -39,6 +40,9 @@ pub struct Translator {
     pub key: bool,
     /// Nothing more is asked for until the listener does something: the key is of no use at the moment.
     stopped: bool,
+    /// How often in a row it went wrong, and what the listener was told about it.
+    misses: u32,
+    told: Option<Trouble>,
     draft: String,
     typing: bool,
     checking: bool,
@@ -47,7 +51,7 @@ pub struct Translator {
 }
 impl Default for Translator {
     fn default() -> Self {
-        Self { songs: HashMap::new(), language: String::new(), key: translate::has_key(), stopped: false, draft: String::new(), typing: false, checking: false, used: None, asked: false }
+        Self { songs: HashMap::new(), language: String::new(), key: translate::has_key(), stopped: false, misses: 0, told: None, draft: String::new(), typing: false, checking: false, used: None, asked: false }
     }
 }
 impl Translator {
@@ -57,6 +61,22 @@ impl Translator {
             Some(Found::There(t)) => (Some(t).filter(|t| !is_empty(t)), false),
             found => (None, matches!(found, Some(Found::Asked))),
         }
+    }
+    /// How long to wait before the next try.
+    fn pause(&self) -> Duration {
+        (AGAIN * 2u32.pow(self.misses.saturating_sub(1).min(8))).min(RARELY)
+    }
+    /// It went wrong again. The listener hears of it once, and not each time that nobody is there: `true` if this is
+    /// the time to say it.
+    fn missed(&mut self, why: Trouble, shown: bool) -> bool {
+        self.stopped |= why != Trouble::Other;
+        self.misses += 1;
+        shown && self.told.replace(why) != Some(why)
+    }
+    /// The listener did something about it, so that it is worth another try.
+    fn anew(&mut self) {
+        (self.stopped, self.misses, self.told) = (false, 0, None);
+        self.songs.retain(|_, f| !matches!(f, Found::Missed(_)))
     }
     /// Whether there is something to switch on for these lyrics.
     fn can(&self, uri: &str, l: &Lyrics) -> bool {
@@ -143,13 +163,14 @@ impl Desk {
         let t = &mut self.v.translator;
         if t.language != now {
             // Another language is another try.
-            (t.language, t.stopped) = (now, false);
+            t.language = now;
+            t.anew();
             t.songs.clear()
         }
         if self.extra.translate && t.can(uri, l) {
             let ask = match t.songs.get(uri) {
                 None => true,
-                Some(Found::Missed(at)) => at.elapsed() > AGAIN,
+                Some(Found::Missed(at)) => at.elapsed() > t.pause(),
                 Some(_) => false,
             };
             if ask {
@@ -173,8 +194,7 @@ impl Desk {
     }
     pub fn toggle_translation(&mut self) {
         self.extra.translate ^= true;
-        self.v.translator.stopped = false;
-        self.v.translator.songs.retain(|_, f| !matches!(f, Found::Missed(_)));
+        self.v.translator.anew();
         self.save()
     }
     pub fn translation_news(&mut self, ctx: &mut Context, news: News) {
@@ -190,14 +210,14 @@ impl Desk {
                 (t.used, t.asked) = (None, false);
                 let found = match found {
                     Ok(found) => {
+                        (t.misses, t.told) = (0, None);
                         if is_empty(&found) && shown {
                             ctx.toast(None, tr("These lyrics are in your language already."))
                         }
                         Found::There(Arc::new(found))
                     }
                     Err(why) => {
-                        t.stopped |= why != Trouble::Other;
-                        if shown {
+                        if t.missed(why, shown) {
                             ctx.toast(Some(Icon::Warning), says(why))
                         }
                         Found::Missed(std::time::Instant::now())
@@ -209,9 +229,9 @@ impl Desk {
                 t.checking = false;
                 match known {
                     Ok(used) => {
-                        (t.key, t.used, t.stopped) = (true, Some(used), false);
+                        (t.key, t.used) = (true, Some(used));
                         t.draft.clear();
-                        t.songs.retain(|_, f| !matches!(f, Found::Missed(_)))
+                        t.anew()
                     }
                     Err(Trouble::Key) => ctx.toast(Some(Icon::Warning), tr("DeepL does not accept this key.")),
                     Err(why) => ctx.toast(Some(Icon::Warning), says(why)),
@@ -323,5 +343,18 @@ mod tests {
         assert_eq!(t.of("a"), (None, false));
         t.songs.insert("b".into(), Found::Asked);
         assert_eq!(t.of("b"), (None, true));
+    }
+    #[test]
+    fn a_service_that_is_away_is_told_of_once_and_asked_less_and_less() {
+        let mut t = Translator { language: "es".into(), key: true, ..Default::default() };
+        t.songs.insert("a".into(), Found::Missed(std::time::Instant::now()));
+        assert!(!t.missed(Trouble::Other, false), "its song is over");
+        assert!(t.missed(Trouble::Other, true) && !t.missed(Trouble::Other, true));
+        assert_eq!(t.pause(), AGAIN * 4);
+        (0..40).for_each(|_| assert!(!t.missed(Trouble::Other, true)));
+        assert_eq!(t.pause(), RARELY);
+        assert!(!t.stopped && t.missed(Trouble::Spent, true) && t.stopped, "that is something else");
+        t.anew();
+        assert!(!t.stopped && t.songs.is_empty() && t.pause() == AGAIN && t.missed(Trouble::Other, true));
     }
 }
