@@ -196,6 +196,9 @@ pub(crate) struct Biquad {
     a2: f64,
 }
 impl Biquad {
+    pub(crate) fn new([b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Self {
+        Self { b0, b1, b2, a1, a2 }
+    }
     fn peaking(fs: f32, freq: f32, db: f32) -> Self {
         let w = std::f64::consts::TAU * (freq as f64 / fs as f64).min(0.45);
         let a = 10f64.powf(db as f64 / 40.);

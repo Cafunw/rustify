@@ -3,6 +3,7 @@
 //! read immutable snapshots.
 
 mod ab_repeat;
+mod level;
 mod loader;
 mod preview;
 mod transpose;
@@ -137,6 +138,8 @@ pub struct PlayerState {
     pub sample_rate: u32,
     /// What the last track was played through. Empty before the first one.
     pub audio_backend: &'static str,
+    /// By how many dB the song is louder than its file, while all songs are played at the same loudness.
+    pub level: Option<f32>,
     pub dj_level: f32,
     pub upcoming: Arc<Vec<UpcomingItem>>,
 }
@@ -176,6 +179,7 @@ impl Default for PlayerState {
             stream_format: None,
             sample_rate: 0,
             audio_backend: "",
+            level: None,
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
         }
@@ -238,6 +242,8 @@ pub enum PlayerCommand {
     },
     /// Plays songs in other keys from here on.
     SetTranspose(Transpose),
+    /// Whether all songs are played at the same loudness.
+    EvenOut(bool),
     ToggleShuffle,
     SetShuffle(bool),
     CycleRepeat,
@@ -394,6 +400,10 @@ impl Player {
 
     pub fn set_transpose(&self, transpose: Transpose) {
         self.send(PlayerCommand::SetTranspose(transpose));
+    }
+
+    pub fn even_out(&self, on: bool) {
+        self.send(PlayerCommand::EvenOut(on));
     }
 
     pub fn equalizer(&self) -> &EqShared {
@@ -1170,6 +1180,7 @@ struct Engine {
     autoplay_suppress: Option<(String, String)>,
     eq: Arc<EqShared>,
     transpose: Transpose,
+    levels: level::Levels,
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
     auto_skips: u8,
@@ -1195,6 +1206,7 @@ impl Engine {
             auto_advance: true,
             ..Default::default()
         };
+        let levels = level::Levels::new(loader.loudness.clone());
         Self {
             output: None,
             shared,
@@ -1214,6 +1226,7 @@ impl Engine {
             autoplay_suppress: None,
             eq,
             transpose: Transpose::default(),
+            levels,
             pending_auto: false,
             auto_skips: 0,
             dj_levels: Vec::new(),
@@ -1459,6 +1472,7 @@ impl Engine {
         if next.duration_ms > 10 * 60 * 1000 {
             return;
         }
+        self.ask_level(&next);
         self.prefetch_uri(&next.uri);
     }
 
@@ -1647,6 +1661,7 @@ impl Engine {
                 self.coming = Some(ComingSong { track, blend, stage: ComingStage::Fetching });
             }
         }
+        let level = self.coming.as_ref().map_or(1., |c| self.level(&c.track).0);
         let (Some(coming), Some(player)) = (&mut self.coming, &self.player) else { return };
         match &coming.stage {
             ComingStage::Fetching if coming.blend.leave_ms - pos <= BLEND_OPEN_MS => {
@@ -1672,7 +1687,7 @@ impl Engine {
                 Ok(Ok((format, audio))) => {
                     let rate = audio.sample_rate();
                     let label = Self::audio_format_label(format, rate);
-                    let audio = audio.transposed(self.transpose.shift(&coming.track));
+                    let audio = audio.transposed(self.transpose.shift(&coming.track)).leveled(level);
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
                         ComingStage::Ready(label, format, rate)
                     } else {
@@ -1725,6 +1740,7 @@ impl Engine {
             changed = true;
             // It may have been changed while the output went over to this song.
             self.apply_transpose();
+            self.apply_levels();
         }
         if changed {
             self.publish();
@@ -1913,7 +1929,7 @@ impl Engine {
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
         let sample_rate = audio.sample_rate();
         let output = AudioOutput::play_decoder(
-            audio.transposed(self.transpose.shift(&track)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)).leveled(self.level(&track).0), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
         self.start_output(output, track.duration_ms, format, sample_rate);
     }
@@ -1951,6 +1967,7 @@ impl Engine {
         self.state.stream_format = Some(format);
         self.state.sample_rate = sample_rate;
         self.state.audio_backend = player.backend();
+        self.state.level = self.shown_level();
         self.state.error = None;
         if let Some((at, base, uri)) = self.transfer_sync.take() {
             if self.state.now_playing.as_ref().is_some_and(|t| t.uri == uri)
@@ -2182,6 +2199,7 @@ impl Engine {
                 self.transpose = transpose;
                 self.apply_transpose();
             }
+            PlayerCommand::EvenOut(on) => self.even_out(on),
             PlayerCommand::ToggleShuffle => {
                 self.queue.toggle_shuffle();
                 self.sync_queue_state();
@@ -2759,6 +2777,7 @@ impl Engine {
             // cover slower links (especially Linux/WSL) before this one ends.
             // Its download comes first: two at a time are slower, and need more memory.
             let arrived = self.active.as_ref().is_none_or(|load| load.is_done());
+            self.follow_levels(arrived);
             if !warmed && self.state.playing && self.queue.auto_advance
                 && self.queue.repeat != RepeatMode::Track
                 && (pos >= 1500 && arrived || duration_ms.saturating_sub(pos) <= 12000) {

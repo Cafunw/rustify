@@ -862,6 +862,8 @@ pub struct Extras {
     pub hidden_recent: Vec<String>,
     #[serde(default)]
     pub blocked_artists: Vec<String>,
+    /// All songs are played at the same loudness.
+    pub even_out: bool,
     pub eq_enabled: bool,
     #[serde(default = "flat_eq")]
     pub eq_gains: [f32; EQ_BANDS],

@@ -31,6 +31,7 @@ mod mini;
 mod mixer;
 mod mix_ui;
 mod model;
+mod signal;
 mod stage;
 mod sung;
 mod verse;
