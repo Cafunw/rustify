@@ -14,6 +14,7 @@ pub struct Sheet {
 pub enum What {
     Versions(versions::Versions),
     Clean(clean::Clean),
+    Arrange(arrange::Arrange),
 }
 impl What {
     /// What stands above it: a title, what it is about, and how tall the window is.
@@ -21,6 +22,7 @@ impl What {
         match self {
             What::Versions(v) => v.head(deep),
             What::Clean(c) => c.head(),
+            What::Arrange(a) => a.head(),
         }
     }
 }
@@ -163,6 +165,7 @@ impl Desk {
         match &mut s.what {
             What::Versions(v) => self.versions(ui, v, &mut s.deep, inner),
             What::Clean(c) => self.clean(ui, c),
+            What::Arrange(a) => self.arrange(ui, a),
         }
     }
 }

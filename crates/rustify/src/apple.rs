@@ -2797,7 +2797,8 @@ impl Desk {
         let random = count > 1 && !uri.starts_with("spotify:show:");
         let more = !self.more_on_top(uri);
         let mixes = !raw.is_empty() && self.pages.get(&self.route).is_some_and(|p| matches!(&**p, Page::List(_)));
-        let rounds = [random, h.saves.is_some(), h.download.is_some(), more].into_iter().filter(|there| *there).count();
+        let sorts = mixes && h.own && self.mixes(uri);
+        let rounds = [random, h.saves.is_some(), h.download.is_some(), more, sorts].into_iter().filter(|there| *there).count();
         let word = ui.ctx.measure(label, 14.5, Weight::Semibold).x;
         // At the other end, in line with the songs, where it has room for its name.
         let mix_w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
@@ -2849,6 +2850,10 @@ impl Desk {
             if round(ui, "more", vec2(x, mid), 36., Icon::Ellipsis, tr("More options"), false) {
                 self.popup(ui.ctx, Menu::Details(uri.into(), name.into(), h.own))
             }
+            x += step
+        }
+        self.order_beside(ui, Rect::from_center_size(vec2(x, mid), Vec2::splat(36.)), uri, name, sorts);
+        if sorts {
             x += step
         }
         if mixes {

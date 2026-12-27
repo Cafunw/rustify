@@ -22,6 +22,8 @@ pub(crate) fn pair(a: &str, b: &str) -> String {
 }
 pub enum Loaded {
     Tempos(Option<HashMap<String, Tempo>>),
+    /// No more tempos come for one of the lists they were asked for.
+    Asked,
     Grid(String, Option<Grid>),
 }
 pub(crate) enum MixAction {
@@ -202,6 +204,8 @@ pub struct Mixer {
     pub(crate) tempos: HashMap<String, Tempo>,
     /// What tempos were asked for, by list and length.
     asked: HashSet<(String, usize)>,
+    /// How many lists wait for theirs.
+    asking: usize,
     pub(crate) grids: HashMap<String, Option<Arc<Grid>>>,
     pub(crate) retry: Option<Instant>,
     /// Context, both songs and the transition the player knows about.
@@ -218,7 +222,7 @@ pub struct Mixer {
 impl Default for Mixer {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { tempos: HashMap::new(), asked: HashSet::new(), grids: HashMap::new(), retry: None, sent: None, editor: None, confirm: None, panel_width: None, ticking: None, tx, rx }
+        Self { tempos: HashMap::new(), asked: HashSet::new(), asking: 0, grids: HashMap::new(), retry: None, sent: None, editor: None, confirm: None, panel_width: None, ticking: None, tx, rx }
     }
 }
 impl Drop for Mixer {
@@ -346,8 +350,13 @@ impl Desk {
         m.asked.insert((list.into(), len));
         let missing: HashSet<&str> = uris.filter(|u| u.starts_with("spotify:track:") && !m.tempos.contains_key(*u)).collect();
         if !missing.is_empty() {
+            m.asking += 1;
             self.jobs.tempos(missing.into_iter().map(String::from).collect(), m.tx.clone())
         }
+    }
+    /// Whether tempos are still on their way.
+    pub fn tempos_come(&self) -> bool {
+        self.mixer.asking > 0
     }
     pub(crate) fn grid(&mut self, uri: &str) -> Option<Arc<Grid>> {
         if let Some(grid) = self.mixer.grids.get(uri) {
@@ -403,6 +412,7 @@ impl Desk {
                     m.asked.clear();
                     m.retry = Some(Instant::now())
                 }
+                Loaded::Asked => m.asking = m.asking.saturating_sub(1),
                 Loaded::Grid(uri, Some(grid)) => {
                     m.grids.insert(uri, Some(Arc::new(grid)));
                 }
@@ -479,6 +489,7 @@ impl Desk {
             if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Sliders), on) {
                 self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
             }
+            self.order_beside(ui, sub(a, a.width() - w - 44., 1., 36., 36.), &l.uri, &l.title, on && own);
             return;
         }
         if above && !own {
@@ -505,6 +516,8 @@ impl Desk {
             }
             x += w + 8.
         }
+        let w = button_width(ui, tr("Smart order"), 14., 51., 60.);
+        self.order_beside(ui, sub(a, x, 0., w, 32.), &l.uri, &l.title, on && own && x + w <= a.width());
         ui.space(12.)
     }
     /// The transition between two rows of the table, `GAP` high.

@@ -357,6 +357,7 @@ enum Do {
     LoadList,
     /// What can be put right in it.
     Clean(String, String),
+    Arrange(String, String),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -749,6 +750,7 @@ impl Desk {
             list.push(Entry::new(Icon::Sparkles, tr("Clean up"), Do::Clean(uri.to_owned(), name.to_owned())))
         }
         if own {
+            list.push(Entry::new(Icon::Wave, tr("Smart order"), Do::Arrange(uri.to_owned(), name.to_owned())));
             list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
         }
         list.push(Entry::new(Icon::Download, tr("Save as a file"), Do::SaveList(uri.to_owned(), name.to_owned())));
@@ -2297,6 +2299,7 @@ impl Desk {
                 Do::Paste(u) => self.ask_paste(ctx, u),
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
+                Do::Arrange(u, name) => self.open_arrange(ctx, &u, &name),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
                 Do::LoadList => self.ask_list_file(ctx),
                 Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),

@@ -368,7 +368,8 @@ impl Change {
                 if l.uids.len() != l.tracks.len() {
                     return Err(SpotifyError::Status { status: 0, body: format!("the rows of {u} have no ids") });
                 }
-                for step in self.steps(&l) {
+                let steps = if let Put(_, ts, _) = &self { versions::sent_to(&l, ts) } else { self.steps(&l) };
+                for step in steps {
                     step.send(a, u).await?
                 }
             }
@@ -459,6 +460,7 @@ impl Change {
                         l.title = n.clone();
                         l.description = d.clone()
                     }
+                    Put(_, ts, _) => versions::show_as(l, ts),
                     _ => self.steps(l).into_iter().for_each(|step| step.show(l)),
                 }
                 l.total_tracks = l.tracks.len() as u64;
