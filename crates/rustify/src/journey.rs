@@ -133,11 +133,11 @@ impl Jobs {
             let fits = |t: &Track| !t.artists.iter().any(|a| blocked.contains(&a.uri));
             let told = |n| j.send(Event::Journey(News::Told(request, n)));
             #[cfg(feature = "lab")]
-            let made_up = if lab::fixture::active() { Some(explore(&Fixture, &from, &to, fits, told).await) } else { None };
+            let made_up = if lab::fixture::active() { Some(explore(&Fixture, &from, &to, fits, told).await.ok()) } else { None };
             #[cfg(not(feature = "lab"))]
-            let made_up = None;
+            let made_up: Option<Option<rustify_core::path::Land>> = None;
             let land = match made_up {
-                Some(land) => land.ok(),
+                Some(land) => land,
                 None => tokio::time::timeout(Duration::from_secs(60), explore(&SpClient::new(j.api.clone()), &from, &to, fits, told)).await.ok().and_then(Result::ok),
             };
             let Some(land) = land else {
