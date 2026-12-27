@@ -19,6 +19,7 @@ mod device_names;
 mod devices;
 mod compare;
 mod dials;
+mod focus;
 mod distance;
 mod dj;
 mod ears;

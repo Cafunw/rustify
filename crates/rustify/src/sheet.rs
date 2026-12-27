@@ -15,6 +15,7 @@ pub enum What {
     Versions(versions::Versions),
     Clean(clean::Clean),
     Stars(stars::Open),
+    Focus(focus::Open),
 }
 impl What {
     /// What stands above it: a title, what it is about, and how tall the window is.
@@ -23,6 +24,7 @@ impl What {
             What::Versions(v) => v.head(deep),
             What::Clean(c) => c.head(),
             What::Stars(o) => o.head(),
+            What::Focus(o) => o.head(deep),
         }
     }
 }
@@ -113,7 +115,9 @@ impl Desk {
             p.blur(screen, 0., 16. * t)
         }
         p.fill(screen, 0., Color::black(0.44 * t));
-        let mut leaves = s.closing.is_none() && ctx.pressed_outside(area) && self.v.menu.is_none();
+        // The button of a message is over it.
+        let told = ctx.input.pointer.is_some_and(|p| ctx.toast_buttons().any(|b| b.contains(p)));
+        let mut leaves = s.closing.is_none() && ctx.pressed_outside(area) && !told && self.v.menu.is_none();
         let small = 1. - 0.05 * (1. - t);
         ctx.clear_focus_list();
         let corner = if css::apple() { SHEET_CORNER } else if css::spotify() { 12. } else { 30. };
@@ -172,6 +176,7 @@ impl Desk {
                 self.stars_sheet(ui, o);
                 false
             }
+            What::Focus(o) => self.focus_sheet(ui, o, &mut s.deep, inner),
         }
     }
 }

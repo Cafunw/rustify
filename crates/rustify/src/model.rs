@@ -877,6 +877,9 @@ pub struct Extras {
     pub places: Vec<places::Place>,
     /// Lists do not offer to go on where they were left.
     pub no_places: bool,
+    /// Filters that were kept.
+    #[serde(default, deserialize_with = "rules::known")]
+    pub filters: Vec<focus::Saved>,
     /// What moves with the music.
     pub beat: beat::Beat,
     #[serde(default)]
@@ -1196,6 +1199,7 @@ pub struct View {
     pub meter: stats::Meter,
     pub facts: columns::Facts,
     pub stars: stars::Stars,
+    pub focus: focus::State,
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,

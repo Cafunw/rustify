@@ -206,6 +206,10 @@ impl Facts {
         let song = mark(uri);
         (self.asked[DAYS].get(&song) == Some(&true)).then(|| self.days.get(&song).copied())
     }
+    /// Whether some answers are still on their way.
+    pub fn waiting(&self, what: usize) -> bool {
+        self.waits[what] > 0
+    }
     /// Whether it has said something about this one.
     pub fn said(&self, what: usize, uri: &str) -> bool {
         self.asked[what].get(&mark(uri)) == Some(&true)
@@ -399,7 +403,7 @@ impl Desk {
             }
         }
         let shown = self.extra.columns.iter().any(|c| c.on.contains(&C::Mine));
-        if shown || matches!(self.route, Route::Item(ref u, _) if u.starts_with("spotify:track:")) || self.extra.playlist_sort.values().any(|s| s.key == PlaylistSort::Mine) {
+        if shown || self.v.focus.counts || matches!(self.route, Route::Item(ref u, _) if u.starts_with("spotify:track:")) || self.extra.playlist_sort.values().any(|s| s.key == PlaylistSort::Mine) {
             self.v.meter.count_songs()
         }
     }

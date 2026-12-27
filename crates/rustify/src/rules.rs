@@ -77,7 +77,7 @@ impl Test {
         }
     }
     /// Whether it asks for the same as the other. A list can have another name by now.
-    fn same(&self, other: &Self) -> bool {
+    pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::In(a, _), Self::In(b, _)) | (Self::Mood(_, a), Self::Mood(_, b)) => a == b,
             _ => self == other,
@@ -85,7 +85,7 @@ impl Test {
     }
 }
 /// So many days in words, in months where they are that.
-fn span(days: u32, day: [&str; 2], month: [&str; 2]) -> String {
+pub fn span(days: u32, day: [&str; 2], month: [&str; 2]) -> String {
     let (n, [one, many]) = if days >= 30 { (days / 30, month) } else { (days, day) };
     // A year has a few days more than twelve of them.
     i18n::tn(one, many, n as u64)

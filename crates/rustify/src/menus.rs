@@ -406,6 +406,8 @@ enum Do {
     ShowPlaying,
     /// Show only the songs that are liked, or all of them again.
     Loved(bool),
+    /// The window with the filters of this page.
+    Focus,
     SongOptions,
     Key,
     Signal,
@@ -1346,6 +1348,11 @@ impl Desk {
                 list.push(Entry::mark(all, !loved, Do::Loved(false)));
                 if some {
                     list.push(Entry::mark(tr("Only favourites"), loved, Do::Loved(true)))
+                }
+                if let Sorted::Songs { uri, .. } = what {
+                    if self.focus_list().is_some_and(|l| l == uri || pages::is_liked(l) && pages::is_liked(uri)) {
+                        list.push(Entry::new(Icon::Decrease, tr("Filter songs"), Do::Focus).hint(self.extra.shortcuts.label(shortcuts::Action::Filter)).divider())
+                    }
                 }
                 list.push(Entry::submenu(Icon::Decrease, tr("Sort options"), SubKind::Order(what.clone())).divider())
             }
@@ -2317,6 +2324,7 @@ impl Desk {
                 Do::Order(what, pick) => self.set_order(&what, pick),
                 Do::Column(..) | Do::UsualColumns(_) => (),
                 Do::ShowPlaying => self.show_playing(ctx),
+                Do::Focus => self.open_focus(ctx),
                 Do::Loved(on) => {
                     self.v.apple.loved = on;
                     if on {

@@ -87,6 +87,36 @@ pub fn choices<'a>(ui: &mut Ui, key: &str, all: impl Iterator<Item = (&'a str, S
     picked
 }
 
+/// What is around the words of [`worn`]: some room on the left, and on the right its cross.
+const WORN: (f32, f32) = (13., 28.);
+pub fn worn_width(ui: &mut Ui, s: &str, most: f32) -> f32 {
+    (ui.ctx.measure(s, SIZE, Weight::Semibold).x + WORN.0 + WORN.1).min(most).ceil()
+}
+pub fn worn_shape(ui: &mut Ui, a: Rect, s: &str, not: bool, h: f32) {
+    let ink = pink().lerp(text_color(), 0.35);
+    let mut p = ui.painter();
+    p.fill(a, button_corner(a.height()), if not { pink().fade(0.2 + 0.08 * h) } else { text_color().fade(1. - 0.08 * h) });
+    let color = if not { ink } else { ink_color() };
+    text_snug(ui, sub(a, WORN.0, 0., a.width() - WORN.0 - WORN.1 + 2., a.height()), s, SIZE, Weight::Semibold, color);
+    ui.painter().icon(vec2(a.right() - WORN.1 * 0.5 - 1., a.center().y), 11., Icon::Close, color.fade(0.8))
+}
+/// Something that is chosen, with a cross at its end. Returns whether it was turned round, or, if not, let go of.
+pub fn worn(ui: &mut Ui, key: impl std::hash::Hash, a: Rect, s: &str, not: bool) -> Option<bool> {
+    let (r, h) = hit(ui, &key, a, s);
+    let gel = rust_glass::widgets::press::PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32);
+    worn_shape(ui, gel.rect, s, not, h);
+    let end = sub(a, a.width() - WORN.1, 0., WORN.1, a.height());
+    let (x, xh) = hit(ui, (&key, "off"), end, &tf("Remove {name}", &[("name", s)]));
+    if xh > 0.01 {
+        let c = Rect::from_center_size(vec2(end.center().x - 1., end.center().y), Vec2::splat(20.));
+        ui.painter().fill(c, Corner::Capsule, if not { WHITE } else { ink_color() }.fade(0.16 * xh))
+    }
+    if r.hovered && !x.hovered {
+        tooltip(ui.ctx, r.id, a, if not { tr("Only this") } else { tr("Everything but this") })
+    }
+    if x.clicked() { Some(false) } else { r.clicked().then_some(true) }
+}
+
 /// As many stars as there are.
 pub const STARS: u8 = 5;
 /// Five stars from the left of `a`, each `step` wide. `value` is how many are given, if that is the same for all it

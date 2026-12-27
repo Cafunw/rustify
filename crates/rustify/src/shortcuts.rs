@@ -40,6 +40,7 @@ pub enum Action {
     ShowPlaying,
     SingAlong,
     Stars,
+    Filter,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -52,7 +53,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 41] = [
+const ACTIONS: [(Action, &str, &str); 42] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -85,6 +86,7 @@ const ACTIONS: [(Action, &str, &str); 41] = [
     (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
     (Action::SingAlong, "Sing along", "Alt+Shift+V"),
     (Action::Stars, "Stars and tags", "Alt+Shift+T"),
+    (Action::Filter, "Filter songs", "Alt+Shift+F"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -384,7 +386,9 @@ impl Desk {
             Action::Copy if self.v.menu.is_some() => (),
             Action::Copy => self.ask_rows(ctx, picking::RowsAct::Copy),
             Action::SelectAll | Action::Remove | Action::Cut | Action::Paste if self.v.expanded || self.v.menu.is_some() => (),
-            Action::Stars if self.v.menu.is_some() => (),
+            Action::Stars | Action::Filter if self.v.menu.is_some() || self.v.sheet.is_some() => (),
+            Action::Filter if self.v.expanded => (),
+            Action::Filter => self.open_focus(ctx),
             Action::Stars => self.ask_rows(ctx, picking::RowsAct::Stars),
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
             Action::Cut => self.ask_rows(ctx, picking::RowsAct::Cut),

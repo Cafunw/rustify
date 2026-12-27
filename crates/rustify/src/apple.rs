@@ -1827,6 +1827,10 @@ impl Desk {
             None => find(),
         };
         found.retain(|i| !loved || self.saved(&tracks[*i].uri));
+        if !by.rules.is_empty() {
+            let fits = self.fitting(ctx, &by.rules, tracks);
+            found.retain(|i| fits.has(*i))
+        }
         Some(found)
     }
 
@@ -4015,6 +4019,7 @@ impl Desk {
         }
         self.want_moods(&l.tracks);
         self.mood_chips(ui);
+        self.filter_strip(ui, &l.tracks);
         let sort = self.playlist_sort_for(&l.uri, true);
         let sorted = match sort.key {
             PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => Rc::new(self.song_order(&l.tracks, sort)),
@@ -4022,7 +4027,8 @@ impl Desk {
         };
         let order = self.in_mood(&l.tracks, sorted.to_vec());
         let order = self.found_in_page(ui.ctx, &l.tracks, Some(&order)).unwrap_or(order);
-        self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, limit: usize::MAX, art: true })
+        self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, limit: usize::MAX, art: true });
+        self.nothing_found(ui, Some(&order), &l.tracks)
     }
     /// The artists in a column of their own, and next to it all of them as a grid, or the records of
     /// the one that is picked with their songs. Both scroll by themselves. `a` is the page without the
