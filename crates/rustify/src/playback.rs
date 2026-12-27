@@ -1120,10 +1120,14 @@ impl Desk {
     pub fn queue_row(&mut self, ui: &mut Ui, id: Id, b: Rect, i: &RecentItem, explicit: bool, end: &str, h: f32, (picked, on): (bool, bool)) {
         let negative = if picked { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
         let muted = if picked { Color::white(0.8) } else { MUTED };
+        let whole = ui.opacity;
+        let (tasted, there) = self.taste_row(ui, id, &i.uri, b, 12.);
+        ui.opacity *= there;
         ui.painter().fill(b, if css::apple() { 8. } else { 12. }, if picked { apple::picked_color(self.v.apple.bright) } else { Color::white(0.085 * h) });
-        self.cover(ui, queue_cover(b), &i.art, false, Icon::Music);
+        let art = queue_cover(b).expand(3. * tasted);
+        self.cover(ui, art, &i.art, false, Icon::Music);
         if css::apple() {
-            self.cover_play(ui, queue_cover(b), h, on)
+            self.cover_play(ui, art, h, on)
         }
         let room = if end.is_empty() { 8. } else { 54. };
         let title = if i.title.is_empty() { tr("Untitled") } else { item_title(&i.uri, &i.title) };
@@ -1137,6 +1141,7 @@ impl Desk {
             self.artist_line_in(ui, id, by, &t, 13.5, Weight::Regular, muted);
         }
         right(ui, sub(b, b.width() - 52., 0., 46., 48.), end, 13.5, Weight::Regular, muted);
+        ui.opacity = whole;
         ui.ctx.set_negative(negative);
     }
     fn queue_group(

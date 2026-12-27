@@ -737,13 +737,15 @@ impl Desk {
             let (r, _) = hit(ui, id, b, item_title(&t.uri, &t.title));
             let carried = self.carry_song(ui, &r, &list, n, 42.);
             let inside = ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b));
+            let (tasted, there) = self.taste_row(ui, id, &t.uri, b, 10.);
+            ui.opacity *= there;
             let (room, h) = self.stats_line(ui, id, b, n, (plays, most, size), (inside, true), at);
             let on = self.current(&t.uri);
             let index = sub(b, 0., 0., 42., b.height());
             if h > 0.01 {
                 ui.painter().icon(index.center(), 15., if on && self.audio.is_on() { Icon::Pause } else { Icon::Play }, WHITE.fade(h))
             }
-            self.cover(ui, sub(b, 44., 8., 40., 40.), &t.art, false, Icon::Music);
+            self.cover(ui, sub(b, 44., 8., 40., 40.).expand(3. * tasted), &t.art, false, Icon::Music);
             text(ui, sub(b, 96., 8., room - 96., 21.), item_title(&t.uri, &t.title), 14.5, Weight::Semibold, if on { accent_color() } else { WHITE });
             let on_artist = self.artist_line(ui, id.with("by"), sub(b, 96., 29., room - 96., 18.), t, 12.5);
             if r.secondary_clicked && !on_artist {

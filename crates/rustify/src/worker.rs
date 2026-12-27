@@ -73,6 +73,7 @@ pub enum Event {
     Readings(String, Vec<rustify_core::readings::LineReading>),
     Translation(translate::News),
     Once(once::News),
+    Taste(taste::News),
     ConnectTracks(Vec<String>, Vec<Track>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),

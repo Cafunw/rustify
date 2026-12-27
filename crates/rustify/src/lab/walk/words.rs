@@ -217,3 +217,160 @@ async fn the_own_past_comes_back() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Alt over a list lets the songs be heard, while the one that plays waits at its place.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_are_heard_under_the_pointer() {
+    const ALT: Modifiers = Modifiers { alt: true, shift: false, ctrl: false, command: false, system: false };
+    /// Until the player says so, or for a second.
+    async fn until(w: &mut Walk, done: impl Fn(&PlayerState) -> bool) -> bool {
+        for _ in 0..80 {
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(12)).await;
+            if done(&w.desk().local) {
+                return true;
+            }
+        }
+        false
+    }
+    for (skin, tag) in skins() {
+        let shot = |name: &str| format!("taste-{tag}-{name}");
+        let (mut w, songs) = kitchen(skin, NORMAL, false).await;
+        w.desk().player.set_volume(0.5);
+        w.play("water", 1, 20_000, false).await;
+        w.go(list("m_kitchen")).await;
+        let row = |w: &Walk, name: &str| w.node(name).unwrap_or_else(|| panic!("no row {name}")).rect;
+        let list_of: Vec<Track> = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.tracks.clone(),
+            _ => panic!("no list"),
+        };
+        let nth = |has: bool, n: usize| list_of.iter().take(7).filter(|t| t.uri.contains("ferry") != has).nth(n).map(|t| t.title.clone()).expect("such a song");
+        let (first, second, none) = (nth(true, 0), nth(true, 1), nth(false, 0));
+        assert!(songs.contains(&first));
+        let a = row(&w, &first);
+        let at = |a: Rect, x: f32| vec2(a.left() + a.width() * x, a.center().y);
+
+        // Alt alone does nothing, as it begins many shortcuts. Neither does the pointer alone.
+        w.at(at(a, 0.4));
+        w.events(&[E::Modifiers(ALT)]);
+        assert!(!until(&mut w, |s| s.taste.is_some()).await, "{tag}: nothing was asked for yet");
+        // Quickly over some rows, which are not asked for.
+        for n in 0..6 {
+            w.at(at(a, 0.4) + vec2(0., 50. * n as f32));
+            w.frames(2)
+        }
+        assert!(w.desk().v.taste.asked() == 0, "{tag}");
+        w.at(at(a, 0.45));
+        assert!(until(&mut w, |s| s.taste.is_some()).await, "{tag}: the song is heard");
+        let (place, all) = w.desk().local.taste.expect("a place");
+        assert!(all == 30_000 && (10_000..14_000).contains(&place), "{tag}: {place} of {all}");
+        assert!(w.desk().v.taste.asked() <= 2, "{tag}: only where the pointer rested");
+        let waits = w.desk().local.clone();
+        assert!(waits.is_playing() && waits.now_playing.as_ref().is_some_and(|t| t.title != first));
+        w.frames(30);
+        w.save(&shot("0-row"));
+        w.at(at(a, 0.9));
+        assert!(until(&mut w, |s| s.taste.is_some_and(|t| t.0 > 22_000)).await, "{tag}: near its end");
+        w.frames(20);
+        w.save(&shot("1-end"));
+        let strip = Rect { min: vec2(a.left(), a.top() - 60.), max: vec2(a.left() + a.width() * 0.5, a.bottom() + 60.) };
+        // In Music the covers of two rows change places, and in the others the sign follows the pointer.
+        w.at(if skin == Skin::Apple { at(row(&w, &second), 0.1) } else { at(a, 0.1) });
+        assert!(w.strip(&shot("2-moves"), strip, 48, 2) > 8, "{tag}: it moves with the pointer and the sound");
+
+        // Over to another one, and to one that has no preview.
+        let b = row(&w, &second);
+        w.at(at(b, 0.2));
+        w.frames(4);
+        assert!(until(&mut w, |s| s.taste.is_some_and(|t| t.0 < 9_000)).await, "{tag}: the other song");
+        let c = row(&w, &none);
+        w.at(at(c, 0.3));
+        assert!(until(&mut w, |s| s.taste.is_none()).await, "{tag}: silence");
+        until(&mut w, |_| false).await;
+        w.save(&shot("3-none"));
+        let still = w.desk().local.position_ms;
+        assert!(still <= waits.position_ms + 250, "{tag}: it waits at {} and is at {still}", waits.position_ms);
+        // A shortcut with Alt is not in its way.
+        w.at(at(b, 0.2));
+        assert!(until(&mut w, |s| s.taste.is_some()).await);
+        w.events(&[E::Key(Key::Char('j'))]);
+        assert!(until(&mut w, |s| s.taste.is_none() && s.position_ms > still + 100).await, "{tag}: the song goes on");
+        w.events(&[E::Modifiers(Modifiers::default())]);
+        w.frames(3);
+
+        // Let go, and what played goes on where it was.
+        w.events(&[E::Modifiers(ALT)]);
+        w.at(at(b, 0.5));
+        assert!(until(&mut w, |s| s.taste.is_some()).await);
+        let still = w.desk().local.position_ms;
+        w.events(&[E::Modifiers(Modifiers::default())]);
+        assert!(until(&mut w, |s| s.taste.is_none() && s.position_ms > still + 100).await, "{tag}: it goes on");
+        assert!(w.desk().local.position_ms < still + 1_500);
+        w.wait().await;
+        assert!(!w.host.ctx.input.modifiers.alt && w.desk().v.taste.rests(), "{tag}: nothing is left of it");
+
+        // The queue is a list too.
+        w.desk().v.pane = Pane::Queue;
+        w.wait().await;
+        let q = w.desk().v.queue_rows.first().expect("a line of the queue").1;
+        w.events(&[E::Modifiers(ALT)]);
+        w.at(q.center());
+        w.at(q.center() + vec2(9., 0.));
+        assert!(until(&mut w, |s| s.taste.is_some()).await, "{tag}: from the queue");
+        w.frames(20);
+        w.save(&shot("4-queue"));
+        w.events(&[E::Modifiers(Modifiers::default())]);
+        w.wait().await;
+
+        // Who does not want it turns it off.
+        w.go(Route::Settings).await;
+        w.scroll_to("Listen under the pointer", 300.).await;
+        w.save(&shot("5-settings"));
+        w.click("Listen under the pointer");
+        assert!(w.desk().extra.no_taste);
+        w.go(list("m_kitchen")).await;
+        let a = row(&w, &first);
+        w.at(at(a, 0.4));
+        w.events(&[E::Modifiers(ALT)]);
+        w.at(at(a, 0.6));
+        assert!(!until(&mut w, |s| s.taste.is_some()).await, "{tag}: it is off");
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// The line of the time is heard while it is dragged, from a file that is on the disk.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_line_of_the_time_is_heard() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        play_sound(&mut w, "water").await;
+        w.wait().await;
+        assert!(w.desk().local.is_playing(), "{tag}");
+        let a = w.node("Seek").expect("a line to drag").rect;
+        let at = |x: f32| vec2(a.left() + a.width() * x, a.center().y);
+        w.at(at(0.2));
+        w.events(&[E::PointerDown]);
+        let before = w.desk().local.position_ms;
+        let mut heard = Vec::new();
+        for n in 0..24 {
+            w.at(at(0.2 + 0.02 * n as f32));
+            for _ in 0..6 {
+                w.frames(1);
+                tokio::time::sleep(Duration::from_millis(16)).await
+            }
+            heard.extend(w.desk().local.taste.map(|t| t.0))
+        }
+        assert!(heard.len() > 12 && heard.windows(2).all(|p| p[0] <= p[1] + 200) && heard[heard.len() - 1] > heard[0] + 60_000, "{tag}: {heard:?}");
+        assert!(w.desk().local.position_ms <= before + 700, "{tag}: what plays waits");
+        w.save(&format!("taste-{tag}-6-line"));
+        w.events(&[E::PointerUp]);
+        w.wait().await;
+        let s = w.desk().local.clone();
+        assert!(s.taste.is_none() && s.is_playing(), "{tag}");
+        assert!((s.position_ms as f32 / s.duration_ms as f32 - 0.66).abs() < 0.05, "{tag}: {} of {}", s.position_ms, s.duration_ms);
+    }
+    css::set_skin(Skin::Glass);
+}

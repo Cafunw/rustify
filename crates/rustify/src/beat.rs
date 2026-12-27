@@ -104,6 +104,11 @@ impl Desk {
             self.v.feel.light = 0.;
             return ctx.set(Id::new("beat-felt"), Felt { still, ..Felt::default() });
         }
+        if self.local.taste.is_some() {
+            // What is heard is not the song that these signs belong to, and that one waits.
+            let levels = self.v.feel.known.then_some(self.v.feel.shown);
+            return ctx.set(Id::new("beat-felt"), Felt { levels, light: 0., still: true });
+        }
         let a = self.audio.clone();
         let (on, away) = (a.is_on(), self.remote_target().is_some());
         let song = a.now_playing.as_ref().map(|t| (t.uri.clone(), t.narration.is_some()));

@@ -3213,7 +3213,10 @@ impl Desk {
         let (r, _) = hit(ui, ("song", i, &t.uri), b, name);
         let h = ui.ctx.animate_bool(r.id.with("inside"), r.hovered || self.over(ui, b), Tuning::SNAP).clamp(0., 1.);
         let on = self.current(&t.uri);
-        let art = sub(b, 0., 4., 48., 48.);
+        let (tasted, there) = self.taste_row(ui, r.id, &t.uri, b, 6.);
+        let whole = ui.opacity;
+        ui.opacity *= there;
+        let art = sub(b, 0., 4., 48., 48.).expand(3. * tasted);
         self.cover(ui, art, &t.art, false, Icon::Music);
         self.cover_play(ui, art, h, on);
         let x = 60.;
@@ -3251,6 +3254,7 @@ impl Desk {
         } else if r.clicked() {
             self.play_index(list.name, list.uri, list.tracks, i, ui.ctx.time)
         }
+        ui.opacity = whole
     }
     /// What a small cover shows under the pointer, and while its song plays.
     pub fn cover_play(&mut self, ui: &mut Ui, art: Rect, h: f32, on: bool) {
@@ -3530,7 +3534,8 @@ impl Desk {
                 self.v.key_row = Some((ui.ctx.frame, b.center()))
             }
             let carried = live && self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
-            ui.opacity = opacity * way.opacity() * self.row_there(ui, r.id, carried);
+            let (tasted, there) = if live { self.taste_row(ui, id, &t.uri, b, 6.) } else { (0., 1.) };
+            ui.opacity = opacity * way.opacity() * there * self.row_there(ui, r.id, carried);
             let menu = matches!(&self.v.menu, Some(Menu::Song(song, _) | Menu::Short(song, _)) if song.uri == t.uri);
             let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);
@@ -3554,6 +3559,7 @@ impl Desk {
             let spot = Rect::from_center_size(vec2(b.left() + 20., mid), vec2(34., 30.));
             let art = sub(b, 40., (h - 40.) * 0.5, 40., 40.);
             if list.art {
+                let art = art.expand(3. * tasted);
                 self.cover(ui, art, &t.art, false, Icon::Music);
                 if hover > 0.01 && !choosing {
                     let i = if on && self.audio.is_on() { Icon::Pause } else { Icon::Play };

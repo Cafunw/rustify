@@ -220,6 +220,23 @@ pub fn previews(offset: u64) -> (Vec<rustify_core::feed::Preview>, Option<u64>) 
     });
     if offset == 0 { (all.take(6).collect(), Some(6)) } else { (all.skip(6).take(3).collect(), None) }
 }
+/// Notes that go up and down for half a minute, as the preview of a song. Those of one album have none.
+pub fn taste(uri: &str) -> Option<Vec<u8>> {
+    if uri.contains("ferry") {
+        return None;
+    }
+    let (rate, len) = (22_050u32, 22_050 * 30u32);
+    let mut wav = [b"RIFF".as_slice(), &(len * 2 + 36).to_le_bytes(), b"WAVEfmt \x10\0\0\0\x01\0\x01\0"].concat();
+    wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend((len * 2).to_le_bytes());
+    wav.extend((0..len).flat_map(|n| {
+        let t = n as f32 / rate as f32;
+        let x = (-(t % 0.5) * 6.).exp() * ((t * 80. * std::f32::consts::TAU).sin() + 0.4 * (t * 700. * std::f32::consts::TAU).sin());
+        ((x * 18_000.) as i16).to_le_bytes()
+    }));
+    Some(wav)
+}
 /// Silence, as the sound of a preview.
 pub fn sound() -> Option<Vec<u8>> {
     std::fs::read(dir()?.join("silence.ogg")).ok()

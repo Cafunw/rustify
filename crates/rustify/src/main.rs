@@ -93,6 +93,7 @@ mod smoke;
 mod spotify;
 mod stats;
 mod tables;
+mod taste;
 mod themes;
 mod toolbar;
 mod translate;
