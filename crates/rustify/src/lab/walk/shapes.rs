@@ -118,11 +118,8 @@ async fn lyrics_and_new_songs_on_the_picture() {
         // The next song tells its name.
         let before = w.desk().audio.now_playing.clone().expect("a song").uri;
         w.key(Key::Right, true, false);
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(15)).await;
-            w.frames(1)
-        }
-        assert_ne!(w.desk().audio.now_playing.clone().expect("a song").uri, before, "{tag}");
+        // It may wait for the next bar of this one.
+        until(&mut w, "the next song", |d| d.audio.now_playing.as_ref().is_some_and(|t| t.uri != before)).await;
         w.frames(110);
         w.save(&shot("c-next"));
         // They change by themselves once that is chosen.
