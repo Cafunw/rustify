@@ -87,11 +87,20 @@ async fn lines_have_their_meaning_below() {
         let mut w = Walk::new(SMALL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
         w.play("water", 1, 20_400, true).await;
-        let uri = playing(&mut w);
-        w.desk().pages.insert(Route::Lyrics(uri), Arc::new(Page::Lyrics(japanese())));
         w.desk().extra.translate = true;
         w.desk().extra.lyric_latin = true;
         w.desk().v.pane = Pane::Lyrics;
+        w.wait().await;
+        let uri = Route::Lyrics(playing(&mut w));
+        // Its own lyrics come first, and would take the place of these.
+        for _ in 0..200 {
+            if w.desk().pages.contains_key(&uri) && !w.desk().loading.contains_key(&uri) {
+                break;
+            }
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(20)).await
+        }
+        w.desk().pages.insert(uri, Arc::new(Page::Lyrics(japanese())));
         w.wait().await;
         w.wait().await;
         assert!(w.node("Translation").is_some(), "{tag}: Spotify brought it along, without a key");
