@@ -1910,18 +1910,21 @@ impl Desk {
                 self.toggle()
             }
         }
+        if let Some(ring) = self.next_ring(ui.ctx).filter(|_| !speech) {
+            ring.draw(ui, at[3], sizes[1] + 12.)
+        }
         if !speech && glyph(ui, "next", at[3], sizes[1], Icon::Forward, tr("Next"), rest, false).clicked() {
             self.skip(1)
         }
     }
     /// The seek line in `a`. Returns where it stands, from 0 to 1.
     pub fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
-        let now = self.seek_at();
+        let now = self.seek_at(ui.ctx);
         let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"));
         self.seek_to(to, done, now)
     }
-    fn seek_at(&self) -> f32 {
-        self.v.seek.unwrap_or_else(|| (self.audio.position_ms / 125 * 125) as f32 / self.audio.duration_ms.max(1) as f32)
+    fn seek_at(&self, ctx: &Context) -> f32 {
+        self.v.seek.unwrap_or_else(|| (self.shown_position(ctx) / 125 * 125) as f32 / self.audio.duration_ms.max(1) as f32)
     }
     /// Takes over what a bar for the position returned.
     fn seek_to(&mut self, to: Option<f32>, done: bool, now: f32) -> f32 {
@@ -2046,6 +2049,9 @@ impl Desk {
             ui.opacity = opacity * (1. - loud * 2.);
             for (n, z, i, label, pane) in [(139., 22., Icon::Quote, "Lyrics", Pane::Lyrics), (101., 21., Icon::ListBullet, "Queue", Pane::Queue), (63., 20., Icon::Speaker, "Connect", Pane::Connect)] {
                 let mut z = z;
+                if pane == Pane::Connect {
+                    self.v.devices_button = Rect::from_center_size(at(w - n), Vec2::splat(36.))
+                }
                 if pane == Pane::Queue {
                     self.v.queue_button = Rect::from_center_size(at(w - n), Vec2::splat(36.));
                     z *= self.gulped("queue", self.v.queue_button).width() / 36.
@@ -2100,7 +2106,7 @@ impl Desk {
         }
         // That line grows, and the time stands above it. Speech between two songs cannot be skipped through.
         if t.narration.is_none() {
-            let (x, wide, now) = (a.left() + left, right - left, self.seek_at());
+            let (x, wide, now) = (a.left() + left, right - left, self.seek_at(ui.ctx));
             let zone = Rect { min: vec2(x, a.top() + lerp(42., 28., was)), max: vec2(x + wide, a.bottom()) };
             let (to, done, h) = slim_in(ui, "seek", zone, now, tr("Seek"), |h| rect(x, a.top() + lerp(47.3, 36.5, h), wide, lerp(2.2, 8., h)));
             ui.ctx.set(id, h);
@@ -2475,7 +2481,10 @@ impl Desk {
         let face = Rect { min: vec2(far.left(), if t < 1. { s.top() } else { far.top() }), max: far.max };
         ctx.painter(layer, far).gradient(face, 0., color.lerp(Color::BLACK, 0.3), color.lerp(Color::BLACK, 0.72), vec2(0.3, 1.));
         if let Some(song) = &song {
-            self.haze_on(ctx, layer, face, &song.art, 1., self.audio.is_playing())
+            self.haze_on(ctx, layer, face, &song.art, 1., self.audio.is_playing());
+            if let Some((next, there)) = self.dissolves(ctx) {
+                self.haze_on(ctx, layer, face, &next.art, there, false)
+            }
         }
         Ui::new(ctx, layer, id, s).in_rect("all", s, |ui| {
             let a = ui.available();

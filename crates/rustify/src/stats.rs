@@ -225,7 +225,12 @@ impl Meter {
         if on && r.heard == r.written {
             r.piece.at = at
         }
-        r.add(r.since(a.position_ms, now));
+        // What is played once more after a pause was counted before it.
+        let new = match a.again.filter(|g| r.position <= g.until_ms && a.position_ms >= g.from_ms) {
+            Some(g) => Duration::from_millis(a.position_ms.saturating_sub(g.until_ms)),
+            None => Duration::MAX,
+        };
+        r.add(r.since(a.position_ms, now).min(new));
         (r.on, r.seen, r.position) = (on, now, a.position_ms);
         if on {
             r.rested = now
@@ -923,6 +928,29 @@ mod tests {
         assert_eq!(plays("dddd", 3., false, 1, 2), (None, None), "skipped at once");
         assert_eq!(plays("eeeee", 3., true, 1, 170), (None, None), "a podcast");
         _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn what_is_heard_once_more_after_a_pause_does_not_count_twice() {
+        let mut m = Meter { file: Some(std::env::temp_dir().join("rustify-never-written.jsonl")), ..Default::default() };
+        let start = Instant::now();
+        let mut a = PlayerState { now_playing: Some(Piece { uri: "a".into(), len: 180_000, ..Default::default() }.track(0)), playing: true, playback_generation: 1, position_ms: 60_000, ..Default::default() };
+        let mut look = |a: &PlayerState, ms: u64| {
+            m.follow(a, start + Duration::from_millis(ms), 1_800_000_000);
+            m.run.as_ref().unwrap().heard.as_millis()
+        };
+        look(&a, 0);
+        a.position_ms = 61_000;
+        assert_eq!(look(&a, 1000), 1000);
+        a.paused = true;
+        look(&a, 1100);
+        a.paused = false;
+        a.position_ms = 58_000;
+        a.again = Some(rustify_player::Again { from_ms: 58_000, until_ms: 61_000 });
+        assert_eq!(look(&a, 60_000), 1100);
+        for (position, heard) in [(59_000, 1100), (60_900, 1100), (62_000, 2100), (63_000, 3100)] {
+            a.position_ms = position;
+            assert_eq!(look(&a, position + 2_000), heard, "at {position}")
+        }
     }
     #[test]
     fn what_was_heard_is_added_up_by_day_and_month() {
