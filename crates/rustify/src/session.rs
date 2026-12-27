@@ -378,17 +378,13 @@ impl Desk {
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SetVolumes(extra.output_volumes.clone()));
-        player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
-        player.send(awake::watch(&extra));
-        player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
-        player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
+        extra.tell(&player);
         extra.tune(player.equalizer());
         player.send(PlayerCommand::SetOutput(extra.output_id()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
-        player.even_out(extra.even_out);
         player.set_shuffle(prefs.shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
