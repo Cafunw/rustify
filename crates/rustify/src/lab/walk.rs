@@ -9251,8 +9251,15 @@ async fn the_menu_of_the_player_flows_back() {
         w.click("More controls");
         w.wait().await;
         w.tap(Key::Escape);
-        w.frames(9);
-        let left = popup_cover(&mut w.host.ctx, Desk::more_id());
+        // It covers its button until it is close to it, however long the menu is.
+        let mut left = 1.;
+        for _ in 0..30 {
+            if left < 1. {
+                break;
+            }
+            w.frames(1);
+            left = popup_cover(&mut w.host.ctx, Desk::more_id())
+        }
         assert!(left > 0. && left < 1., "{tag}: {left}");
         w.click("More controls");
         for n in 0..8 {

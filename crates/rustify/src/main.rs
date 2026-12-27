@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod api;
 mod apple;
+mod aside;
 mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
@@ -183,7 +184,7 @@ impl Rustify {
         let front = there && self.window.as_ref().is_some_and(|w| w.has_focus());
         if let Some(d) = self.desk.as_mut() {
             d.v.behind = !front;
-            d.v.mini_there = there && self.mini.active()
+            d.v.mini_there = there && self.mini.active() || d.v.beside.aside.on
         }
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
@@ -501,6 +502,22 @@ impl Rustify {
     fn skin(&self) -> Option<Skin> {
         self.desk.as_ref().map_or(self.stored_skin, |d| d.extra.skin)
     }
+    /// How large the interface is, for the size of the version and what the listener chose.
+    fn usual_zoom(&self) -> f32 {
+        // Spotify's 100 % is about a step smaller than the glass layout's usual size.
+        let usual = match self.skin() {
+            Some(Skin::Spotify) => USUAL * 0.9,
+            // As large as everything else on a Mac.
+            Some(Skin::Apple) => 1.,
+            _ => USUAL,
+        };
+        usual
+            * self.display.unwrap_or(1.)
+            * self
+                .desk
+                .as_ref()
+                .map_or_else(|| zoom(self.stored_zoom), |d| zoom(d.extra.zoom))
+    }
     fn apply_skin(&self, ctx: &mut Context) {
         let skin = self.skin().unwrap_or_default();
         css::set_skin(skin);
@@ -515,22 +532,10 @@ fn chosen_limit(d: &Desk) -> Option<Duration> {
 impl App for Rustify {
     fn zoom(&self) -> f32 {
         // The mini player is small whatever the size of everything else.
-        if self.mini.active() {
-            return 1.;
-        }
-        // Spotify's 100 % is about a step smaller than the glass layout's usual size.
-        let usual = match self.skin() {
-            Some(Skin::Spotify) => USUAL * 0.9,
-            // As large as everything else on a Mac.
-            Some(Skin::Apple) => 1.,
-            _ => USUAL,
-        };
-        usual
-            * self.display.unwrap_or(1.)
-            * self
-                .desk
-                .as_ref()
-                .map_or_else(|| zoom(self.stored_zoom), |d| zoom(d.extra.zoom))
+        if self.mini.active() { 1. } else { self.usual_zoom() }
+    }
+    fn window_zoom(&self, key: &'static str) -> f32 {
+        if key == beside::PLAYER { self.usual_zoom() } else { 1. }
     }
     fn decorations(&self) -> bool {
         !chrome::OWN_FRAME
@@ -578,12 +583,20 @@ impl App for Rustify {
     }
     fn rest(&mut self, ctx: &mut Context) {
         if let Some(d) = &mut self.desk {
-            d.movie.release_video(ctx);
+            if !d.v.beside.aside.shows_cover() {
+                d.movie.release_video(ctx)
+            }
             d.art.rest(ctx);
         }
     }
     fn windows(&mut self, screens: &dyn Fn() -> Vec<Screen>) -> Vec<WindowSpec> {
-        self.desk.as_mut().map_or_else(Vec::new, |d| d.windows_beside(screens))
+        let mut all = self.desk.as_mut().map_or_else(Vec::new, |d| d.windows_beside(screens));
+        if let Some(s) = all.iter_mut().find(|s| s.key == beside::PLAYER) {
+            // What it has to have room for grows with everything else.
+            let z = self.usual_zoom();
+            s.min_size = (s.min_size.0 * z, s.min_size.1 * z)
+        }
+        all
     }
     fn update_window(&mut self, key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>) {
         if let (Some(d), Some(glow)) = (self.desk.as_mut(), self.glow) {

@@ -7,6 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Their keys.
 pub const LYRICS: &str = "lyrics";
+pub const PLAYER: &str = "player";
 
 /// Without a frame of the main window for this long, one beside it does what comes with every frame: it
 /// takes what was loaded and follows the player.
@@ -34,12 +35,17 @@ pub struct Beside {
     /// One was moved at this time, which is not saved yet.
     moved: Option<Instant>,
     pub lyrics: overlay::Over,
+    pub aside: aside::Aside,
 }
 impl Beside {
     /// The main window draws a frame.
     pub fn main_draws(&mut self, ctx: &Context) {
         self.main_at = ctx.time;
         self.draws = !ctx.software_renderer()
+    }
+    /// Windows beside the main one can be drawn at all.
+    pub fn draws(&self) -> bool {
+        self.draws
     }
     /// Windows can stay on top and stand where they are put. Wayland leaves neither to a program.
     pub fn floats(&self) -> bool {
@@ -52,7 +58,7 @@ pub fn pixels(size: [f32; 2], s: &Screen) -> [i32; 2] {
     size.map(|v| (v as f64 * s.scale).round() as i32)
 }
 /// Whether enough of a window would be on a screen to see it and to take hold of it.
-fn within_reach(p: &Place, screens: &[Screen]) -> bool {
+pub fn within_reach(p: &Place, screens: &[Screen]) -> bool {
     const ENOUGH: [f64; 2] = [120., 40.];
     screens.iter().any(|s| {
         let size = pixels(p.size, s);
@@ -93,6 +99,7 @@ impl Desk {
         let mut all = Vec::new();
         if self.v.beside.draws {
             all.extend(self.overlay_window(screens));
+            all.extend(self.aside_window(screens));
         }
         self.v.beside.any = !all.is_empty();
         all
@@ -106,18 +113,21 @@ impl Desk {
         h.finish()
     }
     /// Draws a frame of one of them. `glow` is the light behind the player.
-    pub fn draw_beside(&mut self, key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>, _glow: ImageId) {
+    pub fn draw_beside(&mut self, key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>, glow: ImageId) {
         self.art.beside(true);
         if ctx.time - self.v.beside.main_at > GONE {
             self.tick(ctx)
         } else {
+            self.toast_pressed(ctx);
             self.follow_player(ctx)
         }
         self.apply_look(ctx);
         // The desktop shows around what is painted, or there has to be something.
         ctx.clear_color = if info.see_through { Color::TRANSPARENT } else { Color::hex(0x101014) };
-        if key == LYRICS {
-            self.draw_overlay(ctx, info)
+        match key {
+            LYRICS => self.draw_overlay(ctx, info),
+            PLAYER => self.draw_aside(ctx, info, glow),
+            _ => {}
         }
         self.art.beside(false);
         // Something may have happened that nobody said here, such as a jump within the song.
@@ -131,6 +141,7 @@ impl Desk {
     pub fn moved_beside(&mut self, key: &'static str, place: WindowPlace) {
         let moved = match key {
             LYRICS => self.overlay_moved(place),
+            PLAYER => self.aside_moved(place),
             _ => false,
         };
         if moved {
@@ -139,8 +150,10 @@ impl Desk {
     }
     /// The system closed one, or could not open it.
     pub fn closed_beside(&mut self, key: &'static str) {
-        if key == LYRICS {
-            self.show_overlay(false)
+        match key {
+            LYRICS => self.show_overlay(false),
+            PLAYER => self.show_aside(false),
+            _ => {}
         }
         self.save()
     }

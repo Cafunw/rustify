@@ -889,6 +889,8 @@ pub struct Extras {
     /// Steps larger or smaller than usual, and where the listener left that window.
     pub desk_lyrics_size: i8,
     pub desk_lyrics_place: Option<beside::Place>,
+    /// The same for the window with the big player.
+    pub own_player_place: Option<beside::Place>,
     /// From before there were modes. [`Desk::new`] turns it into one.
     #[serde(skip_serializing)]
     pub no_sweep: bool,
@@ -1385,7 +1387,9 @@ pub struct View {
     /// The listener looks at another window.
     pub behind: bool,
     pub beside: beside::Beside,
-    /// The small player is on the screen.
+    /// What is drawn now is the big player in its own window, and not in the main one.
+    pub apart: bool,
+    /// The small player is on the screen, or the big one in a window of its own.
     pub mini_there: bool,
     /// The song that the listener knows of.
     pub song_told: String,

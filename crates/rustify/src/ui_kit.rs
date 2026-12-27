@@ -2169,7 +2169,8 @@ impl Desk {
     /// The colors of a cover on `layer`, in `s`, drifting slowly while it plays.
     pub fn haze_on(&mut self, ctx: &mut Context, layer: usize, s: Rect, art: &ImageSet, alpha: f32, moving: bool) {
         let Some((id, light)) = urls(art).find_map(|u| self.art.images.get(&*u).map(|e| (e.blur, e.light))) else { return };
-        let moving = moving && !ctx.theme.reduce_motion && ctx.quality != Quality::Low && ctx.input.focused;
+        // On a second screen it is looked at while the listener works in another window.
+        let moving = moving && !ctx.theme.reduce_motion && ctx.quality != Quality::Low && (ctx.input.focused || self.v.apart);
         let clock = Id::new("haze");
         let (mut t, mut since): (f64, f64) = ctx.get(clock);
         if moving {

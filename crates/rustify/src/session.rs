@@ -700,7 +700,7 @@ impl Desk {
     }
     /// Closes the lyrics where they lie over the page that opens. In the Apple Music version the settings
     /// have their switches at the edge that the sheet takes, so they close whatever lies there.
-    fn uncover(&mut self, r: &Route) {
+    pub fn uncover(&mut self, r: &Route) {
         let settings = css::apple() && *r == Route::Settings;
         if self.v.pane == Pane::Lyrics && css::spotify() || settings {
             self.v.pane = Pane::None;
@@ -1994,14 +1994,18 @@ impl Desk {
         self.track_transition(ctx, &display);
         self.audio = display
     }
-    pub fn tick(&mut self, ctx: &mut Context) {
-        self.art.begin();
+    /// Does what the button in a message says.
+    pub fn toast_pressed(&mut self, ctx: &mut Context) {
         match ctx.take_toast_action() {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
+    }
+    pub fn tick(&mut self, ctx: &mut Context) {
+        self.art.begin();
+        self.toast_pressed(ctx);
         self.themes_tick(ctx);
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
@@ -2320,7 +2324,10 @@ impl Desk {
                     }
                 }
                 Event::LibraryFolder(folder, request, result) => {
-                    if let Some(menus::Submenu::Pick(pick)) = self.v.submenu.as_mut() {
+                    // The menu of the player in its own window is not in its place here.
+                    let menus = [&mut self.v.submenu, &mut self.v.beside.aside.own.submenu];
+                    let mut asked = menus.into_iter().flatten().filter(|m| matches!(m, menus::Submenu::Pick(p) if p.request == request));
+                    if let Some(menus::Submenu::Pick(pick)) = asked.next() {
                         if pick.request == request
                             && pick.folder.as_ref().is_some_and(|f| f.uri == folder)
                         {
@@ -2538,7 +2545,8 @@ impl Desk {
         }
         let can_canvas =
             cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
-        let panel = (self.v.pane == Pane::Details || self.v.expanded)
+        let own = self.v.beside.aside.shows_cover();
+        let panel = (self.v.pane == Pane::Details || self.v.expanded || own)
             && !ctx.software_renderer()
             && !uri.is_empty();
         // Look up Canvas metadata as soon as a track starts, so opening Now Playing does not
@@ -2553,7 +2561,7 @@ impl Desk {
             let token = self.movie.next_token();
             self.movie.meta_task = Some(self.jobs.canvas_meta(uri.to_owned(), token));
         }
-        let visible = panel && (self.v.pane == Pane::Details || self.v.stage.mode == 0);
+        let visible = panel && (self.v.pane == Pane::Details || self.v.expanded && self.v.stage.mode == 0 || own);
         if !visible || !self.extra.canvas {
             // Let the closing animation finish and avoid decoding again on a quick reopen.
             if !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
@@ -2575,6 +2583,7 @@ impl Desk {
     }
     pub fn windows(&mut self, win: Option<&Window>) {
         let Some(w) = win else { return };
+        self.v.beside.aside.look(w);
         if self.extra.no_keys {
             self.media = None;
             self.v.media_tried = false

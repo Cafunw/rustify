@@ -1,6 +1,7 @@
 //! Walks: more than one window.
 use super::*;
-use crate::beside::LYRICS;
+use crate::beside::{LYRICS, PLAYER};
+use rust_glass::context::HostCommand;
 
 /// The desktop of these walks: one monitor with a task bar, and more pixels than points.
 const DESKTOP: Screen = Screen { at: (0, 0), size: (2400, 1350), free_at: (0, 0), free_size: (2400, 1290), scale: 1.25, primary: true };
@@ -44,6 +45,22 @@ impl Walk {
         self.side(key, &[E::PointerMoved(at)]);
         self.side(key, &[E::PointerDown]);
         self.side(key, &[E::PointerUp])
+    }
+    fn side_key(&mut self, key: &'static str, k: Key, shift: bool) {
+        self.side(key, &[E::Modifiers(Modifiers { shift, ..Default::default() }), E::Key(k)]);
+        self.side(key, &[E::Modifiers(Modifiers::default())])
+    }
+    /// Whether it asked for the main window since the last time.
+    fn main_was_called(&mut self, key: &'static str) -> bool {
+        let all = std::mem::take(&mut self.host.window_ctx(key).expect("it is open").host_commands);
+        all.iter().any(|c| matches!(c, HostCommand::Show))
+    }
+    /// Draws both windows by turns until what they load is there.
+    async fn both(&mut self, key: &'static str) {
+        for _ in 0..3 {
+            self.wait().await;
+            self.sides(key, 25)
+        }
     }
     /// The window over a desktop that is bright on the left and dark on the right.
     fn side_image(&mut self, key: &'static str) -> image::RgbaImage {
@@ -231,6 +248,116 @@ async fn lyrics_over_other_windows_without_effects() {
         w.sides(LYRICS, 4);
         w.side_save(LYRICS, &format!("over-{tag}-opaque"));
         assert!(w.host.window_pixels(LYRICS).chunks_exact(4).all(|p| p[3] == 255), "{tag}: nothing shows through");
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// The big player moves into a window of its own, and the main one is free for pages.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn big_player_in_its_own_window() {
+    for (skin, tag) in skins() {
+        let shot = |name: &str| format!("aside-{tag}-{name}");
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        w.desk().expand_player();
+        w.wait().await;
+        // Its button for more is about the song in the Apple version, which has one for this instead.
+        let apple = skin == Skin::Apple;
+        if !apple {
+            w.click("More controls");
+            w.frames(30)
+        }
+        w.save(&shot("menu"));
+        w.click("Player in its own window");
+        w.wait().await;
+        assert!(!w.desk().v.expanded, "{tag}: it left the main window");
+        let s = w.opened(PLAYER, 1.25);
+        assert!(s.takes_focus && s.in_taskbar && s.resizable && !s.on_top && !s.see_through && !s.full_screen, "{tag}: {s:?}");
+        assert!(s.title.starts_with("Long Way Down to Water"), "{tag}: {}", s.title);
+        assert_eq!(s.at, Some((550, 220)), "{tag}: in the middle");
+        assert!(w.side_strip(PLAYER, &shot("comes"), 24, 6).await > 1, "{tag}: it comes into sight");
+        w.both(PLAYER).await;
+        w.side_save(PLAYER, &shot("cover"));
+
+        // The main window goes elsewhere, and this one stays as it is.
+        w.go(Route::item("spotify:album:arcade")).await;
+        w.both(PLAYER).await;
+        w.save(&shot("main"));
+        assert!(!w.main_was_called(PLAYER) && w.side_find(PLAYER, "Close window").is_some());
+
+        w.side_click(PLAYER, "Lyrics");
+        w.live(PLAYER, 40).await;
+        w.both(PLAYER).await;
+        w.side_save(PLAYER, &shot("lyrics"));
+        assert_eq!((w.desk().v.stage.mode, w.desk().v.beside.aside.own.stage.mode), (0, 1), "{tag}: each has its own");
+        w.side_click(PLAYER, "Queue");
+        w.both(PLAYER).await;
+        w.side_save(PLAYER, &shot("queue"));
+        assert_eq!(w.desk().v.pane, Pane::None, "{tag}: the main window has no panel");
+        w.side_click(PLAYER, "Queue");
+        w.sides(PLAYER, 40);
+
+        // Its menus open there, and pages in the main window, which comes forward.
+        if apple {
+            w.side_click(PLAYER, "More options")
+        } else {
+            w.side_click(PLAYER, "More controls");
+            w.sides(PLAYER, 30);
+            w.side_save(PLAYER, &shot("more"));
+            w.side_click(PLAYER, "Devices");
+            w.both(PLAYER).await;
+            w.side_save(PLAYER, &shot("devices"));
+            w.side_key(PLAYER, Key::Escape, false);
+            w.sides(PLAYER, 40);
+            w.side_click(PLAYER, "More controls");
+            w.sides(PLAYER, 30);
+            w.side_click(PLAYER, "Song options")
+        }
+        assert!(w.side_find(PLAYER, "Player in its own window").is_none() && w.side_find(PLAYER, "Mini player").is_none(), "{tag}");
+        w.sides(PLAYER, 30);
+        w.side_save(PLAYER, &shot("song"));
+        w.main_was_called(PLAYER);
+        w.side_click(PLAYER, "Go to album");
+        w.sides(PLAYER, 30);
+        assert_eq!(w.desk().route.uri(), "spotify:album:water", "{tag}");
+        assert!(w.main_was_called(PLAYER) && !w.desk().v.expanded, "{tag}: the page is in the main window");
+        assert!(w.desk().v.beside.aside.on, "{tag}: and the player stays");
+
+        // The keys of the player work, and the whole screen is that of this window.
+        let paused = w.desk().player.snapshot().paused;
+        w.side_key(PLAYER, Key::Space, false);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        w.sides(PLAYER, 3);
+        assert_ne!(w.desk().player.snapshot().paused, paused, "{tag}");
+        w.side_key(PLAYER, Key::Space, false);
+        w.side_key(PLAYER, Key::F(11), false);
+        assert!(w.want(PLAYER).full_screen && !w.desk().v.fullscreen, "{tag}");
+        w.host.open_window(PLAYER, 2400, 1350, 1.25, false);
+        w.both(PLAYER).await;
+        w.side_save(PLAYER, &shot("whole"));
+        w.side_key(PLAYER, Key::Escape, false);
+        assert!(!w.want(PLAYER).full_screen, "{tag}");
+
+        // Where it was left it opens again.
+        w.app.window_moved(PLAYER, WindowPlace { at: Some((40, 30)), size: (520., 560.), filled: false });
+        w.opened(PLAYER, 1.25);
+        w.both(PLAYER).await;
+        w.side_save(PLAYER, &shot("small"));
+        w.side_click(PLAYER, "Queue");
+        w.both(PLAYER).await;
+        w.side_save(PLAYER, &shot("small-queue"));
+        w.side_key(PLAYER, Key::Escape, false);
+        w.sides(PLAYER, 40);
+        w.side_click(PLAYER, "Close window");
+        assert!(w.wanted().is_empty(), "{tag}: closed");
+        w.host.close_window(PLAYER);
+        w.key(Key::F(11), false, true);
+        let s = w.want(PLAYER);
+        assert_eq!((s.at, s.size), (Some((40, 30)), (520., 560.)), "{tag}");
+        w.key(Key::F(11), false, true);
+        assert!(w.wanted().is_empty(), "{tag}: the same keys close it");
     }
     css::set_skin(Skin::Glass);
 }

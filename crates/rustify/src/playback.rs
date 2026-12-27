@@ -950,7 +950,7 @@ impl Desk {
         let id = Self::more_id();
         let (mut close, mut song, mut key, mut show) = (false, false, false, false);
         let volume = self.v.more_has_volume;
-        let [mini, full, find] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::ShowPlaying].map(|a| self.extra.shortcuts.label(a));
+        let [mini, full, own, find] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
@@ -1017,6 +1017,11 @@ impl Desk {
                 self.full_screen();
                 close = true
             }
+            let out = self.v.beside.aside.on;
+            if self.can_stand_aside() && ui.add(MenuItem::new(tr("Player in its own window")).icon(Icon::Window).shortcut(&own).checked(out)).clicked() {
+                self.show_aside(!out);
+                close = true
+            }
         });
         if close {
             ctx.set_popup(id, false)
@@ -1034,6 +1039,9 @@ impl Desk {
         }
     }
     pub fn full_screen(&mut self) {
+        if self.v.apart {
+            return self.fill_aside();
+        }
         self.v.fullscreen ^= true;
         self.v.fullscreen_once = false;
         if self.v.fullscreen {
