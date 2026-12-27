@@ -336,8 +336,10 @@ impl Desk {
                 let name = done.at.file_name().unwrap_or_default().to_string_lossy();
                 let text = match (done.one, done.missed) {
                     (true, _) => tf("Saved as “{name}”", &[("name", &name)]),
-                    (_, 0) => i18n::tn("{count} list saved", "{count} lists saved", done.saved as u64),
-                    (_, n) => tf("{count} lists saved, {missed} couldn’t be loaded", &[("count", &done.saved.to_string()), ("missed", &n.to_string())]),
+                    (_, missed) => {
+                        let saved = i18n::tn("{count} list saved", "{count} lists saved", done.saved as u64);
+                        if missed == 0 { saved } else { format!("{saved} · {}", tf("{count} couldn’t be loaded", &[("count", &i18n::format_count(missed as u64))])) }
+                    }
                 };
                 ctx.toast_action(Some(if done.missed > 0 { Icon::Warning } else { Icon::Check }), &text, tr("Open folder"), SHOW);
                 self.v.tables.at = Some(done.at)

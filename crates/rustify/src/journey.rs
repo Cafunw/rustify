@@ -468,7 +468,7 @@ impl Desk {
     /// How long it is to be, and what can be done with it.
     fn journey_tools(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
-        let save = tr("Save as playlist");
+        let save = tr("Save as a playlist");
         let other = tr("Another path");
         let (play_w, save_w, other_w) = (button_width(ui, tr("Play"), 14., 51., 96.), button_width(ui, save, 14., 51., 96.), button_width(ui, other, 14., 51., 96.));
         let buttons = play_w + save_w + other_w + 16. + 44.;
@@ -523,7 +523,7 @@ impl Desk {
         let (has, wanted) = (self.v.journey.way.len(), self.v.journey.length());
         if has < wanted {
             ui.space(10.);
-            para(ui, &tf("Only {count} songs fit between them.", &[("count", &has.to_string())]))
+            para(ui, &i18n::tn("Only {count} song fits between them.", "Only {count} songs fit between them.", has as u64))
         }
     }
     /// The two ends reach for each other while the songs between them are looked for.

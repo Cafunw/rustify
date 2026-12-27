@@ -293,7 +293,7 @@ async fn liked_songs_are_filtered_by_several_things() {
             // It is forgotten, and comes back.
             w.events(&[E::Modifiers(Modifiers { alt: true, shift: true, ..Default::default() }), E::Key(Key::Char('f')), E::Modifiers(Modifiers::default())]);
             w.frames(40);
-            w.click("Forget filter");
+            w.click("Delete filter");
             w.frames(20);
             assert!(w.desk().extra.filters.is_empty(), "{tag}");
             w.press(undo_button(&w).expect("a way back"));
@@ -411,12 +411,12 @@ async fn playlists_fill_themselves() {
             w.wait().await;
             w.save(&shot("order"));
             w.click("New songs at the end");
-            part(&mut w, "How many songs: All of them").await;
+            part(&mut w, "How many songs: All songs").await;
             w.save(&shot("count"));
             w.click("25 songs");
             found(&mut w).await;
             assert!(says_there(&w, "25 songs"), "{tag}");
-            w.click("All of them");
+            w.click("All songs");
             w.wait().await;
             for _ in 0..6 {
                 w.at(vec2(size.0 as f32 * 0.5, size.1 as f32 * 0.5));
@@ -472,11 +472,11 @@ async fn playlists_fill_themselves() {
             w.desk().v.smart.hurry(SAVED);
             looked(&mut w).await;
             w.save(&shot("updated"));
-            assert!(says(&w, "“Road and kitchen”: 1 song went"), "{tag}: {:?}", w.host.ctx.toast_texts().collect::<Vec<_>>());
+            assert!(says(&w, "“Road and kitchen”: 1 song removed"), "{tag}: {:?}", w.host.ctx.toast_texts().collect::<Vec<_>>());
             let now = uris(&mut w, SAVED);
             assert!(!now.contains(&mine[0]) && !now.contains(&hand) && now.len() == both.len() - 2, "{tag}");
             // It can be taken back, and then the song belongs to the listener.
-            w.press(undo_of(&w, "1 song went"));
+            w.press(undo_of(&w, "1 song removed"));
             w.frames(60);
             assert!(uris(&mut w, SAVED).contains(&mine[0]), "{tag}");
             w.desk().v.smart.hurry(SAVED);

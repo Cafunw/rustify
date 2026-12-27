@@ -42,7 +42,7 @@ const GIVES_UP: f64 = 5.;
 /// What the plate says about the way from one song into the other.
 fn says(a: &Tempo, b: &Tempo, fit: Fit) -> String {
     let [from, to] = [a, b].map(|t| (t.bpm.round() as u32).to_string());
-    let tempo = if from == to { tf("{bpm} BPM", &[("bpm", &from)]) } else { tf("{from} to {to} BPM", &[("from", &from), ("to", &to)]) };
+    let tempo = if from == to { tf("{bpm} BPM", &[("bpm", &from)]) } else { tf("{from} → {to} BPM", &[("from", &from), ("to", &to)]) };
     let key = match fit.keys {
         _ if !fit.beats => tr("tempos clash"),
         Some(0) => tr("same key"),

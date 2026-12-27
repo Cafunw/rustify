@@ -1742,6 +1742,19 @@ pub fn format_added_at(iso: &str) -> String {
     };
     tf(&ago_key(lang, n, unit), &[("count", &n.to_string())])
 }
+/// The same for the middle of a sentence.
+pub fn added_at_within(iso: &str) -> String {
+    within(i18n::current(), format_added_at(iso))
+}
+fn within(language: Language, text: String) -> String {
+    // Of the English texts all others start with a number or a month.
+    if language == Language::English && text != "Just now" {
+        return text;
+    }
+    // Only the first letter: German writes the days and months in it large.
+    let mut letters = text.chars();
+    letters.next().map(|c| c.to_lowercase().chain(letters).collect()).unwrap_or_default()
+}
 
 pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
@@ -1809,6 +1822,15 @@ pub fn recent_item_from_track(t: &Track) -> RecentItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_time_within_a_sentence_starts_small() {
+        let of = |language, text: &str| within(language, text.to_owned());
+        assert_eq!(of(Language::German, "Vor 3 Tagen"), "vor 3 Tagen");
+        assert_eq!(of(Language::Bulgarian, "Преди 2 дни"), "преди 2 дни");
+        assert_eq!(of(Language::English, "Just now"), "just now");
+        assert_eq!(of(Language::English, "Jan 5, 2026"), "Jan 5, 2026");
+        assert_eq!(of(Language::Turkish, ""), "");
+    }
     #[test]
     fn a_place_stays_at_its_item_through_widths() {
         let cards = ListKind::Cards { wish: 168., gap: 18. };
