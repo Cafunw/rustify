@@ -3586,7 +3586,9 @@ impl Desk {
             let below = !t.artist_names.is_empty() && (list.art || shown < 0.5 && (!record || t.artist_names != usual));
             // Where the artist has a column the sign of a download stands there alone.
             let kept = self.kept(&t.uri) != offline::Kept::No;
-            let marks = if t.explicit { 18. } else { 0. };
+            let noted = self.note_on(&list, src).is_some();
+            let comes = self.note_comes(ui, id, noted);
+            let marks = if t.explicit { 18. } else { 0. } + 22. * comes.min(1.);
             let wide = ui.ctx.measure(name, 13., Weight::Medium).x.min(title_w - marks);
             let count = t.playcount.map(format_count).filter(|_| plays && !named);
             let lines = if below || kept { 1. } else if count.is_some() { down } else { 0. };
@@ -3594,6 +3596,10 @@ impl Desk {
             text(ui, top, name, 13., Weight::Medium, if t.is_playable() || !record { WHITE } else { FAINT });
             if t.explicit {
                 explicit(ui, top.right(), top.center().y);
+            }
+            if comes > 0.01 {
+                let color = if blue { Color::WHITE } else { MUTED };
+                self.note_mark(ui, id, vec2(top.right() + marks - 22. * comes.min(1.) + 3., top.center().y), comes, &list, src, color);
             }
             let kept = if kept { self.kept_mark(ui, &t.uri, b.left() + lead, mid + 9.5) } else { 0. };
             let (mut on_artist, mut on_name) = (false, false);

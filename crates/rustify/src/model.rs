@@ -873,6 +873,8 @@ pub struct Extras {
     pub places: Vec<places::Place>,
     /// Lists do not offer to go on where they were left.
     pub no_places: bool,
+    /// The listener's notes on single songs, by the address of the playlist.
+    pub row_notes: HashMap<String, Vec<notes::Note>>,
     /// Nothing is recommended below the listener's playlists.
     pub no_suggestions: bool,
     /// What moves with the music.
@@ -1120,6 +1122,7 @@ pub struct View {
     /// When rows were last apart for something that is dragged between them.
     pub rows_part: f64,
     pub suggest: suggest::Suggest,
+    pub note_gone: Option<notes::Gone>,
     /// The gap between two rows that songs are held over, where it can tell how they would sound there.
     pub magnet: Option<magnet::Magnet>,
     /// The plate with what is dragged as it was drawn last, and what that would lie on where it was taken from.

@@ -31,6 +31,8 @@ pub enum Menu {
     ClearStats,
     /// What of a file with settings is loaded.
     Import(Box<backup::Found>),
+    /// The listener's note on a song of a playlist.
+    Note(Box<notes::Draft>),
     Song(Box<Track>, Option<(String, String)>),
     /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
     /// Spotify has. On the page of an artist it has a bit more, and does not lead there.
@@ -129,6 +131,7 @@ impl Menu {
             Clear => "clear".into(),
             ClearStats => "clear-stats".into(),
             Import(_) => "import".into(),
+            Note(d) => d.key(),
             Whole { item, .. } => format!("whole:{}", item.uri),
             Sorting(_) => "sorting".into(),
             Columns { album, .. } => format!("columns:{album}"),
@@ -144,7 +147,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Note(_) | Logout | ProfileEdit { .. })
     }
 }
 
@@ -366,6 +369,9 @@ enum Do {
     /// Once what plays now is over.
     After(Arc<[Track]>),
     Edit(String),
+    /// Opens the note on this row of a playlist, or writes one down.
+    Note(String, String),
+    KeepNote(Box<notes::Draft>),
     Pin(String, bool),
     Sleep(SleepChoice),
     /// Of this artist or song.
@@ -546,7 +552,7 @@ impl Desk {
         let from = if ctx.input.secondary_clicked { None } else { from.or(pressed_button(ctx)) };
         self.v.menu_anchor = from;
         ctx.set(open_button(), from.unwrap_or_default());
-        self.v.menu_focus = matches!(menu, Edit { .. } | ProfileEdit { .. });
+        self.v.menu_focus = matches!(menu, Edit { .. } | ProfileEdit { .. } | Note(_));
         self.v.menu = Some(menu);
         self.v.menu_exit = None;
         self.v.menu_time = ctx.time;
@@ -995,6 +1001,8 @@ impl Desk {
                                         list.push(entry);
                                     }
                                 };
+                                let noted = self.note_draft(u, id).is_some_and(|d| d.there());
+                                add(Entry::new(Icon::Memo, if noted { tr("Edit note") } else { tr("Add note") }, Do::Note(u.clone(), id.clone())));
                                 if self.playlist_sort_for(u, false).key == PlaylistSort::Custom {
                                     if i > 0 {
                                         add(Entry::new(
@@ -1495,7 +1503,7 @@ impl Desk {
     }
 
     fn menu_dims(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | ProfileEdit { .. });
+        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Import(_) | Note(_) | ProfileEdit { .. });
         let w = if matches!(m, ProfileEdit { .. }) {
             448.
         } else if let Again(a) = m {
@@ -1530,6 +1538,7 @@ impl Desk {
             ProfileEdit { .. } => 330.,
             Delete(..) | Block(..) | Clear | ClearStats => 206.,
             Import(found) => 146. + found.tall(),
+            Note(_) => 330.,
             Again(a) => {
                 let words = ctx.layout_text(&a.told(), &TextStyle::new(14.).wrap(w - 2. * pad)).size.y;
                 let lines = again_places(ctx, a, w - 2. * pad).last().map_or(1, |b| b.3 + 1);
@@ -1879,6 +1888,11 @@ impl Desk {
                                     desc.trim().into(),
                                 )
                             }))
+                        }
+                    }
+                    Note(d) => {
+                        if notes::dialog(ui, a, d, &mut self.v.menu_focus, &mut close) {
+                            selected = Some(Do::KeepNote(d.clone()))
                         }
                     }
                     Delete(..) | Block(..) | Clear | ClearStats => {
@@ -2356,6 +2370,8 @@ impl Desk {
                 Do::Mini => self.v.mini_requested = true,
                 Do::FullScreen => self.full_screen(),
                 Do::OwnWindow => self.show_aside(!self.v.beside.aside.on),
+                Do::Note(list, row) => self.write_note(ctx, &list, &row),
+                Do::KeepNote(d) => self.keep_note(ctx, &d),
                 Do::Edit(u) => {
                     if let Some(Page::List(p)) = self.pages.get(&Route::item(&u)).map(AsRef::as_ref)
                     {
@@ -2911,7 +2927,7 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool
     buttons_if(ui, a, ok, tone, true, close)
 }
 /// The same, where there may be nothing to confirm yet.
-fn buttons_if(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, ready: bool, close: &mut bool) -> bool {
+pub fn buttons_if(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, ready: bool, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
     if pill(

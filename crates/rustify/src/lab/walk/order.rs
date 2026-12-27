@@ -320,3 +320,121 @@ async fn songs_are_recommended_below_a_playlist() {
     }
     css::set_skin(Skin::Glass);
 }
+/// A note is written on a song of a playlist, read where it is, and stays with the song wherever it goes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_have_notes() {
+    for (skin, tag) in skins() {
+        let (mut w, names) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("e7-notes-{tag}-{s}");
+        let words = "Mira played this on the way home from the lake, with the windows down and nobody talking.";
+        let song = names[2].clone();
+        let at = w.top(&song);
+        w.right_press(at);
+        w.frames(30);
+        w.save(&shot("menu"));
+        w.click("Add note");
+        w.frames(30);
+        // Nothing to save yet, and the letters go to the field at once.
+        w.save(&shot("empty"));
+        w.click("Save");
+        w.frames(30);
+        assert!(w.desk().extra.row_notes.is_empty() && w.desk().v.menu.is_some(), "{tag}: an empty one is no note");
+        let field = w.top("Why is this song here?");
+        w.press(field);
+        w.text(words);
+        w.frames(20);
+        w.save(&shot("written"));
+        w.click("Save");
+        w.frames(60);
+        assert!(w.desk().v.menu.is_none(), "{tag}");
+        let mark = format!("Note: {words}");
+        assert!(song_row(&w, &song).contains(w.top(&mark)), "{tag}: the mark is in the row");
+        // The text is there for a pointer that rests on the mark.
+        let on = w.top(&mark);
+        w.at(on);
+        w.frames(50);
+        w.save(&shot("read"));
+        let first = names[0].clone();
+        // Wherever its row goes, the note goes with it.
+        w.at(Vec2::ZERO);
+        let (from, to) = (song_row(&w, &song), song_row(&w, &first));
+        carry(&mut w, vec2(from.left() + 200., from.center().y), vec2(from.left() + 200., to.top() + 3.));
+        let_go(&mut w);
+        w.wait().await;
+        assert_eq!(titles(&mut w, "m_kitchen")[0], song, "{tag}");
+        assert!(song_row(&w, &song).contains(w.top(&mark)), "{tag}: it went with the song");
+        // Taken out of the playlist and back.
+        let at = w.top(&song);
+        w.right_press(at);
+        w.frames(20);
+        w.click("Remove from playlist");
+        w.wait().await;
+        assert!(w.node(&mark).is_none(), "{tag}");
+        control(&mut w, 'z');
+        w.wait().await;
+        assert!(song_row(&w, &song).contains(w.top(&mark)), "{tag}: it is back with the song");
+        // A click opens it, and it can be another text. The keys do as well.
+        w.click(&mark);
+        w.frames(30);
+        assert!(w.find("Edit note").is_some() || w.desk().v.menu.is_some(), "{tag}");
+        w.save(&shot("edit"));
+        control(&mut w, 'a');
+        w.text("Short one");
+        w.frames(4);
+        w.key(Key::Enter, true, false);
+        w.frames(40);
+        assert!(w.node("Note: Short one").is_some() && w.desk().v.menu.is_none(), "{tag}");
+        control(&mut w, 'z');
+        w.frames(40);
+        assert!(w.node(&mark).is_some(), "{tag}: the first text is back");
+        // Deleted, and taken back.
+        w.click(&mark);
+        w.frames(30);
+        w.click("Delete");
+        w.frames(40);
+        assert!(w.node(&mark).is_none() && w.desk().extra.row_notes.is_empty(), "{tag}");
+        w.save(&shot("deleted"));
+        let undo = undo_button(&w).expect("a way back");
+        w.press(undo);
+        w.frames(40);
+        assert!(w.node(&mark).is_some(), "{tag}: the note is back");
+        // It is still there when the program starts again.
+        let kept = serde_json::to_string(&w.desk().extra).expect("it can be written");
+        let read: Extras = serde_json::from_str(&kept).expect("it can be read");
+        assert_eq!(read.row_notes, w.desk().extra.row_notes, "{tag}");
+
+        // The list of another person has none.
+        w.go(list("m_rain")).await;
+        let theirs = titles(&mut w, "m_rain")[0].clone();
+        let at = w.top(&theirs);
+        w.right_press(at);
+        w.frames(20);
+        assert!(w.find("Add note").is_none(), "{tag}");
+        w.tap(Key::Escape);
+
+        // In a small window a long name makes room for the mark.
+        let (mut w, names) = kitchen(skin, SMALL, false).await;
+        let long = names.iter().max_by_key(|n| n.len()).expect("a song").clone();
+        let row = w.desk().pages[&list("m_kitchen")].clone();
+        let Page::List(l) = &*row else { panic!() };
+        for (n, name) in names.iter().enumerate().filter(|(n, name)| **name == long || *n < 2) {
+            w.app.0.write_note(&mut w.host.ctx, list("m_kitchen").uri(), &l.uids[n]);
+            w.frames(20);
+            if n == 0 {
+                w.save(&shot("small-window"));
+            }
+            w.text(&format!("About {name}"));
+            w.click("Save");
+            w.frames(30);
+        }
+        w.scroll_to(&long, 200.).await;
+        w.wait().await;
+        let at = w.top(&format!("Note: About {long}"));
+        w.at(at);
+        w.frames(50);
+        assert!(song_row(&w, &long).contains(at), "{tag}");
+        w.save(&shot("small"));
+    }
+    css::set_skin(Skin::Glass);
+}

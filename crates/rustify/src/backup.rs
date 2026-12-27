@@ -52,7 +52,7 @@ impl Part {
             Equalizer => "Equalizer",
             Keys => "Keyboard shortcuts",
             Mixes => "Mixes and song keys",
-            Library => "Sort orders, blocked artists, where you left off",
+            Library => "Sort orders, blocked artists, notes, where you left off",
             Stats => "Listening stats",
         })
     }
@@ -72,7 +72,7 @@ impl Part {
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_headphones", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
             Mixes => &["mixes", "transpose", "mix_effects"],
-            Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "places"],
+            Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "places", "row_notes"],
             Stats => &[],
         }
     }

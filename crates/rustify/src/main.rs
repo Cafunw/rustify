@@ -67,6 +67,7 @@ mod memory;
 mod menus;
 mod motion;
 mod native;
+mod notes;
 mod notices;
 mod offline;
 mod orders;

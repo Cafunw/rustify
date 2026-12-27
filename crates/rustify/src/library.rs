@@ -1710,7 +1710,14 @@ impl Desk {
             let y = b.height() * 0.5;
             let title = sub(b, text_x, if artists { y - 20. } else { y - 11. }, title_w, 22.);
             let (size, weight) = if flat { (14.5, Weight::Regular) } else { (14.5, Weight::Semibold) };
+            let noted = self.note_on(&list, src).is_some();
+            let comes = self.note_comes(ui, id, noted);
+            let title = Rect { max: vec2(title.right() - 24. * comes.min(1.), title.bottom()), ..title };
             text(ui, title, name, size, weight, if on { accent_color() } else { WHITE });
+            if comes > 0.01 {
+                let wide = ui.ctx.measure(name, size, weight).x.min(title.width());
+                self.note_mark(ui, id, vec2(title.left() + wide + 5., title.center().y), comes, &list, src, MUTED);
+            }
             let mut on_artist = false;
             if artists {
                 let mut artists_x = text_x;
@@ -2272,6 +2279,10 @@ impl Desk {
             self.save()
         }
         note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
+        if self.setting_switch(ui, tr("Recommended songs below my playlists"), !self.extra.no_suggestions) {
+            self.extra.no_suggestions ^= true;
+            self.save()
+        }
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
             self.save()
@@ -2279,10 +2290,6 @@ impl Desk {
         if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
             self.extra.no_keys ^= true;
             self.save()
-        if self.setting_switch(ui, tr("Recommended songs below my playlists"), !self.extra.no_suggestions) {
-            self.extra.no_suggestions ^= true;
-            self.save()
-        }
         }
         if !self.extra.no_keys {
             note(
