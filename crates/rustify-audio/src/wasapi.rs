@@ -32,15 +32,14 @@ impl Drop for Com {
     }
 }
 
-/// The device an output of cpal stands for, or the one that Windows uses for music.
+/// The device an output of cpal stands for, or the one that Windows uses for music. One that is not there is an
+/// error: nobody wants the speakers taken from all other programs because the headphones are gone.
 fn device(id: Option<&str>) -> windows::core::Result<IMMDevice> {
     unsafe {
         let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let chosen = id.and_then(|id| id.split_once(':')).and_then(|(_, id)| all.GetDevice(&HSTRING::from(id)).ok());
-        match chosen.filter(|d| d.GetState().is_ok_and(|s| s == DEVICE_STATE_ACTIVE)) {
-            Some(device) => Ok(device),
-            None => all.GetDefaultAudioEndpoint(eRender, eConsole),
-        }
+        let Some(id) = id else { return all.GetDefaultAudioEndpoint(eRender, eConsole) };
+        let device = all.GetDevice(&HSTRING::from(id.split_once(':').map_or(id, |(_, id)| id)))?;
+        if device.GetState()? == DEVICE_STATE_ACTIVE { Ok(device) } else { Err(AUDCLNT_E_DEVICE_INVALIDATED.into()) }
     }
 }
 fn name(device: &IMMDevice) -> Option<String> {
@@ -268,6 +267,14 @@ mod tests {
     fn a_volume_is_read_the_way_windows_means_it() {
         assert_eq!([factor(0.), factor(-20.), factor(3.)], [1., 0.1, 1.]);
         assert!(factor(-96.) < 1e-4);
+    }
+    #[test]
+    fn a_device_that_is_gone_is_not_replaced_by_another_one() {
+        // This only asks for it, and opens nothing.
+        let _com = Com::new();
+        for id in ["wasapi:{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}", "wasapi:", "nothing"] {
+            assert!(device(Some(id)).is_err(), "{id}")
+        }
     }
     #[test]
     fn a_no_of_windows_has_a_reason() {
