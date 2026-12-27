@@ -20,6 +20,8 @@ async fn song_speed() {
             assert!(w.node("Playback speed: 1×").is_none(), "nothing on the bar says what is as usual");
             w.click("More controls");
             w.frames(40);
+            w.click("Sound");
+            w.wait().await;
             w.click("Playback speed");
             w.wait().await;
             w.save(&format!("speed-{tag}-usual"));
@@ -119,6 +121,8 @@ async fn song_part() {
             let mark = |w: &mut Walk| w.desk().extra.marks.of(&uri);
             w.click("More controls");
             w.frames(40);
+            w.click("Sound");
+            w.wait().await;
             w.save(&format!("part-{tag}-menu"));
             w.click("Start and end");
             w.wait().await;
