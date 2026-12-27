@@ -85,7 +85,11 @@ pub fn hint(ui: &mut Ui, s: &str) {
     ui.painter().text(vec2(a.left() + 8., a.top()), &l, muted_color())
 }
 pub fn label(speed: f32) -> String {
-    format!("{}×", (speed * 100.).round() / 100.)
+    local(format!("{}×", (speed * 100.).round() / 100.))
+}
+/// A number with the mark for its fraction that the language has.
+pub fn local(number: String) -> String {
+    number.replace('.', &i18n::current().decimal().to_string())
 }
 
 impl Desk {
@@ -288,7 +292,7 @@ impl Desk {
 }
 fn tenths(n: f32) -> String {
     let n = (n * 10.).round() / 10.;
-    if n < 0. { format!("−{}", -n) } else { format!("+{n}") }
+    local(if n < 0. { format!("−{}", -n) } else { format!("+{n}") })
 }
 
 #[cfg(test)]

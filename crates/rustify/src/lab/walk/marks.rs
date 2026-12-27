@@ -242,3 +242,89 @@ async fn skipped_silence() {
         assert!(skips.len() == 1 && skips[0].0 == 0, "{skips:?}");
     }
 }
+
+/// Jumps leave traces on the line of the time, the pointer reads them, and an intro that is always skipped is asked about.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn traces_of_jumps() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let file = local_files::registry_path().with_file_name("jumps");
+        let _ = std::fs::remove_file(&file);
+        w.desk().v.worn = Default::default();
+        w.desk().v.worn.file = Some(file.clone());
+        play_sound(&mut w, "water").await;
+        w.wait().await;
+        let line = w.node("Seek").unwrap().rect;
+        let at = Rect { min: line.min - vec2(20., 26.), max: line.max + vec2(20., 10.) };
+        async fn stays(w: &mut Walk) {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(2_700) {
+                w.frames(1);
+                tokio::time::sleep(Duration::from_millis(15)).await
+            }
+        }
+        // Over the intro and back to one place, a few times.
+        for n in 0..4 {
+            w.desk().player.seek_ms(1_000);
+            stays(&mut w).await;
+            w.desk().seek_active(42_600 + n * 400);
+            stays(&mut w).await;
+            if n == 0 {
+                w.save(&format!("traces-{tag}-none"))
+            }
+            w.desk().player.seek_ms(170_000);
+            stays(&mut w).await;
+            w.desk().seek_active(141_000 + n * 700);
+            stays(&mut w).await;
+            if n == 2 {
+                w.save(&format!("traces-{tag}-asks"));
+                assert!(w.host.ctx.toast_texts().any(|t| t.contains("0:42")), "it asks after the third time");
+                let yes = w.host.ctx.toast_buttons().next().unwrap().center();
+                w.press(yes);
+                w.wait().await;
+                let uri = w.desk().audio.now_playing.clone().unwrap().uri;
+                assert_eq!(w.desk().extra.marks.of(&uri).from, 42_000)
+            }
+        }
+        w.at(vec2(4., 4.));
+        w.wait().await;
+        w.save(&format!("traces-{tag}-rest"));
+        let mark = vec2(line.left() + line.width() * 0.473, line.center().y);
+        w.at(mark);
+        w.strip(&format!("traces-{tag}-grows"), at, 18, 6);
+        for _ in 0..60 {
+            w.frames(2);
+            tokio::time::sleep(Duration::from_millis(15)).await
+        }
+        w.save(&format!("traces-{tag}-read"));
+        // It is there again the next time, and goes with the statistics.
+        let lines = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(lines.lines().count(), 9, "{lines}");
+        assert!(!lines.contains("spotify"));
+        w.desk().v.worn.clear();
+        w.at(vec2(4., 4.));
+        w.wait().await;
+        assert!(!file.exists());
+        w.save(&format!("traces-{tag}-cleared"));
+        // One that was played for years, with the plain line and with the wave.
+        let song = crate::worn::number("spotify:local:sound");
+        let jump = |from: u32, to: u32| format!("{song:x} {from:x} {to:x} {:x} 0\n", 3_000);
+        std::fs::write(&file, jump(1_900, 1_410).repeat(12) + &jump(2_900, 2_300).repeat(4) + &jump(1_700, 2_100).repeat(5) + &jump(1_800, 2_000).repeat(4)).unwrap();
+        w.desk().v.worn = Default::default();
+        w.desk().v.worn.file = Some(file.clone());
+        w.desk().set_mark("spotify:local:sound", Default::default());
+        w.desk().player.seek_ms(100_000);
+        for wave in [false, true] {
+            w.desk().extra.wave_bar = wave;
+            w.at(vec2(4., 4.));
+            w.wait().await;
+            w.wait().await;
+            w.save(&format!("traces-{tag}-old{}", if wave { "-wave" } else { "" }));
+            w.at(vec2(line.left() + line.width() * 0.60, line.center().y));
+            w.wait().await;
+            w.save(&format!("traces-{tag}-old{}-near", if wave { "-wave" } else { "" }));
+        }
+    }
+}

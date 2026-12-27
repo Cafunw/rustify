@@ -1954,6 +1954,7 @@ impl Desk {
                                 Block(u, n) => selected = Some(Do::Person(u.clone(), n.clone(), PersonChange::Block(true))),
                                 ClearStats => {
                                     if self.v.meter.clear() {
+                                        self.v.worn.clear();
                                         self.forget_heard();
                                         self.past_changed()
                                     }

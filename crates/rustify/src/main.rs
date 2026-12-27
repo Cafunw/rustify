@@ -114,6 +114,7 @@ mod upnext;
 mod versions;
 mod visual;
 mod wave_bar;
+mod worn;
 mod worker;
 
 use motion::Move;

@@ -798,6 +798,11 @@ fn slim_in(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, label: &str, line: 
         let colors = [Color::white(0.62 + 0.38 * h), Color::white(0.2)].map(|c| c.fade(bare));
         wave.groove.line(ui, line, 0., value, colors);
         wave.groove.ends(ui, line, 0., lerp(line.height() + 5., high(h).height(), wave.shown()));
+        let tall = lerp(line.height(), high(h).height(), wave.shown());
+        wave.groove.glow(ui, Rect::from_center_size(line.center(), vec2(line.width(), tall)), 0., value, h, wave.shown());
+        if r.hovered && !r.held {
+            wave.groove.tell(ui, id, line, 0.)
+        }
         bare *= 1. - wave.groove.shown()
     }
     ui.painter().fill(line, Corner::Capsule, Color::white(0.2 * bare));

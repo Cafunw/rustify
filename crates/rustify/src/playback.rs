@@ -373,13 +373,13 @@ impl Desk {
         let wave = Rect::from_center_size(b.center(), vec2(b.width() - 2. * inset, 18. + 4. * near));
         let past = if css::spotify() { WHITE.lerp(ui.ctx.theme.accent, near) } else { WHITE };
         self.v.wave.paint(ui, wave, pos, [past, Color::white(0.3)], (near, x));
-        if heard > 0. {
-            // The line of the slider with the parts in it that are not heard.
-            let tall = if css::spotify() { 4. } else { 3.75 } * (1. + 0.3 * near);
-            let line = Rect::from_center_size(b.center(), vec2(b.width(), tall));
-            self.v.wave.groove.line(ui, line, inset, pos, [past, Color::white(0.18)].map(|c| c.fade(1. - shown)));
-            self.v.wave.groove.ends(ui, line, inset, rust_glass::geometry::lerp(10., wave.height(), shown))
-        }
+        // The line of the slider with the parts in it that are not heard.
+        let tall = if css::spotify() { 4. } else { 3.75 } * (1. + 0.3 * near);
+        let line = Rect::from_center_size(b.center(), vec2(b.width(), tall));
+        let groove = &self.v.wave.groove;
+        groove.line(ui, line, inset, pos, [past, Color::white(0.18)].map(|c| c.fade(1. - shown)));
+        groove.ends(ui, line, inset, rust_glass::geometry::lerp(10., wave.height(), shown));
+        groove.glow(ui, Rect::from_center_size(line.center(), vec2(line.width(), rust_glass::geometry::lerp(tall, wave.height() * 0.8, shown))), inset, pos, near, shown);
         let r = ui.in_rect("seek", b, |ui| {
             ui.add(
                 Slider::new(&mut pos, 0.0..=1.0)
@@ -393,6 +393,9 @@ impl Desk {
             )
         });
         self.part_from_bar(ui, b);
+        if r.hovered && !r.held {
+            self.v.wave.groove.tell(ui, r.id, line, inset)
+        }
         let there = (shown.max(heard) > 0. && (r.hovered || r.held), r.pointer.map_or(x, |p| p.x));
         if there.0 != over {
             ui.ctx.request_repaint()

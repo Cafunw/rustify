@@ -222,6 +222,7 @@ impl Wave {
         let (value, high) = (value.clamp(0., 1.), a.height() * lerp(0.6, 1., self.awake));
         let edge = left + value * a.width();
         let corner = Corner::Circular(if skin == Skin::Spotify { 0.5 } else { WIDE * 0.5 });
+        let accent = accent_color();
         let mut p = ui.painter();
         for n in 0..count {
             let from = n * PARTS / count;
@@ -235,6 +236,10 @@ impl Wave {
                 // What the pointer would skip or play again is in between.
                 Skin::Spotify if (x > edge) != (x > near.1) => color = rest.lerp(past, if x > edge { 0.45 * near.0 } else { 1. - 0.45 * near.0 }),
                 _ => (),
+            }
+            let light = self.groove.light((x + WIDE * 0.5 - left) / a.width()) * if skin == Skin::Apple { 0.5 * near.0 } else { 0.55 + 0.25 * near.0 };
+            if light > 0.01 {
+                color = color.lerp(if skin == Skin::Spotify { accent.lerp(WHITE, 0.4) } else { WHITE }, light)
             }
             let heard = self.groove.high((x + WIDE * 0.5 - left) / a.width());
             let h = ((WIDE + (high - WIDE) * tall).min(a.height() * 1.15) * heard).max(lerp(1., WIDE, heard));

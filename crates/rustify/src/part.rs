@@ -60,7 +60,7 @@ fn rate(beside: f32) -> f32 {
 /// The time with tenths of a second.
 fn exact(ms: f32) -> String {
     let tenths = (ms.max(0.) / 100.).round() as u64;
-    format!("{}.{}", format_ms(tenths / 10 * 1000), tenths % 10)
+    speed::local(format!("{}.{}", format_ms(tenths / 10 * 1000), tenths % 10))
 }
 
 impl Desk {

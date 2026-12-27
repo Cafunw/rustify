@@ -1188,6 +1188,7 @@ impl Desk {
                 self.connect.seek(&id, ms);
             }
         } else {
+            self.v.worn.jumped(self.audio.position_ms, ms, Instant::now());
             self.player.seek_ms(ms);
         }
     }
@@ -2030,6 +2031,7 @@ impl Desk {
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
             Some(part::UNDO) => self.part_back(),
+            Some(worn::BEGIN) => self.begin_there(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2052,6 +2054,7 @@ impl Desk {
         self.taste_tick(ctx);
         self.wave_tick(ctx);
         self.groove_tick(ctx);
+        self.worn_tick(ctx);
         self.tell_song();
         self.tell_refusal(ctx);
         self.follow_heard();
