@@ -82,24 +82,29 @@ impl Desk {
     /// Plays a list from its button. With shuffle on it begins anywhere, and not with its first song each time.
     pub fn start_list(&mut self, label: &str, uri: &str, ts: &[Track]) {
         let at = if self.player.snapshot().shuffle && !uri.starts_with("spotify:show:") {
-            self.anywhere(ts)
+            self.anywhere(uri, ts)
         } else if self.is_radio(label, uri) {
-            let (fresh, now) = (self.freshness(), now_secs());
-            ts.iter().position(|t| t.is_playable() && !self.track_blocked(t) && !fresh.too_soon(t, now)).unwrap_or(0)
+            let (out, fresh, now) = (self.left_out(uri, ts), self.freshness(), now_secs());
+            let plays = |t: &&Track| t.is_playable() && !self.track_blocked(t) && !out.contains(&t.uri);
+            let first = ts.iter().position(|t| plays(&t) && !fresh.too_soon(t, now));
+            first.or_else(|| ts.iter().position(|t| plays(&t))).unwrap_or(0)
         } else {
-            0
+            let out = self.left_out(uri, ts);
+            ts.iter().position(|t| !out.contains(&t.uri)).unwrap_or(0)
         };
         self.start(label, uri, ts, at)
     }
     /// Plays a list shuffled.
     pub fn start_shuffled(&mut self, label: &str, uri: &str, ts: &[Track]) {
         self.player.set_shuffle(true);
-        self.start(label, uri, ts, self.anywhere(ts))
+        let at = self.anywhere(uri, ts);
+        self.start(label, uri, ts, at)
     }
     /// Where a shuffled list begins.
-    pub fn anywhere(&self, ts: &[Track]) -> usize {
+    pub fn anywhere(&mut self, uri: &str, ts: &[Track]) -> usize {
+        let out = self.left_out(uri, ts);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-        self.freshness().first(ts, now_secs(), nanos, |t| t.is_playable() && !self.track_blocked(t))
+        self.freshness().first(ts, now_secs(), nanos, |t| t.is_playable() && !self.track_blocked(t) && !out.contains(&t.uri))
     }
 
     /// A radio is a playlist that Spotify made. One that was not opened as a radio here is known by its name.

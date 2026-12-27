@@ -273,6 +273,7 @@ pub fn item_line(i: &LibraryItem) -> String {
     use LibraryKind::*;
     let raw_kind = match i.kind {
         Playlist => "Playlist",
+        Album if rustify_core::prerelease::is_uri(&i.uri) => "Coming soon",
         Album => "Album",
         Artist => "Artist",
         Show | YourEpisodes | Episode => "Podcast",
@@ -843,7 +844,7 @@ impl Desk {
         } else if item.subtitle.is_empty() {
             tr("Your Library").to_string()
         } else {
-            i18n::subtitle(&item.subtitle)
+            coming::card_words(&item.uri, &item.subtitle)
         };
         let held = if over { Held::Joins } else { Held::Rests };
         let art = (&item.art, item.kind == LibraryKind::Artist, item_icon(&item));
@@ -2247,6 +2248,8 @@ impl Desk {
             self.toggle_shuffle_active()
         }
         self.fresh_settings(ui);
+        self.skip_settings(ui);
+        self.ai_settings(ui);
         if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }
@@ -2502,6 +2505,8 @@ impl Desk {
             }
         }
         self.overlay_settings(ui);
+        if !searching { group(ui, tr("Scrobbling")); }
+        self.scrobble_settings(ui, &q);
         if !searching { group(ui, tr("Discord Rich Presence")); }
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;

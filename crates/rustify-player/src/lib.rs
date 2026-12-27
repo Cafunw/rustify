@@ -14,6 +14,7 @@ mod rest;
 mod watch;
 mod preview;
 mod taste;
+mod rules;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use fresh::{Freshness, Heard};
@@ -24,6 +25,7 @@ pub use outputs::Gone;
 pub use past::{Jump, Past};
 pub use rest::{Again, GoOn, MOST_BACK};
 pub use taste::TASTE_END;
+pub use rules::{Kinds, Rules};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
@@ -186,6 +188,8 @@ pub struct PlayerState {
     pub upcoming: Arc<Vec<UpcomingItem>>,
     /// How many songs before the end of the context `upcoming` has no room for.
     pub upcoming_more: usize,
+    /// How many songs of the context are still to come that the rules of the listener leave out.
+    pub upcoming_left_out: usize,
     /// How long everything lasts that comes after this song, in ms. `None` where there is no end, or where
     /// the length of a song is not known.
     pub upcoming_ms: Option<u64>,
@@ -247,6 +251,7 @@ impl Default for PlayerState {
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
             upcoming_more: 0,
+            upcoming_left_out: 0,
             upcoming_ms: None,
             past: Default::default(),
             past_serial: 0,
@@ -374,6 +379,8 @@ pub enum PlayerCommand {
     Swallow,
     EndTaste,
     SetBlockedArtists(Vec<String>),
+    /// Which songs are passed over where the listener did not pick them.
+    SetRules(Rules),
     SetOutput(Option<String>),
     /// Forgets the songs that the listener added to play next, or those that wait for the end of the context.
     ClearQueue { after: bool },
@@ -601,6 +608,9 @@ pub struct QueueModel {
     revision: u64,
     skip_dj_speech: bool,
     blocked_artists: HashSet<String>,
+    rules: Rules,
+    /// The songs of the context that those leave out.
+    left_out: HashSet<String>,
     mix_context: String,
     blends: HashMap<(String, String), Blend>,
 }
@@ -630,6 +640,8 @@ impl Default for QueueModel {
             revision: 0,
             skip_dj_speech: false,
             blocked_artists: HashSet::new(),
+            rules: Rules::default(),
+            left_out: HashSet::new(),
             mix_context: String::new(),
             blends: HashMap::new(),
         }
@@ -663,6 +675,19 @@ impl QueueModel {
             .artists
             .iter()
             .any(|a| !a.uri.is_empty() && self.blocked_artists.contains(&a.uri))
+    }
+
+    pub fn set_rules(&mut self, rules: Rules) {
+        self.rules = rules;
+        self.left_out = self.rules.leave_of(&self.context_uri, &self.context_tracks);
+        // What was played stays, so that one can go back to it.
+        let similar = self.autoplay_tracks.split_off(self.autoplay_next.min(self.autoplay_tracks.len()));
+        self.autoplay_tracks.extend(similar.into_iter().filter(|t| !self.rules.leave(t)))
+    }
+
+    /// Whether a song of the context can have its turn.
+    fn has_turn(&self, t: &Track) -> bool {
+        t.is_playable() && !self.is_blocked(t) && !self.left_out.contains(&t.uri)
     }
 
     pub fn set_context(&mut self, label: String, uri: String, tracks: Vec<Track>, start: usize) {
@@ -706,6 +731,7 @@ impl QueueModel {
                 self.seen_uris.insert(t.uri.clone());
             }
         }
+        self.left_out = self.rules.leave_of(&self.context_uri, &self.context_tracks);
         self.reset_shuffle(start);
     }
 
@@ -730,7 +756,7 @@ impl QueueModel {
     /// context/continuation. Returns the number of newly added tracks.
     pub fn append_autoplay(&mut self, tracks: Vec<Track>) -> usize {
         let mut added = 0;
-        let new = tracks.into_iter().filter(|t| !t.uri.is_empty() && !self.is_blocked(t) && !self.seen_uris.contains(&t.uri)).collect();
+        let new = tracks.into_iter().filter(|t| !t.uri.is_empty() && !self.is_blocked(t) && !self.rules.leave(t) && !self.seen_uris.contains(&t.uri)).collect();
         for t in self.freshness.leave_out(new, now_secs()) {
             if !self.seen_uris.insert(t.uri.clone()) {
                 continue;
@@ -871,7 +897,7 @@ impl QueueModel {
             }
             self.context_index = next?;
             let track = &self.context_tracks[self.context_index];
-            if track.is_playable() && !self.is_blocked(track) && !(self.skip_dj_speech && track.narration.is_some()) {
+            if self.has_turn(track) && !(self.skip_dj_speech && track.narration.is_some()) {
                 let track = track.clone();
                 self.autoplay_current = None;
                 self.aside = None;
@@ -913,7 +939,7 @@ impl QueueModel {
             return None;
         }
         let song = |i: usize| {
-            self.context_tracks.get(i).filter(plays).filter(|t| !(self.skip_dj_speech && t.narration.is_some()))
+            self.context_tracks.get(i).filter(|t| self.has_turn(t) && !(self.skip_dj_speech && t.narration.is_some()))
         };
         if let Some(track) = self.rest_of_round().find_map(song).or_else(|| self.after.iter().find(plays)) {
             return Some(track);
@@ -989,7 +1015,7 @@ impl QueueModel {
                 self.shuffle_pos -= 1;
                 let idx = self.shuffle_order[self.shuffle_pos];
                 if let Some(t) = self.context_tracks.get(idx) {
-                    if t.is_playable() && !self.is_blocked(t) {
+                    if self.has_turn(t) {
                         self.context_index = idx;
                         return Some(t.clone());
                     }
@@ -1007,7 +1033,7 @@ impl QueueModel {
             if self.context_index > 0 {
                 for idx in (0..self.context_index).rev() {
                     if let Some(t) = self.context_tracks.get(idx) {
-                        if t.is_playable() && !self.is_blocked(t) {
+                        if self.has_turn(t) {
                             self.context_index = idx;
                             return Some(t.clone());
                         }
@@ -1017,7 +1043,7 @@ impl QueueModel {
             if self.repeat == RepeatMode::Context {
                 for idx in (0..len).rev() {
                     if let Some(t) = self.context_tracks.get(idx) {
-                        if t.is_playable() && !self.is_blocked(t) {
+                        if self.has_turn(t) {
                             self.context_index = idx;
                             return Some(t.clone());
                         }
@@ -1078,7 +1104,7 @@ impl QueueModel {
 
     /// Everything that comes, once: a context that repeats has its songs in here only as far as this round goes.
     fn to_come(&self) -> impl Iterator<Item = &Track> + '_ {
-        let context = self.rest_of_round().map(|i| &self.context_tracks[i]);
+        let context = self.rest_of_round().map(|i| &self.context_tracks[i]).filter(|t| !self.left_out.contains(&t.uri));
         let similar = self.autoplay_tracks.iter().skip(self.autoplay_next);
         let all = self.up_next.iter().chain(context).chain(&self.after).chain(similar);
         all.filter(|t| !self.is_passed_over(t))
@@ -1086,8 +1112,16 @@ impl QueueModel {
 
     /// How many songs before the end of the context a list of `limit` has no room for.
     fn hidden(&self, limit: usize) -> usize {
-        let context = self.rest_of_round().map(|i| &self.context_tracks[i]);
+        let context = self.rest_of_round().map(|i| &self.context_tracks[i]).filter(|t| !self.left_out.contains(&t.uri));
         self.up_next.iter().chain(context).filter(|t| !self.is_passed_over(t)).count().saturating_sub(limit)
+    }
+
+    /// How many songs of the context are still to come that only the rules leave out.
+    fn left_out(&self) -> usize {
+        if self.left_out.is_empty() {
+            return 0;
+        }
+        self.rest_of_round().filter(|i| self.left_out.contains(&self.context_tracks[*i].uri)).count()
     }
 
     /// How long that lasts after the song that plays, which is `now`. A podcast goes at `pace`.
@@ -1126,7 +1160,7 @@ impl QueueModel {
         let shuffled = self.shuffle && self.shuffle_order.len() == len;
         let again = if shuffled { len } else { len.min(self.context_index + 1) };
         let again = (0..if wraps { again } else { 0 }).map(|n| if shuffled { self.shuffle_order[n] } else { n });
-        let of_context = |i: usize| Some((Context(i), self.context_tracks.get(i)?));
+        let of_context = |i: usize| Some((Context(i), self.context_tracks.get(i).filter(|t| !self.left_out.contains(&t.uri))?));
         let similar = self.autoplay_tracks.iter().enumerate().skip(if wraps { usize::MAX } else { self.autoplay_next });
         let item = |(source, t): (UpcomingSource, &Track)| (!self.is_passed_over(t)).then(|| UpcomingItem { source, track: t.clone() });
 
@@ -1689,6 +1723,7 @@ impl Engine {
         self.state.auto_advance = self.queue.auto_advance;
         self.state.upcoming = Arc::new(self.queue.upcoming(SHOWN));
         self.state.upcoming_more = self.queue.hidden(SHOWN);
+        self.state.upcoming_left_out = self.queue.left_out();
         self.state.upcoming_ms = self.queue.length(self.state.now_playing.as_ref(), self.state.pace);
         self.refresh_duration();
     }
@@ -2432,6 +2467,14 @@ impl Engine {
                 self.queue.set_blocked_artists(artists);
                 self.sync_queue_state();
                 self.publish();
+            }
+            PlayerCommand::SetRules(rules) => {
+                self.queue.set_rules(rules);
+                self.sync_queue_state();
+                self.publish();
+                if self.state.playing {
+                    self.prefetch_next();
+                }
             }
             PlayerCommand::SetVolume(v) => self.set_volume(v),
             PlayerCommand::SetVolumes(volumes) => self.set_volumes(volumes),
@@ -3353,6 +3396,50 @@ mod tests {
         q.set_blocked_artists(vec![]);
         q.set_context("Mix".into(), "spotify:playlist:1".into(), vec![artist_track("1", "a"), artist_track("2", "b")], 0);
         assert_eq!(q.next_track(true).unwrap().title, "2");
+    }
+
+    #[test]
+    fn rules_leave_songs_out_that_nobody_picked() {
+        let titles = |q: &QueueModel| q.upcoming(10).into_iter().map(|u| u.track.title).collect::<Vec<_>>();
+        let list = || ["a", "b - Live", "c", "d - Live", "e", "f"].map(track).to_vec();
+        let rules = |uri: Option<&str>| Rules { kinds: Kinds::LIVE, list: uri.map(|u| (u.into(), false)), ..Default::default() };
+        let mut q = QueueModel::new();
+        q.set_context("Mix".into(), "spotify:playlist:1".into(), list(), 0);
+        q.set_rules(rules(Some("spotify:playlist:1")));
+        // What the listener put there stays.
+        q.add_to_queue(track("g - Live"));
+        q.after.push(track("h - Live"));
+        assert_eq!(titles(&q), ["g - Live", "c", "e", "f", "h - Live"]);
+        assert_eq!((q.left_out(), q.hidden(2)), (2, 2));
+        assert_eq!(q.append_autoplay(["i - Live", "j"].map(track).to_vec()), 1);
+        let played: Vec<_> = std::iter::from_fn(|| {
+            let expected = q.peek_next().map(|t| t.title.clone());
+            let next = q.next_track(true).map(|t| t.title);
+            assert_eq!(next, expected);
+            next
+        }).collect();
+        assert_eq!(played, ["g - Live", "c", "e", "f", "h - Live", "j"]);
+
+        // One that is picked plays, and the way back leaves the others out as well.
+        q.set_context("Mix".into(), "spotify:playlist:1".into(), list(), 3);
+        assert_eq!(q.current_track().unwrap().title, "d - Live");
+        assert_eq!(q.next_track(true).unwrap().title, "e");
+        assert_eq!(q.previous_track().unwrap().title, "c");
+        q.repeat = RepeatMode::Context;
+        assert_eq!(titles(&q), ["e", "f", "a", "c"]);
+        q.set_shuffle(true);
+        assert!(titles(&q).iter().all(|t| !t.contains("Live")));
+        q.set_shuffle(false);
+
+        // An album is played as it is. Once the listener wants all songs again they are back.
+        q.set_context("Album".into(), "spotify:album:1".into(), list(), 0);
+        q.repeat = RepeatMode::Off;
+        assert_eq!(titles(&q).len(), 5);
+        q.append_autoplay(vec![track("k")]);
+        q.set_rules(rules(Some("spotify:album:1")));
+        assert_eq!(titles(&q), ["c", "e", "f", "k"]);
+        q.set_rules(Rules::default());
+        assert_eq!(titles(&q), ["b - Live", "c", "d - Live", "e", "f", "k"]);
     }
 
     #[test]

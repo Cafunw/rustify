@@ -212,6 +212,8 @@ pub struct HomeData {
     pub greeting: String,
     pub chips: Vec<HomeChip>,
     pub sections: Vec<HomeSection>,
+    /// The first artist of each album in it, by the URIs of both: a card only has the names.
+    pub makers: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -303,6 +305,30 @@ pub struct SearchData {
     pub authors: Vec<Card>,
     /// Offset of the next page of each group that has more results.
     pub next: HashMap<SearchGroup, u64>,
+    /// As in [`HomeData::makers`].
+    pub makers: HashMap<String, String>,
+}
+
+/// Who made the albums that are anywhere in an answer: the first artist of each, by the URIs of both.
+fn album_makers(v: &Value) -> HashMap<String, String> {
+    fn look(v: &Value, out: &mut HashMap<String, String>) {
+        match v {
+            Value::Object(all) => {
+                if all.get("__typename").and_then(Value::as_str) == Some("Album") {
+                    let text = |at: &str| v.pointer(at).and_then(Value::as_str).filter(|s| !s.is_empty());
+                    if let (Some(album), Some(artist)) = (text("/uri"), text("/artists/items/0/uri")) {
+                        out.insert(album.into(), artist.into());
+                    }
+                }
+                all.values().for_each(|v| look(v, out))
+            }
+            Value::Array(all) => all.iter().for_each(|v| look(v, out)),
+            _ => (),
+        }
+    }
+    let mut out = HashMap::new();
+    look(v, &mut out);
+    out
 }
 
 impl SearchData {
@@ -327,6 +353,7 @@ impl SearchData {
             Some(&offset) => self.next.insert(group, offset),
             None => self.next.remove(&group),
         };
+        self.makers.extend(std::mem::take(&mut page.makers));
         if group == SearchGroup::Tracks {
             let mut seen: HashSet<String> = self.tracks.iter().map(|t| t.uri.clone()).collect();
             page.tracks.retain(|t| seen.insert(t.uri.clone()));
@@ -452,6 +479,8 @@ pub struct ArtistPage {
     pub appears_on: Vec<Card>,
     /// The record that came out last.
     pub latest: Option<Card>,
+    /// The one that comes next.
+    pub coming: Option<Box<crate::prerelease::Announced>>,
     /// Facts of all records on this page, by URI.
     pub releases: HashMap<String, ReleaseFacts>,
     /// Short previews of the songs, where Spotify has them.
@@ -917,7 +946,7 @@ fn release_values(items: Option<&Value>) -> Vec<&Value> {
         .collect()
 }
 
-fn title_case_kind(kind: &str) -> String {
+pub(crate) fn title_case_kind(kind: &str) -> String {
     match kind {
         "SINGLE" => "Single".into(),
         "EP" => "EP".into(),
@@ -932,6 +961,9 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
     let data = w.get("data").filter(|d| d.get("__typename").is_some());
     let entity = data.unwrap_or(w);
     let typename = entity.get("__typename").and_then(|t| t.as_str()).unwrap_or("");
+    if entity.get("preReleaseContent").is_some() {
+        return crate::prerelease::parse_announced(entity).map(|a| a.card());
+    }
     match typename {
         "Podcast" | "Audiobook" | "Episode" | "Chapter" | "Show" => {
             let uri = entity.get("uri").or_else(|| w.get("uri"))?.as_str()?;
@@ -1489,6 +1521,7 @@ pub fn parse_home(v: &Value) -> HomeData {
         greeting,
         chips,
         sections,
+        makers: album_makers(root),
     }
 }
 
@@ -1546,6 +1579,7 @@ pub fn parse_search(v: &Value, query: &str) -> SearchData {
     let sv = v.pointer("/data/searchV2").unwrap_or(&Value::Null);
     let mut out = SearchData {
         query: query.to_string(),
+        makers: album_makers(sv),
         ..Default::default()
     };
     for group in SearchGroup::ALL {
@@ -2108,6 +2142,13 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
             track.album = own.map(|c| AlbumRef { uri: c.uri.clone(), name: c.title.clone() });
         }
     }
+    // The next record is by nobody else.
+    let coming = ["preRelease", "preReleaseV2"].into_iter().find_map(|key| crate::prerelease::parse_announced(a.get(key)?)).map(|mut next| {
+        if next.artists.is_empty() {
+            next.artists.push(ArtistRef { uri: uri.to_owned(), name: name.clone() })
+        }
+        Box::new(next)
+    });
     ArtistPage {
         cut: false,
         uri: uri.to_string(),
@@ -2137,6 +2178,7 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         related,
         appears_on,
         latest,
+        coming,
         releases,
         feed: crate::feed::link(a),
     }
@@ -3297,6 +3339,13 @@ pub fn parse_library_v3_page(v: &Value, viewer: Option<&str>) -> LibraryV3 {
             played_at: stamp("/playedAt/isoString"),
             ..Default::default()
         };
+        if let Some(next) = data.get("preReleaseContent").and_then(|_| crate::prerelease::parse_announced(data)) {
+            entry.kind = LibraryKind::Album;
+            (entry.uri, entry.name) = (next.uri.clone(), next.title.clone());
+            (entry.subtitle, entry.art, entry.color) = (next.by(), next.art, next.color);
+            items.push(entry);
+            continue;
+        }
         match typename {
             "PseudoPlaylist" => {
                 entry.name = data
@@ -4436,6 +4485,20 @@ mod tests {
         assert_eq!(s.tracks[0].title, "Creep");
         assert_eq!(s.albums.len(), 1);
         assert_eq!(s.albums[0].title, "Pablo Honey");
+    }
+
+    #[test]
+    fn answers_say_who_made_each_album() {
+        let album = |id: &str, artists: Value| json!({"__typename": "AlbumResponseWrapper", "data": {"__typename": "Album", "uri": format!("spotify:album:{id}"), "name": id, "artists": {"items": artists}}});
+        let one = |id: &str| json!([{"uri": format!("spotify:artist:{id}"), "profile": {"name": id}}, {"uri": "spotify:artist:guest", "profile": {"name": "Guest"}}]);
+        let first = parse_search(&json!({"data": {"searchV2": {"albumsV2": {"items": [album("x", one("a")), album("y", json!([]))]}}}}), "x");
+        assert_eq!(first.makers, HashMap::from([("spotify:album:x".to_string(), "spotify:artist:a".to_string())]));
+        let mut all = first;
+        all.extend(SearchGroup::Albums, parse_search(&json!({"data": {"searchV2": {"albumsV2": {"items": [album("z", one("b"))]}}}}), "x"));
+        assert_eq!((all.albums.len(), all.makers["spotify:album:z"].as_str()), (3, "spotify:artist:b"));
+        let shelf = json!({"data": {"__typename": "HomeGenericSectionData", "title": {"transformedLabel": "New"}}, "sectionItems": {"items": [{"content": album("x", one("a"))}]}});
+        let home = parse_home(&json!({"data": {"home": {"sectionContainer": {"sections": {"items": [shelf]}}}}}));
+        assert_eq!(home.makers.len(), 1);
     }
 
     #[test]

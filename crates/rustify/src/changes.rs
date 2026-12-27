@@ -287,6 +287,7 @@ impl Change {
             Like(_, false) | Likes(_, false) => tr("Removed from Liked Songs"),
             Save(i, true) if i.kind == LibraryKind::Artist => tr("Following|done"),
             Save(i, false) if i.kind == LibraryKind::Artist => tr("Unfollowed"),
+            Save(i, on) if rustify_core::prerelease::is_uri(&i.uri) => if *on { tr("Pre-saved") } else { tr("Pre-save removed") },
             Save(_, true) => tr("Saved to Your Library"),
             Save(_, false) => tr("Removed from Your Library"),
             Follow(_, true) => tr("Following|done"),
@@ -319,6 +320,7 @@ impl Change {
                     if on { actions::like_tracks(a, part).await? } else { actions::unlike_tracks(a, part).await? }
                 }
             }
+            Save(i, on) if rustify_core::prerelease::is_uri(&i.uri) => rustify_core::prerelease::pre_save(a, &i.uri, on).await?,
             Save(i, on) => match (i.kind, on) {
                 (LibraryKind::Playlist, true) => {
                     actions::add_to_rootlist(a, user, &[i.uri], Root::Top).await?
@@ -617,6 +619,7 @@ impl Desk {
             }
             Ok(new) => {
                 self.keep_edit(ctx, &undo.what);
+                self.keep_coming(&undo.what);
                 self.open_brought(&undo.what);
                 self.tell_liked(undo.message);
                 if let Some(back) = undo.back {

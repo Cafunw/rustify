@@ -1068,10 +1068,16 @@ impl Desk {
         match change {
             PersonChange::Hide(hide) => {
                 person.hidden = Some(hide);
+                if hide {
+                    self.v.friends.leave(&username)
+                }
                 ctx.toast(Some(Icon::Info), if hide { tf("{name}’s activity is hidden.", name) } else { tf("{name}’s activity will be shown in your feed when they’re sharing.", name) })
             }
             PersonChange::Block(block) => {
                 person.blocked = block;
+                if block {
+                    self.v.friends.leave(&username)
+                }
                 ctx.toast(Some(Icon::Info), if block { tr("You have blocked this account.") } else { tr("You have unblocked this account.") });
                 // They no longer follow each other.
                 let gone: Vec<Route> = self.pages.iter().filter(|(_, p)| matches!(&***p, Page::User(u) if u.username == username)).map(|(r, _)| r.clone()).collect();
@@ -1694,6 +1700,7 @@ impl Desk {
         let tracks = self.radio_order(label, uri, tracks, start);
         self.expect_start(label, uri, &tracks[start], ms);
         let first = tracks[start].uri.clone();
+        self.send_rules(uri);
         self.player
             .play_context(label.into(), uri.into(), tracks, start);
         if ms > 0 {
@@ -1811,6 +1818,10 @@ impl Desk {
     }
 
     pub fn play_route(&mut self, ctx: &mut Context, r: Route) {
+        // Nothing plays before it is out.
+        if rustify_core::prerelease::is_uri(r.uri()) {
+            return self.go(r);
+        }
         // A pressed play button picks from DJ; opening the card only opens the menu.
         if rustify_core::dj::is_uri(r.uri()) {
             if self.dj_access == Some(true) {
@@ -2027,6 +2038,8 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(coming::OPEN) => self.open_told(),
+            Some(scrobble::BACK) => self.signed_in_again(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2051,12 +2064,16 @@ impl Desk {
         self.tell_song();
         self.tell_refusal(ctx);
         self.follow_heard();
+        self.follow_ai();
+        self.follow_rules();
         self.follow_queue(ctx);
         self.follow_past(ctx);
         self.follow_again(ctx);
         self.follow_joining(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
+        self.tell_coming(Some(ctx));
+        self.scrobble_tick(ctx);
         self.add_when_known(ctx);
         self.pasted(ctx);
         self.keep_lists(ctx);
@@ -2095,7 +2112,8 @@ impl Desk {
                     let key = (r, group);
                     self.v.search_loading.remove(&key);
                     match result {
-                        Ok(more) => {
+                        Ok(mut more) => {
+                            let gone = self.more_without_ai(&key.0, &mut more);
                             // Skip a reply for a page that was loaded again since.
                             if let Some(page) = self.pages.get_mut(&key.0).filter(|p| {
                                 matches!(p.as_ref(), Page::Search(s)
@@ -2103,6 +2121,7 @@ impl Desk {
                             }) {
                                 let page = Arc::make_mut(page);
                                 if let Page::Search(s) = page {
+                                    self.v.ai.hide(&key.0, gone);
                                     s.extend(group, more);
                                     if group == SearchGroup::Playlists && !self.extra.playlist_covers.is_empty() {
                                         apply_playlist_covers(page, &self.extra.playlist_covers);
@@ -2136,6 +2155,7 @@ impl Desk {
                             ) {
                                 self.check_saved(r.uri())
                             }
+                            self.met_coming(p.as_ref());
                             if let Page::List(l) = p.as_ref() {
                                 if l.owner != "You" && l.uri != LIKED {
                                     self.check_saved(&l.uri)
@@ -2204,6 +2224,7 @@ impl Desk {
                             if !self.extra.playlist_covers.is_empty() {
                                 apply_playlist_covers(Arc::make_mut(&mut p), &self.extra.playlist_covers);
                             }
+                            let mut p = self.new_page_without_ai(&r, p);
                             let facets = if let Page::Home(h) = p.as_ref() {
                                 h.chips
                                     .iter()
@@ -2314,10 +2335,14 @@ impl Desk {
                     self.v.history_loading = false;
                     self.v.history_at = ctx.time;
                 }
-                Event::Suggestions(found) => {
+                Event::AiList(list) => self.took_ai_list(list),
+                Event::Friends(found) => self.took_friends(ctx, found),
+                Event::Announced(found) => self.took_announced(found),
+                Event::Suggestions(mut found) => {
                     // An answer to what is not in the field any more comes too late.
                     if found.query == self.v.query.trim() {
                         self.v.suggest_pick = None;
+                        self.suggestions_without_ai(&mut found);
                         self.v.suggestions = found
                     }
                 }

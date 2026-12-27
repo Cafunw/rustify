@@ -1160,15 +1160,22 @@ impl Desk {
                     }
                     _ => u.clone(),
                 };
+                let coming = rustify_core::prerelease::is_uri(&u);
                 let route = if u.starts_with("spotify:author:") {
                     Route::Author(u.clone())
+                } else if coming {
+                    Route::item(&u)
                 } else {
                     let route = Route::link(&u).filter(|r| matches!(r, Route::Genre(_))).unwrap_or_else(|| Route::item(&u));
                     list.push(Entry::new(Icon::Play, tr("Play"), Do::Play(route.clone())));
                     route
                 };
                 list.push(Entry::new(Icon::ChevronRight, tr("Open"), Do::Open(route)));
-                if let Some(i) = item {
+                if coming {
+                    let (icon, label, on) = if self.saved(&u) { (Icon::Minus, tr("Remove pre-save"), false) } else { (Icon::Plus, tr("Pre-save"), true) };
+                    list.push(Entry::new(icon, label, Do::Change(Change::Save(self.pre_save(&u, name), on))))
+                }
+                if let Some(i) = item.filter(|_| !coming) {
                     list.push(Entry::new(
                         Icon::Pin,
                         if i.pinned {
@@ -1467,7 +1474,7 @@ impl Desk {
                         list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
                     }
                 }
-                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Volume, tr("Audio output"), Pane::AudioOutput)].into_iter().enumerate() {
+                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Volume, tr("Audio output"), Pane::AudioOutput), (Icon::Friends, tr("Friend activity"), Pane::Friends)].into_iter().enumerate() {
                     let entry = Entry::switch(icon, label, self.v.pane == pane, Do::Flip(pane));
                     list.push(if n == 0 { entry.divider() } else { entry })
                 }
@@ -1491,6 +1498,7 @@ impl Desk {
                         tr("Edit profile"),
                         Do::EditProfile(username.clone()),
                     ));
+                    list.push(Entry::switch(Icon::Friends, tr("Friend activity"), self.v.pane == Pane::Friends, Do::Flip(Pane::Friends)));
                 } else {
                     let page = self.pages.values().find_map(|p| match &**p {
                         Page::User(u) if u.username == *username => Some(u),

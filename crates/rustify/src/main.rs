@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod ai_music;
 mod api;
 mod apple;
 mod aside;
@@ -31,6 +32,8 @@ mod feed;
 mod find;
 mod folders;
 mod fresh;
+mod coming;
+mod friends;
 mod glass;
 mod glide;
 mod hotkeys;
@@ -85,6 +88,7 @@ mod playback;
 mod proxy;
 mod queue;
 mod repeats;
+mod scrobble;
 mod session;
 mod shows;
 #[cfg(windows)]
@@ -93,6 +97,7 @@ mod shell;
 mod shortcuts;
 mod sidebar;
 mod skin;
+mod skips;
 mod sparks;
 #[cfg(test)]
 mod smoke;
@@ -603,6 +608,7 @@ impl App for Rustify {
             // The last of them has closed, and nobody sees what arrives.
             d.art.away |= !d.v.beside.any;
             d.sleep_poll(None);
+            d.tell_coming(None);
             d.count_listening();
             d.tell_song();
             d.sync_discord();
