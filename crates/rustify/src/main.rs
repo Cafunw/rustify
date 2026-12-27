@@ -170,9 +170,11 @@ impl Rustify {
     }
     /// Notices whether the listener looks at another window. The input knows it only while there are frames.
     fn sync_behind(&mut self) {
-        let front = self.on_screen() && self.window.as_ref().is_some_and(|w| w.has_focus());
+        let there = self.on_screen();
+        let front = there && self.window.as_ref().is_some_and(|w| w.has_focus());
         if let Some(d) = self.desk.as_mut() {
-            d.v.behind = !front
+            d.v.behind = !front;
+            d.v.mini_there = there && self.mini.active()
         }
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
@@ -543,6 +545,7 @@ impl App for Rustify {
             }
             d.sleep_poll(None);
             d.count_listening();
+            d.tell_song();
             d.sync_discord();
             d.sync_tray();
             d.drop_pictures();
@@ -607,6 +610,7 @@ impl App for Rustify {
         if let Some(d) = self.desk.as_mut() {
             d.local = d.player.snapshot();
             d.count_listening();
+            d.tell_song();
             d.mix_tick()
         }
     }

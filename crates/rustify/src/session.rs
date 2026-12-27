@@ -1986,6 +1986,7 @@ impl Desk {
         self.remember_played();
         self.remember_heard();
         self.count_listening();
+        self.tell_song();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);

@@ -797,6 +797,9 @@ pub struct Extras {
     /// Draws every frame in full, however busy the graphics card is.
     pub no_tune: bool,
     pub close_behavior: CloseBehavior,
+    /// The system says which song plays while another window is in front.
+    #[serde(default)]
+    pub song_notes: bool,
     pub plain: bool,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
@@ -1339,6 +1342,10 @@ pub struct View {
     pub key_row: Option<(u64, Vec2)>,
     /// The listener looks at another window.
     pub behind: bool,
+    /// The small player is on the screen.
+    pub mini_there: bool,
+    /// The song that the listener knows of.
+    pub song_told: String,
     /// The server for other programs.
     pub api: api::Api,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.

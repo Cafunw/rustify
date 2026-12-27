@@ -314,3 +314,63 @@ async fn other_programs_are_let_in_from_the_settings() {
         }
     }
 }
+
+/// The system says each song once, and only while the listener looks elsewhere.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_next_song_is_told_behind_other_windows() {
+    let label = "Notify when the song changes";
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, true).await;
+        macro_rules! told {
+            () => {{
+                w.wait().await;
+                w.frames(20);
+                std::mem::take(&mut w.desk().v.notes)
+            }};
+        }
+        macro_rules! next {
+            () => {{
+                let before = w.desk().audio.now_playing.as_ref().unwrap().uri.clone();
+                w.desk().skip(1);
+                for _ in 0..200 {
+                    w.frames(1);
+                    if w.desk().audio.now_playing.as_ref().is_some_and(|t| t.uri != before) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                w.desk().audio.now_playing.clone().unwrap()
+            }};
+        }
+        w.desk().v.behind = true;
+        next!();
+        assert!(told!().is_empty(), "{tag}: nobody asked for notes");
+        w.desk().v.behind = false;
+        w.go(Route::Settings).await;
+        w.scroll_to(label, 220.).await;
+        w.click(label);
+        w.wait().await;
+        w.save(&format!("system-notes-{tag}"));
+        assert!(w.desk().extra.song_notes);
+        next!();
+        assert!(told!().is_empty(), "{tag}: the window says it");
+        w.desk().v.behind = true;
+        assert!(told!().is_empty(), "{tag}: this song is known");
+        let song = next!();
+        assert_eq!(told!(), [(song.title.clone(), song.artist_names.clone())], "{tag}");
+        w.desk().toggle();
+        w.wait().await;
+        w.desk().toggle();
+        assert!(told!().is_empty(), "{tag}: it only went on");
+        w.desk().v.mini_there = true;
+        next!();
+        assert!(told!().is_empty(), "{tag}: the small player says it");
+        w.desk().v.mini_there = false;
+        next!();
+        assert_eq!(told!().len(), 1, "{tag}");
+        w.desk().v.behind = false;
+        w.click(label);
+        assert!(!w.desk().extra.song_notes);
+    }
+}

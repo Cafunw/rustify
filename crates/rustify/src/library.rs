@@ -2455,6 +2455,13 @@ impl Desk {
                 (true, false) => tr("Closing the window quits Rustify."),
             },
         );
+        if tray::NOTES && self.setting_switch(ui, tr("Notify when the song changes"), self.extra.song_notes) {
+            self.extra.song_notes ^= true;
+            self.save()
+        }
+        if tray::NOTES {
+            note(ui, tr("With the cover, and only while another window is in front."));
+        }
         if !searching { group(ui, tr("Lyrics")); }
         let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
         if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
