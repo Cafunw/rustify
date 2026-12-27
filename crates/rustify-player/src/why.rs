@@ -74,6 +74,7 @@ impl QueueModel {
     }
     /// A song that is played now in spite of all rules. The context goes on after it.
     pub(super) fn play_once(&mut self, t: Track) {
+        self.guests.now = false;
         self.aside = Some(t)
     }
 }

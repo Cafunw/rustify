@@ -71,7 +71,7 @@ impl Desk {
         let queue = e.queues.last().filter(|(_, id)| here && a.past.iter().any(|p| p.id == *id && p.at.elapsed() < RECENT));
         let jump = e.jump.as_ref().filter(|j| here && j.1.generation == a.playback_generation && j.2.elapsed() < RECENT);
         let kept = [self.v.note_gone.as_ref().map(|g| g.number), self.v.prompts.gone(), self.v.stars.given()];
-        let played = [self.v.queue_cleared.map(|c| c.0), queue.map(|q| q.0), jump.map(|j| j.0), self.length_deed()];
+        let played = [self.v.queue_cleared.map(|c| c.0), queue.map(|q| q.0), jump.map(|j| j.0), self.length_deed(), self.guest_deed()];
         self.v.undos.last().map(|u| u.0).into_iter().chain(kept.into_iter().chain(played).flatten()).max()
     }
     /// Brings back the queue or the place in the song that `number` stands for, or, without one, if that was the last

@@ -239,6 +239,7 @@ impl Desk {
             let said = self.room_line(ui, low, 16.);
             ui.opacity *= 1. - said;
             ui.enabled &= said < 0.5;
+            let low = self.playing_star(ui, low);
             let low = if t.explicit {
                 explicit_badge(ui, sub(low, 0., 0., 17., low.height()));
                 sub(low, 24., 0., (low.width() - 24.).max(0.), low.height())
@@ -315,6 +316,7 @@ impl Desk {
             ui.painter().text(a.min, &l, WHITE);
             self.heart(ui, "like", sub(a, w - 34., a.height() * 0.5 - 17., 34., 34.), &song, 1.);
             let a = row(ui, 24.);
+            let a = self.playing_star(ui, a);
             let a = if song.explicit {
                 explicit_badge(ui, sub(a, 0., 0., 17., a.height()));
                 sub(a, 24., 0., (a.width() - 24.).max(0.), a.height())
