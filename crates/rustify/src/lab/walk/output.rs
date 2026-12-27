@@ -31,12 +31,7 @@ async fn an_output_of_its_own() {
             assert_eq!(w.desk().audio.exclusive, Some(Exclusive::Held { rate: 44_100, bits: 24, volume: 1. }));
             w.save(&format!("output-{tag}-3-plays"));
             // Another output has a switch of its own, and there somebody else was first.
-            if size == NORMAL {
-                w.click("Speakers")
-            } else {
-                // It is further down in the list.
-                w.desk().pick_output(Some("Speakers".into()))
-            }
+            w.click("Speakers");
             w.wait().await;
             assert!(!w.desk().extra.is_exclusive() && w.desk().audio.exclusive.is_none());
             let id = w.node(switch).unwrap().id;
@@ -59,11 +54,7 @@ async fn an_output_of_its_own() {
             assert_eq!(w.desk().v.refused, Some(Refusal::InUse));
             w.desk().v.pane = Pane::AudioOutput;
             w.wait().await;
-            if size == NORMAL {
-                w.click("System default")
-            } else {
-                w.desk().pick_output(None)
-            }
+            w.click("System default");
             w.wait().await;
             w.wait().await;
             assert!(w.desk().extra.is_exclusive() && w.desk().extra.exclusive_outputs.len() == 2);

@@ -1463,6 +1463,8 @@ pub struct View {
     pub outputs: Option<Vec<(String, String)>>,
     /// Why an output is shared that was wanted alone, once it was said.
     pub refused: Option<rustify_player::Refusal>,
+    /// The switch of exclusive mode scrolls with the outputs, as the panel has no room for both.
+    pub exclusive_low: bool,
     pub cast: cast::Cast,
     pub fullscreen: bool,
     /// Whether the window has the whole screen already. It gets there after `fullscreen` was asked for.
