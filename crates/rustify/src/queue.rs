@@ -4,7 +4,7 @@ use menus::Menu;
 use std::{rc::Rc, sync::mpsc};
 
 /// Spotify takes no more songs for one playlist.
-const MOST: usize = 10_000;
+pub const MOST: usize = 10_000;
 
 /// The parts of the queue that belong to the listener.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,6 +84,21 @@ fn clear_width(ui: &mut Ui) -> f32 {
         Skin::Spotify => ui.ctx.measure(tr("Clear"), 12.6, Weight::Bold).x + 1.,
         Skin::Apple => ui.ctx.measure(tr("Clear"), 13., Weight::Semibold).x + 1.,
     }
+}
+
+/// Those of the songs that a new playlist can have, which are not the files of this computer. Says so if some are left out.
+pub fn savable(ctx: &mut Context, songs: Vec<Track>) -> Option<Vec<Track>> {
+    let all = songs.len();
+    let songs: Vec<Track> = songs.into_iter().filter(|t| t.uri.starts_with("spotify:") && !local_files::is_local_uri(&t.uri)).collect();
+    let local = all - songs.len();
+    if songs.is_empty() {
+        ctx.toast(Some(Icon::Info), tr("Local files can’t be added to a playlist."));
+        return None;
+    }
+    if local > 0 {
+        ctx.toast(Some(Icon::Info), i18n::tn("{count} local file is left out.", "{count} local files are left out.", local as u64))
+    }
+    Some(songs)
 }
 
 impl Desk {
@@ -286,15 +301,7 @@ impl Desk {
         };
         let from = saving.from;
         self.v.queue_saving = None;
-        let all = songs.len();
-        let mut songs: Vec<Track> = songs.into_iter().filter(|t| t.uri.starts_with("spotify:") && !local_files::is_local_uri(&t.uri)).collect();
-        let local = all - songs.len();
-        if songs.is_empty() {
-            return ctx.toast(Some(Icon::Info), tr("Local files can’t be added to a playlist."));
-        }
-        if local > 0 {
-            ctx.toast(Some(Icon::Info), i18n::tn("{count} local file is left out.", "{count} local files are left out.", local as u64))
-        }
+        let Some(songs) = savable(ctx, songs) else { return };
         let name = tf("Queue from {date}", &[("date", &pages::day(&stats::today(), false))]);
         self.new_playlist(ctx, songs, name, from)
     }

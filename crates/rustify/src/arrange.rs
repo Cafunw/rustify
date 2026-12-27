@@ -276,7 +276,7 @@ impl Desk {
         (ui.enabled, ui.opacity) = (enabled, old);
         if let Some(order) = new.filter(|_| saves) {
             let songs: Vec<Track> = order.iter().map(|i| s.list[*i].clone()).collect();
-            self.change(ui.ctx, Change::Put(a.uri.clone(), songs.into(), tr("Songs are in their new order")));
+            self.change(ui.ctx, Change::Put(a.uri.clone(), songs.into(), s.list.clone(), tr("Songs are in their new order")));
             // Sorted by something else, nobody would see it.
             self.extra.playlist_sort.insert(a.uri.clone(), PlaylistSortSetting::new(PlaylistSort::Custom));
             self.save()

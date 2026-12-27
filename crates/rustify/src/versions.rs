@@ -83,17 +83,67 @@ fn kept_rows(l: &PlaylistPage, want: &[Track]) -> (Vec<Option<usize>>, Vec<usize
     goes.sort_unstable();
     (kept, goes)
 }
+/// The songs `want`, which were made from the list `from`, with what was done to that list since then, which has the
+/// songs `now`: those that came stay below the song that is above them there, or at the end, and those that went do not
+/// come back.
+pub fn with_since(now: &[Track], from: &[Track], want: &[Track]) -> Vec<Track> {
+    fn count(all: &[Track]) -> HashMap<&str, usize> {
+        let mut n = HashMap::new();
+        for t in all {
+            *n.entry(t.uri.as_str()).or_default() += 1
+        }
+        n
+    }
+    let (there, was, wanted) = (count(now), count(from), count(want));
+    let of = |n: &HashMap<&str, usize>, uri: &str| n.get(uri).copied().unwrap_or(0);
+    // Songs are mostly added at the end, so the last rows of one are those that came.
+    let mut left = HashMap::new();
+    let mut came: Vec<bool> = now.iter().rev().map(|t| {
+        let n = left.entry(t.uri.as_str()).or_insert_with(|| of(&there, &t.uri).saturating_sub(of(&was, &t.uri).max(of(&wanted, &t.uri))));
+        let new = *n > 0;
+        *n -= new as usize;
+        new
+    }).collect();
+    came.reverse();
+    let mut gone: HashMap<&str, usize> = wanted.iter().map(|(u, n)| (*u, (*n).min(of(&was, u)).saturating_sub(of(&there, u)))).collect();
+    let mut stays: Vec<bool> = want.iter().rev().map(|t| gone.get_mut(t.uri.as_str()).filter(|n| **n > 0).map(|n| *n -= 1).is_none()).collect();
+    stays.reverse();
+    let end = came.iter().rposition(|new| !new).map_or(0, |i| i + 1);
+    let mut places: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
+    for (i, t) in want.iter().enumerate() {
+        places.entry(&t.uri).or_default().push_back(i)
+    }
+    // What came above the first of them, and behind each of them.
+    let mut behind: Vec<Vec<&Track>> = vec![Vec::new(); want.len() + 1];
+    let mut at = 0;
+    for (t, new) in now[..end].iter().zip(&came) {
+        if *new {
+            behind[at].push(t)
+        } else if let Some(i) = places.get_mut(t.uri.as_str()).and_then(|p| p.pop_front()) {
+            at = i + 1
+        }
+    }
+    let mut out: Vec<Track> = behind[0].iter().map(|t| (*t).clone()).collect();
+    for (i, t) in want.iter().enumerate() {
+        out.extend(stays[i].then(|| t.clone()));
+        out.extend(behind[i + 1].iter().map(|t| (*t).clone()))
+    }
+    out.extend(now[end..].iter().cloned());
+    out
+}
 /// What has to be done so that the list `l` has the songs `want` and no others, in this order. Rows whose song stays are
-/// kept, so that they do not lose the day they were added. Nothing if the rows have no ids.
+/// kept, so that they do not lose the day they were added. What goes does so at last, so that no song is missing if not
+/// all of it can be done. Nothing if the rows have no ids.
 pub fn steps_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
     if l.uids.len() != l.tracks.len() || l.uids.iter().any(String::is_empty) {
         return Vec::new();
     }
     let (kept, goes) = kept_rows(l, want);
     let mut steps = Vec::new();
-    if !goes.is_empty() {
-        steps.push(Step::Remove(goes.into_iter().map(|i| l.uids[i].clone()).collect()))
-    }
+    let goes = (!goes.is_empty()).then(|| Step::Remove(goes.into_iter().map(|i| l.uids[i].clone()).collect()));
+    // There may be no room for the old songs and the new ones together.
+    let (first, last) = if l.tracks.len() + kept.iter().filter(|k| k.is_none()).count() > queue::MOST { (goes, None) } else { (None, goes) };
+    steps.extend(first);
     let rows: Vec<usize> = kept.iter().copied().flatten().collect();
     let after = |row: Option<usize>| row.map_or(Position::Top, |i| Position::AfterUid(l.uids[i].clone()));
     let mut above: Option<usize> = None;
@@ -132,6 +182,7 @@ pub fn steps_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
         let end = above.is_none_or(|i| rows.last() == Some(&i));
         steps.push(Step::Add(new, if end { Position::Bottom } else { after(above) }))
     }
+    steps.extend(last);
     steps
 }
 /// How many songs a playlist moves in one request.
@@ -172,10 +223,10 @@ pub fn sent_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
     if deals.is_empty() {
         return steps;
     }
-    let (mut out, mut last): (Vec<Step>, Vec<Step>) = steps.into_iter().filter(|s| !matches!(s, Step::Move(..))).partition(|s| matches!(s, Step::Remove(_)));
-    out.extend(deals.into_iter().map(|d| Step::Move(d.into_iter().map(|i| l.uids[i].clone()).collect(), Position::Bottom)));
-    out.append(&mut last);
-    out
+    let at = steps.iter().position(|s| matches!(s, Step::Move(..))).unwrap_or(0);
+    let mut steps: Vec<Step> = steps.into_iter().filter(|s| !matches!(s, Step::Move(..))).collect();
+    steps.splice(at..at, deals.into_iter().map(|d| Step::Move(d.into_iter().map(|i| l.uids[i].clone()).collect(), Position::Bottom)));
+    steps
 }
 /// Makes the page look as if that was done, all at once.
 pub fn show_as(l: &mut PlaylistPage, want: &[Track]) {
@@ -323,10 +374,11 @@ impl Desk {
             return false;
         }
         let songs: Arc<[Track]> = one.songs.iter().filter(|s| s.0 != Mark::Goes).map(|s| s.1.clone()).collect();
-        self.restore_version(ui.ctx, &v.uri, songs);
+        let now = one.songs.iter().filter(|s| s.0 != Mark::Back).map(|s| s.1.clone()).collect();
+        self.restore_version(ui.ctx, &v.uri, songs, now);
         true
     }
-    fn restore_version(&mut self, ctx: &mut Context, uri: &str, mut songs: Arc<[Track]>) {
+    fn restore_version(&mut self, ctx: &mut Context, uri: &str, mut songs: Arc<[Track]>, now: Arc<[Track]>) {
         // The file has no pictures, but the pages that are here may.
         let mut known: HashMap<&str, &Track> = HashMap::new();
         for page in self.pages.values() {
@@ -342,7 +394,7 @@ impl Desk {
         if self.route.uri() != uri {
             self.go(Route::item(uri))
         }
-        self.change(ctx, changes::Change::Put(uri.to_owned(), songs, tr("Version restored")))
+        self.change(ctx, changes::Change::Put(uri.to_owned(), songs, now, tr("Version restored")))
     }
 }
 
@@ -372,6 +424,43 @@ mod tests {
         assert_eq!((named(&sent), &sent.uids), (named(l), &l.uids));
         assert_eq!((named(&shown), &shown.uids), (named(l), &l.uids));
         n
+    }
+    #[test]
+    fn what_was_done_elsewhere_since_stays() {
+        let named = |all: Vec<Track>| all.iter().map(|t| t.uri.as_str()).collect::<String>();
+        for (now, from, want, there) in [
+            ("abcd", "abcd", "dcba", "dcba"),
+            // Added at the end, between two songs, on top, and behind one that goes.
+            ("abcdx", "abcd", "dcba", "dcbax"),
+            ("abxcd", "abcd", "dcba", "dcbxa"),
+            ("xabcd", "abcd", "dcba", "xdcba"),
+            ("abxcd", "abcd", "cda", "cdax"),
+            ("xy", "", "ab", "abxy"),
+            // One that was there already came once more.
+            ("abca", "abc", "cba", "cbaa"),
+            ("aabxa", "aab", "ba", "baxa"),
+            // It came here and there, so once is enough.
+            ("abx", "ab", "xab", "xab"),
+            // One went, and stays away. What is brought back was not there before.
+            ("acd", "abcd", "dcba", "dca"),
+            ("ab", "ab", "abcc", "abcc"),
+            ("", "ab", "ba", ""),
+        ] {
+            let [now, from, want] = [now, from, want].map(|s| list(s).tracks);
+            assert_eq!(named(with_since(&now, &from, &want)), there, "{}", named(now))
+        }
+    }
+    #[test]
+    fn nothing_goes_before_the_rest_is_there() {
+        let l = list("abcd");
+        let want: Vec<Track> = "xdba".chars().map(song).collect();
+        let steps = sent_to(&l, &want);
+        assert!(matches!(steps.last(), Some(Step::Remove(ids)) if ids.len() == 1) && steps.len() > 2);
+        // Spotify has no room for all of them.
+        let track = |i: usize| Track { uri: format!("song{i}"), ..Default::default() };
+        let l = PlaylistPage { tracks: (0..9000).map(track).collect(), uids: (0..9000).map(|i| i.to_string()).collect(), ..Default::default() };
+        let want: Vec<Track> = (5000..11_000).map(track).collect();
+        assert!(matches!(steps_to(&l, &want)[..], [Step::Remove(_), Step::Add(..)]))
     }
     #[test]
     fn a_long_list_that_is_mixed_up_needs_few_requests() {

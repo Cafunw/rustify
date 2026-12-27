@@ -23,9 +23,9 @@ pub struct Prompts {
     /// Songs on their way into a new playlist, and what was asked for.
     makes: Option<(Arc<[Track]>, String)>,
     /// The playlist for which DJ is asked again.
-    asks: Option<String>,
+    asks: Option<(String, Arc<[Track]>)>,
     /// Its new songs, which wait for another edit to be saved.
-    ready: Option<(String, Vec<Track>)>,
+    ready: Option<(String, Vec<Track>, Arc<[Track]>)>,
     /// What is written on a page: the address of the playlist and the text.
     draft: (String, String),
     /// The keyboard was in it in the last frame. Enter takes it out.
@@ -94,7 +94,7 @@ impl Desk {
         if !dj::fits(&text) {
             return ctx.toast(Some(Icon::Info), tr("Enter a request of up to 500 characters."));
         }
-        self.v.prompts.asks = Some(l.uri.clone());
+        self.v.prompts.asks = Some((l.uri.clone(), l.tracks.clone().into()));
         let (jobs, list, market) = (self.jobs.clone(), l.uri.clone(), self.v.market.clone());
         let many = l.tracks.len().clamp(LEAST, 100);
         tokio::spawn(async move {
@@ -111,7 +111,7 @@ impl Desk {
         });
     }
     pub fn prompt_answered(&mut self, ctx: &mut Context, list: String, text: String, songs: Result<Vec<Track>, &'static str>) {
-        self.v.prompts.asks = None;
+        let from = self.v.prompts.asks.take().map_or_else(|| Vec::new().into(), |a| a.1);
         let songs: Vec<Track> = match songs {
             Ok(s) => s.into_iter().filter(|t| !self.track_blocked(t) && !self.is_ai_song(t)).collect(),
             Err(e) => {
@@ -132,13 +132,13 @@ impl Desk {
         if same {
             return ctx.toast(Some(Icon::Check), tr("DJ picked the same songs again."));
         }
-        self.v.prompts.ready = Some((list, songs))
+        self.v.prompts.ready = Some((list, songs, from))
     }
     /// Puts new songs into their playlist when nothing else is being saved.
     pub fn prompt_tick(&mut self, ctx: &mut Context) {
         if self.pending.is_none() {
-            if let Some((list, songs)) = self.v.prompts.ready.take() {
-                self.change(ctx, Change::Put(list, songs.into(), tr("Playlist refreshed")))
+            if let Some((list, songs, from)) = self.v.prompts.ready.take() {
+                self.change(ctx, Change::Put(list, songs.into(), from, tr("Playlist refreshed")))
             }
         }
     }
@@ -164,7 +164,7 @@ impl Desk {
         if self.v.prompts.draft.0 != l.uri {
             self.v.prompts.draft = (l.uri.clone(), was.to_owned())
         }
-        let asks = self.v.prompts.asks.as_ref() == Some(&l.uri);
+        let asks = self.v.prompts.asks.as_ref().is_some_and(|a| a.0 == l.uri);
         let a = row(ui, 60.);
         let (corner, face) = match css::skin() {
             Skin::Glass => (18., Color::white(0.065)),

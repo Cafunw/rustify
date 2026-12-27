@@ -13,6 +13,14 @@ pub struct Clean {
     came: f64,
     /// What was found. Nothing until the playlist is here.
     found: Option<Found>,
+    search: Option<Search>,
+}
+/// Looks for other editions as long as somebody is there to choose them.
+struct Search(tokio::task::AbortHandle);
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.0.abort()
+    }
 }
 #[derive(Default)]
 struct Found {
@@ -35,6 +43,8 @@ struct Alike {
 struct Lost {
     row: usize,
     found: Option<Option<Track>>,
+    /// That is in the playlist already.
+    there: bool,
     picked: bool,
 }
 
@@ -108,36 +118,38 @@ fn instead(t: &Track, songs: Vec<Track>) -> Option<Track> {
     songs.into_iter().filter(fits).min_by_key(|s| s.duration_ms.abs_diff(t.duration_ms))
 }
 /// Looks for songs that can take the place of `lost`, one after the other and without haste.
-fn search(jobs: &Jobs, list: String, lost: Vec<Track>) {
+fn search(jobs: &Jobs, list: String, lost: Vec<Track>) -> Search {
     let jobs = jobs.clone();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let (sp, pf) = (SpClient::new(jobs.api.clone()), Pathfinder::new(jobs.api.clone()));
         for t in lost {
-            let tell = |found| jobs.send(Event::Care(care::News::Instead(list.clone(), t.uri.clone(), found)));
+            let tell = |found, sure| jobs.send(Event::Care(care::News::Instead(list.clone(), t.uri.clone(), found, sure)));
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
                 tokio::time::sleep(lab::fixture::LATENCY).await;
-                tell(instead(&t, lab::fixture::all_tracks()));
+                tell(instead(&t, lab::fixture::all_tracks()), true);
                 continue;
             }
             tokio::time::sleep(Duration::from_millis(400)).await;
             // Spotify may know another edition itself.
             if let Some(uri) = sp.resolved_track_uri(&t.uri).await.filter(|u| *u != t.uri) {
                 if let Some(one) = load_tracks(&jobs.api, &[uri]).await.into_iter().find(|s| s.duration_ms > 0 && s.is_playable()) {
-                    tell(Some(one));
+                    tell(Some(one), true);
                     continue;
                 }
             }
             let words = format!("{} {}", t.title, artist(&t));
-            let there = if t.title.is_empty() { Vec::new() } else { load_search(&pf, &words).await.map(|s| s.tracks).unwrap_or_default() };
-            tell(instead(&t, there))
+            let there = if t.title.is_empty() { Some(Vec::new()) } else { load_search(&pf, &words).await.map(|s| s.tracks).ok() };
+            let sure = there.is_some();
+            tell(instead(&t, there.unwrap_or_default()), sure)
         }
     });
+    Search(task.abort_handle())
 }
 impl Found {
     fn of(l: &PlaylistPage) -> Self {
         let list: Arc<[Track]> = l.tracks.clone().into();
-        let lost = list.iter().enumerate().filter(|(_, t)| !t.is_playable() && t.uri.starts_with("spotify:track:")).map(|(row, _)| Lost { row, found: None, picked: false });
+        let lost = list.iter().enumerate().filter(|(_, t)| !t.is_playable() && t.uri.starts_with("spotify:track:")).map(|(row, _)| Lost { row, found: None, there: false, picked: false });
         Self { lost: lost.collect(), twice: twice(&list), alike: alike(&list), ids: l.uids.clone(), list }
     }
     fn nothing(&self) -> bool {
@@ -152,13 +164,22 @@ impl Found {
             }
         }
         let mut comes = HashMap::new();
+        // A song that is there already, or that takes another place, does not come once more.
+        let mut there: HashSet<&str> = self.list.iter().enumerate().filter(|(i, _)| !goes.contains(i)).map(|(_, t)| t.uri.as_str()).collect();
         for l in self.lost.iter().filter(|l| l.picked) {
             match &l.found {
-                Some(Some(t)) => drop(comes.insert(l.row, t)),
+                Some(Some(t)) if there.insert(&t.uri) => drop(comes.insert(l.row, t)),
                 _ => drop(goes.insert(l.row)),
             }
         }
         (goes, comes)
+    }
+    /// Takes in what was found for the song with the address `song`.
+    fn know(&mut self, song: &str, with: &Option<Track>) {
+        let there = with.as_ref().is_some_and(|w| self.list.iter().any(|t| t.uri == w.uri));
+        for l in self.lost.iter_mut().filter(|l| self.list[l.row].uri == song) {
+            (l.found, l.there) = (Some(with.clone()), there)
+        }
     }
     /// The songs of the playlist once that is done.
     fn result(&self) -> Vec<Track> {
@@ -200,15 +221,18 @@ fn part(ui: &mut Ui, name: &str, help: &str, all: Option<bool>) -> bool {
 impl Desk {
     pub fn open_clean(&mut self, ctx: &mut Context, uri: &str, name: &str) {
         self.ensure(&Route::item(uri));
-        self.open_sheet(ctx, What::Clean(Clean { uri: uri.into(), name: name.into(), came: ctx.time, found: None }))
+        self.open_sheet(ctx, What::Clean(Clean { uri: uri.into(), name: name.into(), came: ctx.time, found: None, search: None }))
     }
     /// Something was found for a song that does not play, or nothing.
-    pub fn found_instead(&mut self, list: &str, song: &str, with: Option<Track>) {
-        let Some(What::Clean(c)) = self.v.sheet.as_mut().map(|s| &mut s.what) else { return };
-        if let Some(f) = c.found.as_mut().filter(|_| c.uri == list) {
-            for l in f.lost.iter_mut().filter(|l| f.list[l.row].uri == song) {
-                l.found = Some(with.clone())
+    pub fn found_instead(&mut self, list: &str, song: String, with: Option<Track>, sure: bool) {
+        if let Some(What::Clean(c)) = self.v.sheet.as_mut().map(|s| &mut s.what) {
+            if let Some(f) = c.found.as_mut().filter(|_| c.uri == list) {
+                f.know(&song, &with)
             }
+        }
+        // Nobody has to ask for it again when the window opens the next time.
+        if sure {
+            self.v.instead.insert(song, with);
         }
     }
     /// What tells the editions of a song apart.
@@ -229,10 +253,15 @@ impl Desk {
                     f.lost.clear()
                 }
                 let mut asked = HashSet::new();
-                let lost: Vec<Track> = f.lost.iter().map(|l| f.list[l.row].clone()).filter(|t| asked.insert(t.uri.clone())).collect();
-                if !lost.is_empty() {
-                    search(&self.jobs, c.uri.clone(), lost)
-                }
+                let mut lost: Vec<Track> = f.lost.iter().map(|l| f.list[l.row].clone()).filter(|t| asked.insert(t.uri.clone())).collect();
+                lost.retain(|t| match self.v.instead.get(&t.uri) {
+                    Some(with) => {
+                        f.know(&t.uri, with);
+                        false
+                    }
+                    None => true,
+                });
+                c.search = (!lost.is_empty()).then(|| search(&self.jobs, c.uri.clone(), lost));
                 self.v.meter.count_songs();
                 (c.found, c.came) = (Some(f), ui.ctx.time)
             }
@@ -344,6 +373,7 @@ impl Desk {
                     let detail = match &l.found {
                         None => tr("Looking for another edition…").to_owned(),
                         Some(None) => tr("No other edition found. Take it out").to_owned(),
+                        Some(Some(_)) if l.there => tr("Another edition is in the playlist already. Take this one out").to_owned(),
                         Some(Some(s)) => tf("Replace it with the one from {album}", &[("album", s.album.as_ref().map_or(&s.title, |a| &a.name))]),
                     };
                     words(ui, a, 46., 14., &if t.artist_names.is_empty() { title.to_owned() } else { format!("{title} – {}", t.artist_names) }, &detail, text_color());
@@ -367,7 +397,11 @@ impl Desk {
         let copied = pill(ui, "clean-copy", sub(a, room - w, foot - 38., w, 38.), copy, Some(Icon::Copy), false);
         (ui.enabled, ui.opacity) = (enabled, old);
         if copied {
-            self.v.create_add_track = Some(f.result().into());
+            if !self.can_edit(ui.ctx) {
+                return false;
+            }
+            let Some(songs) = queue::savable(ui.ctx, f.result()) else { return false };
+            self.v.create_add_track = Some(songs.into());
             self.change(ui.ctx, Change::Create(tf("{name} (clean)", &[("name", &c.name)]), false))
         } else if done && liked {
             self.change(ui.ctx, Change::Likes(goes.iter().map(|i| f.list[*i].clone()).collect(), false))
@@ -377,7 +411,7 @@ impl Desk {
             goes.sort_unstable();
             self.change(ui.ctx, Change::Remove(c.uri.clone(), goes.into_iter().filter_map(|i| f.ids.get(i).cloned()).collect()))
         } else if done {
-            self.change(ui.ctx, Change::Put(c.uri.clone(), f.result().into(), tr("Playlist cleaned up")))
+            self.change(ui.ctx, Change::Put(c.uri.clone(), f.result().into(), f.list.clone(), tr("Playlist cleaned up")))
         }
         done || copied
     }
@@ -427,5 +461,17 @@ mod tests {
         assert_eq!(left(&f), "abacdz");
         let (goes, comes) = f.chosen();
         assert_eq!((goes.len(), comes.len()), (3, 1))
+    }
+    #[test]
+    fn a_song_does_not_come_when_it_is_there_already() {
+        let gone = |uri: &str, title: &str| Track { playable: false, ..song(uri, title, 100) };
+        let list = vec![song("a", "Rain", 200), gone("x", "Rain"), gone("y", "Fog"), gone("y", "Fog")];
+        let mut f = Found::of(&PlaylistPage { uids: (0..list.len()).map(|i| i.to_string()).collect(), tracks: list, ..Default::default() });
+        f.know("spotify:track:x", &Some(song("a", "Rain", 200)));
+        f.know("spotify:track:y", &Some(song("b", "Fog", 101)));
+        assert_eq!(f.lost.iter().map(|l| l.there).collect::<Vec<_>>(), [true, false, false]);
+        f.lost.iter_mut().for_each(|l| l.picked = true);
+        assert_eq!(f.result().iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Rain", "Fog"]);
+        assert!(f.result().iter().all(Track::is_playable))
     }
 }

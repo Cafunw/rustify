@@ -50,8 +50,11 @@ impl Desk {
         }
         let adding = Adding { uri: uri.into(), name: name.into(), new: tracks.clone(), tracks, since: ctx.time };
         // One that waits for another edit says so.
-        if self.pending.is_some() {
-            return self.change(ctx, changes::Change::Add(adding.uri, adding.tracks));
+        if !self.edits_behind() && !self.can_edit(ctx) {
+            return;
+        }
+        if self.edits_behind() {
+            ctx.toast(Some(Icon::Clock), tr("Follows as soon as the playlist is updated"))
         }
         self.v.adding = Some(adding);
         self.add_when_known(ctx)

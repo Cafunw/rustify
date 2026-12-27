@@ -274,6 +274,10 @@ impl Keep {
     pub fn has(&self, list: &str, song: u64) -> Option<bool> {
         self.held.iter().find(|h| h.uri == list).map(|h| h.has(song))
     }
+    /// Whether this is one of the listener's own playlists, wherever it lies in the library. Nothing before Spotify was asked.
+    pub fn owns(&self, list: &str) -> Option<bool> {
+        self.looked.then(|| self.held.iter().any(|h| h.uri == list))
+    }
     /// Another number once there is something else in them.
     pub fn sign(&self) -> u64 {
         self.held.iter().flat_map(|h| h.songs.iter().copied().chain([mark(&h.uri)])).fold(0, u64::wrapping_add)
@@ -369,6 +373,15 @@ impl Desk {
     /// The listener's own playlists in the library.
     pub fn own_lists(&self) -> impl Iterator<Item = &LibraryItem> {
         self.library().iter().filter(|i| i.kind == LibraryKind::Playlist && i.subtitle == "You" && i.uri.starts_with("spotify:playlist:"))
+    }
+    /// The playlists something can be made of, but for `except`, by their addresses and names: the listener's own ones first,
+    /// also those in folders, and then all others of the library.
+    pub fn lists_to_choose(&self, except: &str) -> Vec<(String, String)> {
+        let of = |i: &LibraryItem| (i.uri.clone(), i.name.clone());
+        let rest = self.library().iter().filter(|i| i.kind == LibraryKind::Playlist && i.uri.starts_with("spotify:playlist:"));
+        let all = self.own_lists().map(of).chain(self.v.keep.held.iter().map(|h| (h.uri.clone(), h.name.clone()))).chain(rest.map(of));
+        let mut seen = HashSet::from([except.to_owned()]);
+        all.filter(|l| seen.insert(l.0.clone())).collect()
     }
     pub fn lists_read(&mut self, held: Vec<Held>) {
         let k = &mut self.v.keep;

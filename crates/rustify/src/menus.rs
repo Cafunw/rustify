@@ -1973,8 +1973,10 @@ impl Desk {
                             );
                         }
                         let valid = !name.trim().is_empty();
+                        // What was typed stays there while another edit is saved.
                         if buttons(ui, a, if create { tr("Create") } else { tr("Save") }, Tone::Main, &mut close)
                             && valid
+                            && self.can_edit(ui.ctx)
                         {
                             selected = Some(Do::Change(if create {
                                 Change::Create(name.trim().into(), *folder)

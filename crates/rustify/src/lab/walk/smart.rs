@@ -612,3 +612,112 @@ async fn found(w: &mut Walk) {
         }
     }
 }
+/// Begins an edit that goes on being saved, as if Spotify took its time for it, until the walk says that it is.
+async fn slow(w: &mut Walk, edit: impl FnOnce(&mut Walk)) {
+    w.desk().v.edits_go_on = true;
+    edit(w);
+    for _ in 0..200 {
+        if w.desk().pending.is_some() {
+            break;
+        }
+        w.frames(1);
+        tokio::time::sleep(Duration::from_millis(15)).await
+    }
+    assert!(w.desk().pending.is_some(), "no edit");
+    w.desk().v.edits_go_on = false
+}
+/// What the listener does while playlists are kept up to date is neither lost nor taken back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_playlist_that_fills_itself_gives_way_to_the_listener() {
+    use crate::{changes::Change, rules::Rules, smart::Source};
+    for (skin, tag) in skins() {
+        let dir = std::env::temp_dir().join(format!("rustify-walk-gives-way-{tag}-{}", std::process::id()));
+        let shot = |s: &str| format!("113-way-{tag}-{s}");
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        w.go(Route::item(LIKED)).await;
+        w.go(list("m_kitchen")).await;
+        w.desk().v.keep.dir = Some(dir.clone());
+        w.desk().v.keep.on = true;
+        let start = Instant::now();
+        while w.desk().v.keep.owns(SAVED).is_none() {
+            w.app.0.hurry_lists(&w.host.ctx);
+            w.frames(2);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            assert!(start.elapsed().as_secs() < 20, "still looking through the playlists")
+        }
+        let road = uris(&mut w, "spotify:playlist:m_road");
+        let empty = PlaylistPage { uri: SAVED.into(), title: "Road".into(), owner: "You".into(), ..Default::default() };
+        w.desk().pages.insert(Route::item(SAVED), Arc::new(Page::List(empty)));
+        let Demo(desk, ..) = &mut w.app;
+        desk.new_smart(&mut w.host.ctx, vec![Source::of("spotify:playlist:m_road", "On the road")], Rules::default(), "Road".into());
+        w.frames(40);
+        found(&mut w).await;
+
+        // While another edit is saved it stays in its window, and is made after that.
+        slow(&mut w, |w| w.app.0.change(&mut w.host.ctx, Change::Pin("spotify:playlist:m_road".into(), true))).await;
+        w.click("Create playlist");
+        w.frames(30);
+        w.save(&shot("waits"));
+        assert!(w.desk().v.sheet.is_some() && w.desk().v.create_add_track.is_none() && says(&w, "Wait for the current edit"), "{tag}");
+        w.desk().jobs.send(Event::Changed(Ok(None)));
+        w.frames(6);
+        assert_eq!(w.desk().route.uri(), "spotify:playlist:m_kitchen", "{tag}: only an edit was saved");
+        w.click("Create playlist");
+        looked(&mut w).await;
+        assert_eq!((w.desk().route.uri().to_owned(), uris(&mut w, SAVED)), (SAVED.to_owned(), road.clone()), "{tag}");
+
+        // It lies in a folder, where the library does not show it. While it is looked after, a song is taken out by hand.
+        let leaves = |w: &mut Walk, uri: &str, n: usize| match w.desk().pages.get_mut(&Route::item(uri)).map(Arc::make_mut) {
+            Some(Page::List(l)) => drop((l.tracks.remove(n), l.uids.remove(n))),
+            _ => panic!("no list"),
+        };
+        leaves(&mut w, "spotify:playlist:m_road", 0);
+        w.desk().v.smart.hurry(SAVED);
+        w.frames(1);
+        assert!(!w.desk().v.smart.rests(), "{tag}: it is looked after");
+        let uid = match w.desk().pages.get(&Route::item(SAVED)).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.uids[3].clone(),
+            _ => panic!("no list"),
+        };
+        w.app.0.change(&mut w.host.ctx, Change::Remove(SAVED.into(), vec![uid]));
+        looked(&mut w).await;
+        let now = uris(&mut w, SAVED);
+        assert_eq!(now, road.iter().enumerate().filter(|(i, _)| ![0, 3].contains(i)).map(|u| u.1.clone()).collect::<Vec<_>>(), "{tag}: both are gone");
+
+        // What is done while the songs are sent comes after that, unless it is taken back before.
+        leaves(&mut w, "spotify:playlist:m_road", 0);
+        slow(&mut w, |w| w.desk().v.smart.hurry(SAVED)).await;
+        assert!(w.desk().edits_behind(), "{tag}");
+        let song = match w.desk_ref().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.tracks.iter().find(|t| !w.desk_ref().saved(&t.uri)).expect("a song that is not liked").clone(),
+            _ => panic!("no list"),
+        };
+        for left in [1, 0, 1] {
+            w.app.0.like(&mut w.host.ctx, &song);
+            assert_eq!(w.desk().v.edits_wait.len(), left, "{tag}")
+        }
+        w.frames(20);
+        w.save(&shot("follows"));
+        assert!(says(&w, "Follows as soon as") && !w.desk().saved(&song.uri), "{tag}");
+        w.desk().jobs.send(Event::Changed(Ok(None)));
+        looked(&mut w).await;
+        assert!(w.desk().saved(&song.uri) && w.desk().v.edits_wait.is_empty(), "{tag}");
+        assert_eq!(uris(&mut w, SAVED).len(), road.len() - 3, "{tag}");
+
+        // A file of this computer stays out of what is sent, and that is said.
+        let local = Track { uri: "spotify:local:Mira:Home:Rain:200".into(), title: "Rain".into(), ..song.clone() };
+        if let Some(Page::List(l)) = w.desk().pages.get_mut(&list("m_kitchen")).map(Arc::make_mut) {
+            l.tracks.push(local);
+            l.uids.push("local".into())
+        }
+        w.app.0.change(&mut w.host.ctx, Change::Remove("spotify:playlist:m_kitchen".into(), vec!["local".into()]));
+        w.frames(6);
+        w.key(Key::Char('z'), true, false);
+        w.frames(20);
+        w.save(&shot("local"));
+        assert!(says(&w, "Local files can’t be added to a playlist."), "{tag}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    css::set_skin(Skin::Glass);
+}

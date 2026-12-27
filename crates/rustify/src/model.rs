@@ -1356,6 +1356,9 @@ pub struct View {
     pub undo_number: u64,
     #[cfg(feature = "lab")]
     pub edits_are_saved: bool,
+    /// An edit goes on being saved until the walk says what came of it.
+    #[cfg(feature = "lab")]
+    pub edits_go_on: bool,
     /// To be taken back once the edit that is being saved is there.
     pub undo_waits: Option<Option<u64>>,
     pub sleep: Option<SleepTimer>,
@@ -1519,6 +1522,10 @@ pub struct View {
     pub scrobble: scrobble::Scrobbler,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
     pub like_waits: Option<(Track, bool, bool)>,
+    /// What the listener did while a playlist was kept up to date, to be saved after that.
+    pub edits_wait: Vec<changes::Change>,
+    /// What can take the place of songs that no longer play, as far as Spotify was asked.
+    pub instead: HashMap<String, Option<Track>>,
     pub like_told: Option<Track>,
     /// The notes there would have been.
     #[cfg(feature = "lab")]
