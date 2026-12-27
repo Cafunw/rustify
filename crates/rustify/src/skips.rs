@@ -189,8 +189,7 @@ impl Desk {
         let left = if css::spotify() { 8. } else { 4. };
         let a = rect(b.left() + left, b.top(), b.width() - left - 8., 26.);
         if link_text_ex(ui, "queue-skipped", a, &s, 13., Weight::Medium, MUTED).0 && t > 0.9 {
-            self.go(Route::Settings);
-            self.v.settings_query = tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING }).to_owned()
+            self.show_setting(tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING }))
         }
         ui.opacity = before
     }
