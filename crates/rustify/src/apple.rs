@@ -2674,7 +2674,8 @@ impl Desk {
             let duration = self.audio.duration_ms;
             let past = (duration as f32 * now) as u64;
             text(ui, sub(a, 0., 72., 80., 16.), &format_ms(past), 11., Weight::Medium, MUTED);
-            let seen = self.stretch_bar(ui, Rect::from_center_size(vec2(a.center().x, a.top() + 62.), vec2(w, 5.)));
+            let line = Rect::from_center_size(vec2(a.center().x, a.top() + 62.), vec2(w, lerp(5., 10., self.v.wave.shown())));
+            let seen = self.stretch_bar(ui, line, line.right());
             let left = self.left_label(past);
             right(ui, sub(a, w - 80., 72., 80., 16.), &left, stretch::label_size(&left, 11.), Weight::Medium, MUTED.fade(seen))
         }

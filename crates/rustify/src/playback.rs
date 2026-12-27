@@ -402,8 +402,9 @@ impl Desk {
             Weight::Medium,
             MUTED,
         );
-        let line = Rect::from_center_size(b.center(), vec2(b.width(), 4.));
-        let seen = self.stretch_bar(ui, line);
+        // Where the thumb goes, as the times are there, and where the line ends that is seen.
+        let line = Rect::from_center_size(b.center(), vec2(b.width() - 2. * inset, 4. + 9. * shown));
+        let seen = self.stretch_bar(ui, line, b.right() - inset * shown);
         let whole = self.length_label();
         center(ui, sub(a, a.width() - pad, 0., pad, 32.), &whole, stretch::label_size(&whole, 12.), Weight::Medium, MUTED.fade(seen))
     }
