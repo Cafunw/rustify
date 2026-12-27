@@ -2369,6 +2369,15 @@ impl Desk {
             self.extra.eco ^= true;
             self.save()
         }
+        let much = [tr("Off"), tr("Small|motion"), tr("Lively")];
+        if let Some(b) = self.setting_of(ui, tr("Move with the music"), &much) {
+            let mut n = beat::Beat::ALL.iter().position(|b| *b == self.extra.beat).unwrap_or(1);
+            if ui.in_rect("beat", b, |ui| ui.add(Segmented::new(&mut n, &much).width(b.width()))).changed() {
+                self.extra.beat = beat::Beat::ALL[n];
+                self.save()
+            }
+        }
+        note(ui, tr("The small bars beside the song that plays show its real sound. Lively adds a light around the play button and the cover, once in every bar."));
         if self.setting_switch(ui, tr("Reduce motion"), self.extra.reduce) {
             self.extra.reduce ^= true;
             self.save()

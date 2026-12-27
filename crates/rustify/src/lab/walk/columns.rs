@@ -385,3 +385,196 @@ async fn the_playing_song_is_shown_in_its_list() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Twenty seconds with a drum twice a second, a hiss between two of them, a soft voice, and nothing at all in the
+/// tenth to the fourteenth. The second song of `album` is made of it.
+async fn play_drums(w: &mut Walk, album: &str) -> Route {
+    let uri = "spotify:local:drums";
+    let path = local_files::registry_path().with_file_name("drums.wav");
+    let (rate, len) = (44_100u32, 44_100 * 20u32);
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((len * 2 + 36).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend((len * 2).to_le_bytes());
+    let mut seed = 1u32;
+    for n in 0..len {
+        let t = n as f32 / rate as f32;
+        let wave = |hz: f32| (t * hz * std::f32::consts::TAU).sin();
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = seed as f32 / u32::MAX as f32 - 0.5;
+        let (drum, hiss) = ((-(t % 0.5) * 14.).exp(), (-((t + 0.25) % 0.5) * 22.).exp());
+        let voice = 0.5 + 0.5 * (t * 2.3).sin();
+        let x = 0.6 * drum * wave(70.) + 0.25 * hiss * noise + 0.12 * voice * (wave(260.) + 0.5 * wave(900.) + 0.25 * wave(2700.));
+        let x = if (10. ..14.).contains(&t) { 0. } else { x };
+        wav.extend(((x * 30_000.) as i16).to_le_bytes())
+    }
+    std::fs::write(&path, wav).expect("a profile to write to");
+    let r = Route::item(&format!("spotify:album:{album}"));
+    w.go(r.clone()).await;
+    let page = w.desk().pages.get_mut(&r).expect("the page of an album");
+    let Page::Album(page) = std::sync::Arc::make_mut(page) else { panic!("an album") };
+    let song = &mut page.tracks[1];
+    (song.uri, song.duration_ms) = (uri.into(), len as u64 * 1000 / rate as u64);
+    let song = song.clone();
+    let file = local_files::LocalFile { uri: uri.into(), path, title: song.title.clone(), artist: String::new(), album: String::new(), duration_ms: song.duration_ms, playable: true, disk: None };
+    local_files::save_registry(&[file]).expect("a profile to write to");
+    w.desk().start("Drums", uri, &[song], 0);
+    w.wait().await;
+    assert!(w.desk().audio.is_playing(), "{:?}", w.desk().audio.error);
+    r
+}
+/// Frames of `at` as long after each other as on a screen, for what follows the real sound. Says how many differ
+/// from the one before.
+async fn live_strip(w: &mut Walk, name: &str, at: Rect, count: usize) -> usize {
+    let (x, y, wide, tall) = (at.left() as u32, at.top() as u32, at.width() as u32, at.height() as u32);
+    let mut all = Vec::new();
+    for _ in 0..count {
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1)
+        }
+        let image = image::RgbaImage::from_raw(w.size.0, w.size.1, w.host.pixels()).expect("a full frame");
+        all.push(image::imageops::crop_imm(&image, x, y, wide, tall).to_image())
+    }
+    let row = (1400 / (wide + 4)).max(1);
+    let mut out = image::RgbaImage::new((wide + 4) * row, (tall + 4) * (count as u32).div_ceil(row));
+    for (n, i) in all.iter().enumerate() {
+        image::imageops::replace(&mut out, i, ((n as u32 % row) * (wide + 4)) as i64, ((n as u32 / row) * (tall + 4)) as i64)
+    }
+    out.save(w.out.join(format!("{name}.png"))).expect("a writable folder");
+    all.windows(2).filter(|p| p[0] != p[1]).count()
+}
+/// The small bars show the sound that is heard: drums on the left, hiss on the right, nothing in a break, and in a
+/// pause they stay as they were.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_bars_move_with_the_sound() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("e5-beat-{tag}-{s}");
+        let road = play_drums(&mut w, "harbor").await;
+        assert_eq!(w.desk().route, road);
+        w.at(vec2(4., 4.));
+        w.wait().await;
+        let song = w.desk().audio.now_playing.clone().expect("a song").title;
+        let row = w.host.ctx.access_nodes().iter().find(|n| n.label == song && n.rect.width() > 380.).expect("its row").rect;
+        let spot = rect(row.left(), row.top(), 74., row.height());
+        w.save(&shot("page"));
+        w.desk().player.seek_ms(2000);
+        w.wait().await;
+        let moved = live_strip(&mut w, &shot("plays"), spot, 36).await;
+        assert!(moved > 24 && w.desk().v.feel.known, "{tag}: {moved}");
+        // The drum is on the left, and the highs have their own time.
+        let (mut low, mut high, mut apart) = (0f32, 0f32, 0f32);
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1);
+            let l = w.desk().v.feel.shown;
+            (low, high, apart) = (low.max(l[0]), high.max(l[4]), apart.max((l[0] - l[4]).abs()))
+        }
+        // Those of Music sink so softly that they are never far from each other.
+        let far = if skin == Skin::Apple { 0.15 } else { 0.35 };
+        assert!(low > 0.75 && high > 0.6 && apart > far, "{tag}: {low} {high} {apart}");
+        // A pause leaves them where they are.
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        w.wait().await;
+        let level = w.desk().v.feel.shown;
+        assert_eq!(live_strip(&mut w, &shot("paused"), spot, 6).await, 0, "{tag}");
+        assert!(level == w.desk().v.feel.shown && level.iter().any(|l| *l > 0.02), "{tag}: {level:?}");
+        // Nothing is heard in the break.
+        w.desk().player.send(PlayerCommand::SetPaused(false));
+        w.desk().player.seek_ms(10_800);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        live_strip(&mut w, &shot("break"), spot, 12).await;
+        let quiet = w.desk().v.feel.shown;
+        assert!(quiet.iter().all(|l| *l < 0.12), "{tag}: {quiet:?}");
+        // Neither for who wants less motion, nor for who turned it off.
+        w.desk().player.seek_ms(2000);
+        for off in [false, true] {
+            w.desk().extra.reduce = !off;
+            w.desk().extra.beat = if off { beat::Beat::Off } else { beat::Beat::Lively };
+            w.wait().await;
+            assert_eq!(live_strip(&mut w, &shot(if off { "off" } else { "reduced" }), spot, 6).await, 0, "{tag}");
+        }
+        w.desk().extra.reduce = false;
+        // Another device plays a song that Spotify has drawn.
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        w.wait().await;
+        w.desk().extra.beat = beat::Beat::Small;
+        w.desk().extra.no_connect = false;
+        let song = songs(&mut w, &road)[2].clone();
+        let player = crate::connect::RemotePlayerView {
+            track: crate::connect::RemoteTrackView { uri: song.uri.clone(), ..Default::default() },
+            timestamp_ms: crate::session::now_ms() as i64,
+            position_ms: 30_000,
+            duration_ms: song.duration_ms as i64,
+            playback_speed: 1.,
+            is_playing: true,
+            ..Default::default()
+        };
+        let device = crate::connect::DeviceView { id: "tv".into(), name: "Living room".into(), is_active: true, ..Default::default() };
+        let cluster = crate::connect::ClusterView { active_device_id: "tv".into(), devices: vec![device], player, ..Default::default() };
+        w.desk().v.connect = crate::connect::ConnectState { enabled: true, connected: true, cluster: Some(cluster), ..Default::default() };
+        w.wait().await;
+        assert!(w.desk().remote_target().is_some() && w.desk().audio.now_playing.as_ref().is_some_and(|t| t.uri == song.uri), "{tag}");
+        assert!(w.desk().v.feel.known, "{tag}: its waveform was asked for");
+        let spot = spot.translate(vec2(0., row.height()));
+        let moved = live_strip(&mut w, &shot("remote"), spot, 24).await;
+        assert!(moved > 14, "{tag}: {moved}");
+    }
+    css::set_skin(Skin::Glass);
+}
+/// In the lively setting a light comes with every bar of the song, around the play button and the cover.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_light_comes_with_every_bar() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let shot = |s: &str| format!("e5-light-{tag}-{s}");
+        w.go(Route::item("spotify:album:water")).await;
+        w.desk().player.send(PlayerCommand::SetPaused(false));
+        w.desk().extra.beat = beat::Beat::Lively;
+        w.wait().await;
+        let bar = w.desk().v.player_bar;
+        let (mut dark, mut bright) = (1f32, 0f32);
+        for _ in 0..240 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1);
+            let light = w.desk().v.feel.light;
+            if light > bright && light > 0.6 {
+                w.save(&shot("page"))
+            }
+            (dark, bright) = (dark.min(light), bright.max(light))
+        }
+        assert!(dark < 0.1 && bright > 0.8, "{tag}: {dark} {bright}");
+        assert!(live_strip(&mut w, &shot("bar"), bar, 24).await > 4, "{tag}");
+        w.desk().v.expanded = true;
+        w.wait().await;
+        for _ in 0..240 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(1);
+            if w.desk().v.feel.light > 0.9 {
+                break;
+            }
+        }
+        w.save(&shot("stage"));
+        w.desk().v.expanded = false;
+        // It is gone with the song.
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        w.wait().await;
+        w.frames(120);
+        assert_eq!(w.desk().v.feel.light, 0., "{tag}");
+        // Where it is chosen.
+        w.go(Route::Settings).await;
+        w.scroll_to("Reduce motion", 300.).await;
+        w.save(&shot("setting"));
+        w.click("Off");
+        w.wait().await;
+    }
+    css::set_skin(Skin::Glass);
+}

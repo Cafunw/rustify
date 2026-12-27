@@ -2001,6 +2001,7 @@ impl Desk {
             Quality::Reduced
         };
         ctx.theme.reduce_motion = self.extra.reduce;
+        self.feel(ctx);
         for _ in 0..10 {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {

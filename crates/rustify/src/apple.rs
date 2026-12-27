@@ -761,6 +761,9 @@ fn stage_glass(ui: &mut Ui, key: &str, a: Rect, material: Material) {
 fn capsule(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, i: Icon) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let d = press(ui, &r);
+    if matches!(i, Icon::Pause) {
+        beat::light(ui, a, Corner::Capsule, WHITE)
+    }
     ui.painter().fill(a.shrink(d * 1.5), Corner::Capsule, Color::white(1. - 0.12 * h));
     let w = ui.ctx.measure(label, 14.5, Weight::Semibold).x;
     // Without room for the word there is only the symbol, in the middle.

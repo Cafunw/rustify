@@ -856,6 +856,8 @@ pub struct Extras {
     pub places: Vec<places::Place>,
     /// Lists do not offer to go on where they were left.
     pub no_places: bool,
+    /// What moves with the music.
+    pub beat: beat::Beat,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -1161,6 +1163,7 @@ pub struct View {
     pub facts: columns::Facts,
     pub here: places::Here,
     pub jump: jump::Jump,
+    pub feel: beat::Feel,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

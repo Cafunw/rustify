@@ -4,6 +4,7 @@ mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
+mod beat;
 mod chrome;
 mod columns;
 mod connect;

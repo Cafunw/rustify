@@ -944,6 +944,9 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
         .unwrap_or_else(ink_color)
         .fade(op);
     let (top, bottom, fg) = if plain && css::spotify() { (text_color(), text_color(), ink_color()) } else { (top, bottom, fg) };
+    if on {
+        beat::light(ui, b, Corner::Capsule, top)
+    }
     let mut p = ui.painter();
     p.shadow(b, Corner::Capsule, 12., Color::black(0.28 * op));
     p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
@@ -1137,25 +1140,11 @@ pub fn right(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color)
     text(ui, rect(a.right() - w - 0.5, a.top(), w + 1., a.height()), s, size, weight, c)
 }
 
-/// The five bars of the logo mark the current track; they move while it plays.
+/// The five bars of the logo mark the current track; they move with its sound.
 pub fn bars(ui: &mut Ui, mid: Vec2, size: f32, playing: bool) {
     bars_in(ui, mid, size, playing, accent_color())
 }
-pub fn bars_in(ui: &mut Ui, mid: Vec2, size: f32, playing: bool, color: Color) {
-    let moving = playing && !ui.ctx.theme.reduce_motion;
-    if moving {
-        // The time of the song is drawn as often in any case.
-        let ms = if ui.ctx.quality == Quality::Low { 125 } else { 66 };
-        ui.ctx.request_repaint_after(Duration::from_millis(ms));
-    }
-    let time = (ui.ctx.time % 3600.) as f32;
-    let mut p = ui.painter();
-    for (i, rest) in [0.35, 0.73, 1., 0.62, 0.34].into_iter().enumerate() {
-        let k = if moving { rest * (0.62 + 0.38 * (time * 5.2 + i as f32 * 1.7).sin()) } else { rest * 0.8 };
-        let b = Rect::from_center_size(mid + vec2((i as f32 - 2.) * size * 0.2, 0.), vec2(size * 0.12, size * k));
-        p.fill(b, Corner::Capsule, color);
-    }
-}
+pub use beat::bars_in;
 
 /// A centered message with its action right below it.
 pub fn state(ui: &mut Ui, i: Icon, title: &str, detail: &str, action: Option<(&str, Icon)>) -> bool {
