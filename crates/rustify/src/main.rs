@@ -47,6 +47,7 @@ use rust_glass::winit::window::{Fullscreen, Window};
 mod canvas_codec;
 mod care;
 mod changes;
+mod clean;
 mod clips;
 mod landing;
 mod library;

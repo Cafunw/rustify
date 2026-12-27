@@ -352,6 +352,8 @@ enum Do {
     Held(String, keep::Of),
     /// How this playlist was before: its address and its name.
     Versions(String, String),
+    /// What can be put right in it.
+    Clean(String, String),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -735,6 +737,9 @@ impl Desk {
         if n > 0 && (own || uri == LIKED) {
             let label = if n == 1 { tr("Paste song").to_owned() } else { tf("Paste {count} songs", &[("count", &n.to_string())]) };
             list.push(Entry::new(Icon::Plus, label, Do::Paste(uri.to_owned())))
+        }
+        if own || uri == LIKED {
+            list.push(Entry::new(Icon::Sparkles, tr("Clean up"), Do::Clean(uri.to_owned(), name.to_owned())))
         }
         if own {
             list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
@@ -2268,6 +2273,7 @@ impl Desk {
                 }
                 Do::Paste(u) => self.ask_paste(ctx, u),
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
+                Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
                 Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
                 Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx

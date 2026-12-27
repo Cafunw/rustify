@@ -377,3 +377,120 @@ async fn a_playlist_goes_back_to_an_earlier_version() {
     }
     css::set_skin(Skin::Glass);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_playlist_is_cleaned_up_as_chosen() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let small = size == SMALL;
+            let tag = format!("{tag}{}", if small { "-small" } else { "" });
+            let shot = |s: &str| format!("108-clean-{tag}-{s}");
+            let (mut w, songs) = kitchen(skin, size, false).await;
+            let open = |w: &mut Walk| {
+                if small {
+                    let Demo(desk, ..) = &mut w.app;
+                    desk.open_clean(&mut w.host.ctx, "spotify:playlist:m_kitchen", "Kitchen radio")
+                } else {
+                    tool(w, "Kitchen radio", "Clean up")
+                }
+            };
+            open(&mut w);
+            w.frames(60);
+            w.save(&shot("none"));
+            assert!(w.find("Make a clean copy").is_none(), "{tag}: nothing to do");
+            w.click("Close");
+            w.frames(40);
+            assert!(w.desk().v.sheet.is_none(), "{tag}");
+
+            // Two songs are in it twice, one in another edition, and two do not play.
+            let there: HashSet<String> = songs.iter().cloned().collect();
+            let other = fixture::all_tracks().into_iter().find(|t| !there.contains(&t.title)).expect("a song that is not in it");
+            if let Some(Page::List(l)) = w.desk().pages.get_mut(&list("m_kitchen")).map(Arc::make_mut) {
+                let [a, b, c] = [0, 3, 5].map(|i| l.tracks[i].clone());
+                let mut add = |t: Track| {
+                    l.uids.push(format!("new-{}", l.uids.len()));
+                    l.tracks.push(t)
+                };
+                add(a.clone());
+                add(b);
+                add(a);
+                let (title, album) = (format!("{} - Remastered 2011", c.title), AlbumRef { name: "The Best of It".into(), uri: "spotify:album:best".into() });
+                add(Track { uri: "spotify:track:best1".into(), title, album: Some(album), duration_ms: c.duration_ms + 2000, playcount: Some(12_345), ..c });
+                add(Track { uri: "spotify:track:gone1".into(), playable: false, ..other.clone() });
+                add(Track { uri: "spotify:track:gone2".into(), title: "Never Heard Of".into(), playable: false, ..other.clone() })
+            }
+            let before = titles(&mut w, "m_kitchen");
+            open(&mut w);
+            for n in 1..=60 {
+                w.frames(1);
+                if [8, 16, 60].contains(&n) {
+                    w.save(&shot(&format!("comes-{n:02}")))
+                }
+            }
+            w.press(w.find("Clean up").expect("the button"));
+            w.frames(30);
+            assert_eq!(titles(&mut w, "m_kitchen"), before, "{tag}: nothing goes that was not chosen");
+            assert!(w.desk().v.sheet.is_some(), "{tag}");
+            let start = Instant::now();
+            while w.find("Never Heard Of").is_none() && start.elapsed().as_secs() < 3 {
+                // Further down, where the pointer is over the list.
+                w.at(vec2(size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+                w.events(&[E::Scroll(vec2(0., -200.))]);
+                w.frames(20)
+            }
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            w.frames(30);
+            w.save(&shot("found"));
+            w.click(&other.title);
+            w.click("Never Heard Of");
+            w.frames(6);
+            w.save(&shot("picks"));
+            for _ in 0..6 {
+                w.events(&[E::Scroll(vec2(0., 300.))]);
+                w.frames(20)
+            }
+            // The first of them with the keyboard.
+            for _ in 0..12 {
+                w.tap(Key::Tab);
+                w.frames(2);
+                if w.on() == songs[0] {
+                    break;
+                }
+            }
+            assert_eq!(w.on(), songs[0], "{tag}");
+            w.tap(Key::Enter);
+            w.frames(30);
+            let edition = w.host.ctx.access_nodes().iter().rev().find(|n| n.label.contains("The Best of It") && w.host.ctx.screen.contains(n.rect.center())).map(|n| n.rect.center());
+            if let Some(at) = edition {
+                w.press(at)
+            } else {
+                assert!(small, "{tag}: the other edition is in sight")
+            }
+            w.frames(40);
+            w.save(&shot("picked"));
+            w.press(w.find("Clean up").expect("the button"));
+            for n in 1..=60 {
+                w.frames(1);
+                if [10, 20, 60].contains(&n) {
+                    w.save(&shot(&format!("done-{n:02}")))
+                }
+            }
+            assert!(w.desk().v.sheet.is_none(), "{tag}: done");
+            let mut want = before.clone();
+            want.truncate(songs.len());
+            want.push(songs[3].clone());
+            want.push(format!("{} - Remastered 2011", songs[5]));
+            want.push(other.title.clone());
+            if edition.is_some() {
+                want.retain(|t| *t != songs[5])
+            }
+            assert_eq!(titles(&mut w, "m_kitchen"), want, "{tag}: what was not chosen stays");
+            assert!(says(&w, "Playlist cleaned up"), "{tag}");
+            control(&mut w, 'z');
+            w.frames(60);
+            assert_eq!(titles(&mut w, "m_kitchen"), before, "{tag}: and back");
+        }
+    }
+    css::set_skin(Skin::Glass);
+}

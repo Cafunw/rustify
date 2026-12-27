@@ -14,6 +14,8 @@ pub enum News {
     Looked(bool),
     /// The file of the playlist with this address.
     Kept(String, Box<keep::Kept>),
+    /// What can take the place of a song that does not play, in the playlist with the first address.
+    Instead(String, String, Option<Track>),
     /// The page of a playlist that a song shall be taken out of.
     TakeOut(Route, Option<Arc<Page>>, String),
 }
@@ -26,6 +28,7 @@ impl Desk {
             News::Seen(page, rev) => self.keep_page(&page, rev),
             News::Looked(all) => self.lists_looked(ctx, all),
             News::Kept(uri, kept) => self.versions_read(ctx, &uri, &kept),
+            News::Instead(list, song, with) => self.found_instead(&list, &song, with),
             News::TakeOut(route, Some(page), song) => {
                 self.pages.insert(route, page.clone());
                 self.take_out_of(ctx, &page, &song)
