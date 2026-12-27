@@ -238,9 +238,11 @@ impl Engine {
     /// Listens to the others while the music plays, and while it waits for them.
     pub(super) fn make_room(&mut self) {
         let away = matches!(self.making.way, Way::Away { .. });
-        // Turned off it only goes back to where it was.
-        let listens = self.making.on && (away || self.state.is_playing() && self.state.volume > 0.);
+        // What is heard here does not disturb music that comes out of a speaker in the network.
+        let listens = self.making.on && !self.is_away() && (away || self.state.is_playing() && self.state.volume > 0.);
         if !listens {
+            // Then it only goes back to where it was.
+            self.making.noises.clear();
             self.making.others = None;
             self.making.asked = None
         }
