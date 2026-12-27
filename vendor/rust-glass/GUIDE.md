@@ -10,6 +10,7 @@ How to build an app with rust-glass. Every Rust block on this page is compiled b
 - [Drag and drop](#drag-and-drop)
 - [Widgets](#widgets)
 - [Menus, dialogs and windows](#menus-dialogs-and-windows)
+- [Windows beside the main one](#windows-beside-the-main-one)
 - [Images and wallpaper](#images-and-wallpaper)
 - [Theme](#theme)
 - [Materials](#materials)
@@ -452,6 +453,48 @@ fn overlays(ctx: &mut Context, o: &mut Overlays) {
 
 `context_menu(ui.ctx, &response, width, |ui| ...)` opens a menu on a right click on the widget that returned `response`. `response.on_hover_text(ui, "text")` shows a tooltip.
 
+## Windows beside the main one
+
+`App::windows` names the windows that the app wants besides its main one. A window opens when its key is new and closes when the key is gone, so the app decides and there is nothing to call:
+
+```rust
+use rust_glass::prelude::*;
+use rust_glass::{Screen, WindowInfo, WindowSpec};
+
+#[derive(Default)]
+struct Notes {
+    pinned: bool,
+}
+
+impl App for Notes {
+    fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        region(ctx, "page", ctx.screen.shrink(20.0), |ui| {
+            ui.add(Toggle::new(&mut self.pinned).label("Keep a note on the screen"));
+        });
+    }
+    fn windows(&mut self, _: &dyn Fn() -> Vec<Screen>) -> Vec<WindowSpec> {
+        let note = WindowSpec { key: "note", title: "Note".into(), size: (260.0, 120.0), see_through: true, on_top: true, ..Default::default() };
+        self.pinned.then_some(note).into_iter().collect()
+    }
+    fn update_window(&mut self, _key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>) {
+        ctx.clear_color = ctx.clear_color.alpha(0.0);
+        let (window, radius) = (ctx.screen, if info.see_through { 16.0 } else { 0.0 });
+        ctx.background().fill(window, radius, Color::hex(0x1e2028));
+        // Nothing else moves a window without a title bar.
+        if let Some(w) = info.window.filter(|_| ctx.input.pressed && ctx.hand_off_press()) {
+            let _ = w.drag_window();
+        }
+    }
+    fn window_closed(&mut self, _: &'static str) {
+        self.pinned = false;
+    }
+}
+```
+
+Each window has its own `Context`: its own size, scale, input, focus and animations. Fonts, glyphs, images and shaders are those of the main window, so an image added in one can be drawn in all. They have no frame of their own, are drawn while the main window is minimized or hidden, and close with it when the app ends.
+
+`see_through`, `on_top` and `click_through` depend on the system. `WindowInfo::see_through` tells whether the desktop shows, so paint a background when it does not. Wayland neither places windows nor keeps them on top. Where the processor draws, no such window opens. Text fields in them take the keyboard, but no input method.
+
 ## Images and wallpaper
 
 `ctx.add_image(width, height, rgba)` uploads 8 bit RGBA pixels and returns an `ImageId`. Upload each image once, for example in `setup`, and free it with `ctx.remove_image(id)` when it is no longer needed. rust-glass does not decode files. The `image` crate does.
@@ -825,6 +868,8 @@ fn screenshot(app: &mut impl App) -> Result<Vec<u8>, String> {
 ```
 
 `h.set_full_redraw(true)` draws every frame in full, so `h.info.gpu` times the whole window rather than the part that changed. `Headless` draws at `Quality::Full`, so renders are the same on every machine; set `h.ctx.quality` to render another step, and `h.set_half_resolution(false)` to draw large blurred glass at full size everywhere.
+
+`h.open_window` opens one of the windows from `App::windows`, `h.step_window` runs a frame of it and `h.window_pixels` returns its picture.
 
 For logic only, drive a `Context` with `begin_frame` and `end_frame`. That needs no GPU. [tests/interaction.rs](https://github.com/MasterKPG/rust-glass/blob/main/crates/rust-glass/tests/interaction.rs) does it for the built in widgets.
 

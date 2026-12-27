@@ -2,6 +2,7 @@
 //! back. Use it for tests and to render screenshots.
 
 use crate::app::{App, FrameInfo, FrameTimes, Peaks, run_ui};
+use crate::beside::{Beside, WindowInfo};
 use crate::context::Context;
 use crate::geometry::vec2;
 use crate::gpu::{Gpu, Renderer};
@@ -24,6 +25,29 @@ pub struct Headless {
     /// Timings of the last frame.
     pub info: FrameInfo,
     peaks: Peaks,
+    beside: Vec<Other>,
+}
+
+/// A window beside the main one.
+struct Other {
+    key: &'static str,
+    draws: Beside,
+    see_through: bool,
+    target: wgpu::Texture,
+    ppp: f32,
+}
+
+fn target(gpu: &Gpu, format: wgpu::TextureFormat, width: u32, height: u32) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("headless"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
 }
 
 impl Headless {
@@ -56,16 +80,7 @@ impl Headless {
         let renderer = Renderer::new(&gpu, format, see_through);
         let mut ctx = Context::new();
         ctx.quality = crate::Quality::Full;
-        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("headless"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        let target = target(&gpu, format, width, height);
         Ok(Self {
             ctx,
             gpu,
@@ -78,6 +93,7 @@ impl Headless {
             time: 0.0,
             info: FrameInfo::default(),
             peaks: Peaks::default(),
+            beside: Vec::new(),
         })
     }
 
@@ -126,6 +142,7 @@ impl Headless {
         self.ctx.forget_drawing();
         app.sleep(&mut self.ctx);
         self.renderer = Renderer::new(&self.gpu, self.target.format(), self.see_through);
+        self.beside.clear();
         app.awake(&mut self.ctx);
     }
 
@@ -166,7 +183,58 @@ impl Headless {
     /// Returns the pixels of the last frame, row by row, in RGBA order with 8
     /// bits per channel.
     pub fn pixels(&self) -> Vec<u8> {
-        let (w, h) = self.size;
+        self.read(&self.target)
+    }
+
+    /// Opens the window `key` beside the main one, or gives it another size when it is open.
+    /// [`Self::step_window`] draws it.
+    pub fn open_window(&mut self, key: &'static str, width: u32, height: u32, pixels_per_point: f32, see_through: bool) {
+        let format = self.target.format();
+        let target = target(&self.gpu, format, width, height);
+        if let Some(o) = self.beside.iter_mut().find(|o| o.key == key && o.see_through == see_through) {
+            (o.target, o.ppp) = (target, pixels_per_point);
+            return;
+        }
+        self.close_window(key);
+        let draws = Beside::new(&self.ctx, self.renderer.beside(format, see_through));
+        self.beside.push(Other { key, draws, see_through, target, ppp: pixels_per_point });
+    }
+
+    /// Closes the window `key`.
+    pub fn close_window(&mut self, key: &'static str) {
+        self.beside.retain(|o| o.key != key);
+    }
+
+    /// As [`Self::step`], for a window of [`Self::open_window`]. All windows have the same time.
+    pub fn step_window(&mut self, app: &mut dyn App, key: &'static str, dt: f64, events: &[Event]) {
+        self.time += dt;
+        let Some(o) = self.beside.iter_mut().find(|o| o.key == key) else { return };
+        let (w, h) = (o.target.width(), o.target.height());
+        let ppp = o.ppp * app.window_zoom(key);
+        let see_through = o.see_through;
+        o.draws.update(&mut self.ctx, &mut self.renderer, vec2(w as f32, h as f32) / ppp, ppp, self.time, events, &mut |ctx, frame| {
+            app.update_window(key, ctx, &WindowInfo { window: None, see_through, frame })
+        });
+        if o.draws.changed(&mut self.renderer, w, h) {
+            o.draws.render(&mut self.renderer, &o.target.create_view(&Default::default()), w, h)
+        }
+        let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let stats = o.draws.renderer.poll_stats();
+        o.draws.ctx.apply_stats(stats);
+    }
+
+    /// State of the window `key`, once it is open.
+    pub fn window_ctx(&mut self, key: &'static str) -> Option<&mut Context> {
+        self.beside.iter_mut().find(|o| o.key == key).map(|o| &mut o.draws.ctx)
+    }
+
+    /// The pixels of the window `key`, as [`Self::pixels`].
+    pub fn window_pixels(&self, key: &'static str) -> Vec<u8> {
+        self.beside.iter().find(|o| o.key == key).map(|o| self.read(&o.target)).unwrap_or_default()
+    }
+
+    fn read(&self, target: &wgpu::Texture) -> Vec<u8> {
+        let (w, h) = (target.width(), target.height());
         let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buf = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pixels"),
@@ -176,7 +244,7 @@ impl Headless {
         });
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
-            self.target.as_image_copy(),
+            target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buf,
                 layout: wgpu::TexelCopyBufferLayout {
@@ -222,6 +290,52 @@ mod tests {
             host.step(&mut Pane(blur), 0.016, &[]);
         }
         host.pixels()
+    }
+
+    /// The same picture and text in two windows, with the text of the second in other words.
+    #[derive(Default)]
+    struct Pair(Option<ImageId>);
+    impl Pair {
+        fn draw(&mut self, ctx: &mut Context, text: &str) {
+            let id = *self.0.get_or_insert_with(|| ctx.add_image(2, 2, [200, 40, 40, 255].repeat(4)));
+            let word = ctx.text.layout(text, &TextStyle::new(20.));
+            ctx.background().fill(Rect::from_min_size(Vec2::ZERO, vec2(400., 400.)), 0., Color::BLACK);
+            ctx.background().image(Rect::from_min_size(Vec2::ZERO, vec2(40., 40.)), 0., id, Rect::from_min_size(Vec2::ZERO, vec2(1., 1.)), Color::WHITE);
+            ctx.background().text(vec2(4., 50.), &word, Color::WHITE);
+        }
+    }
+    impl App for Pair {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            self.draw(ctx, "Main")
+        }
+        fn update_window(&mut self, _: &'static str, ctx: &mut Context, _: &WindowInfo<'_>) {
+            self.draw(ctx, "Beside")
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn a_window_beside_the_main_one_draws_with_its_images_and_glyphs() {
+        let (mut host, mut app) = (Headless::new(200, 100, 1.0).unwrap(), Pair::default());
+        host.open_window("other", 300, 180, 2.0, true);
+        // Whichever window has something new first, both have it.
+        for n in 0..4 {
+            host.step_window(&mut app, "other", 0.016, &[]);
+            host.step(&mut app, 0.016, &[]);
+            let (main, other) = (host.pixels(), host.window_pixels("other"));
+            assert!(main[0] > 150 && main[1] < 90, "frame {n}: {:?}", &main[..4]);
+            assert!(other[0] > 150 && other[1] < 90 && other[3] == 255, "frame {n}: {:?}", &other[..4]);
+            let white = |p: &[u8]| p.chunks(4).filter(|p| p[0] > 200 && p[1] > 200).count();
+            assert!(white(&main) > 40 && white(&other) > 160, "frame {n}: {} and {}", white(&main), white(&other));
+        }
+        // Another size and scale, with the main window as it was.
+        host.open_window("other", 150, 90, 1.0, true);
+        host.step_window(&mut app, "other", 0.016, &[]);
+        assert_eq!(host.window_pixels("other").len(), 150 * 90 * 4);
+        host.step(&mut app, 0.016, &[]);
+        assert!(host.last_frame_partial() || host.pixels()[0] > 150);
+        host.close_window("other");
+        assert!(host.window_ctx("other").is_none());
     }
 
     #[test]
