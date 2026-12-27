@@ -411,3 +411,23 @@ async fn a_long_list_still_shows_what_waits_for_its_end() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// The two settings for songs that were heard lately fit into a narrow window.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn what_was_heard_lately_is_set_in_a_small_window() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, SMALL, false).await;
+        w.go(Route::Settings).await;
+        w.scroll_to("Fewer repeats", 160.).await;
+        let screen = w.host.ctx.screen;
+        let names = ["Fewer repeats", "Standard", "1 day", "1 week", "1 month"];
+        let nodes: Vec<Rect> = names.iter().map(|n| w.node(n).unwrap_or_else(|| panic!("{tag}: {n} is out of view")).rect).collect();
+        assert!(nodes.iter().all(|r| r.left() >= 0. && r.right() <= screen.right()), "{tag}: {nodes:?}");
+        w.save(&format!("96-small-{tag}"));
+        w.click("1 week");
+        w.wait().await;
+        assert_eq!(w.desk().extra.spare_days, 7, "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}
