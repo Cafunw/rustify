@@ -103,6 +103,8 @@ pub enum Cursor {
     ResizeNeSw,
     /// The widget is disabled.
     NotAllowed,
+    /// None at all, for a picture that is only watched. It is back with the next frame that sets another.
+    Hidden,
 }
 
 /// What happened to a widget this frame.
@@ -260,6 +262,17 @@ pub(crate) struct ImageUpload {
     pub h: u32,
     pub rgba: Vec<u8>,
     pub nv12: Option<std::sync::Arc<Vec<u8>>>,
+    pub shader: Option<(Shader, Vec<[f32; 4]>)>,
+}
+
+/// What paints an image on the GPU, see [`Context::paint_image`].
+#[derive(Clone, Copy, Debug)]
+pub struct Shader {
+    /// WGSL. It comes after `data: array<vec4f>`, the picture before as `last: texture_2d<f32>`, the
+    /// sampler `smoothly` and `struct Spot { pos, uv }`, so it only has functions that use them.
+    pub source: &'static str,
+    /// The fragment function in it, which takes a `Spot` and returns the color of that pixel.
+    pub entry: &'static str,
 }
 
 /// The state of one window. Every widget reads and writes it.
@@ -1436,7 +1449,7 @@ impl Context {
     pub fn add_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> ImageId {
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None, shader: None });
         id
     }
 
@@ -1452,7 +1465,24 @@ impl Context {
             self.next_image += 1;
             ImageId(self.next_image - 1)
         });
-        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data) });
+        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data), shader: None });
+        Some(id)
+    }
+
+    /// Paints an image of `width` by `height` pixels with a shader, and returns its id. Give the id back to
+    /// paint the next picture over it. What the shader returns is taken as opaque with an alpha of 1.
+    /// `None` without a GPU.
+    pub fn paint_image(&mut self, reuse: Option<ImageId>, (width, height): (u32, u32), shader: Shader, data: Vec<[f32; 4]>) -> Option<ImageId> {
+        if self.paint.software || width == 0 || height == 0 || width.max(height) > 8192 {
+            return None;
+        }
+        let id = reuse.unwrap_or_else(|| {
+            self.next_image += 1;
+            ImageId(self.next_image - 1)
+        });
+        // A picture that nobody has seen yet need not be painted.
+        self.uploads.retain(|u| u.id != id || u.shader.is_none());
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba: Vec::new(), nv12: None, shader: Some((shader, data)) });
         Some(id)
     }
 

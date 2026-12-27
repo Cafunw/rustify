@@ -39,6 +39,7 @@ pub enum Action {
     AddToQueue,
     ShowPlaying,
     SingAlong,
+    Visualizer,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -51,7 +52,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 40] = [
+const ACTIONS: [(Action, &str, &str); 41] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -83,6 +84,7 @@ const ACTIONS: [(Action, &str, &str); 40] = [
     (Action::AddToQueue, "Add to queue", "Shift+Q"),
     (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
     (Action::SingAlong, "Sing along", "Alt+Shift+V"),
+    (Action::Visualizer, "Visualizer", "V"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -317,13 +319,17 @@ const SPACE: f32 = 6.;
 impl Desk {
     /// Does what the pressed shortcuts say.
     pub fn shortcuts(&mut self, ctx: &mut Context) {
+        self.shortcuts_among(ctx, |_| true)
+    }
+    /// Does what the pressed shortcuts say, if they are `wanted` here. The others do nothing.
+    pub fn shortcuts_among(&mut self, ctx: &mut Context, wanted: impl Fn(Action) -> bool) {
         let typing = self.v.editing;
         let mut seconds = 0;
         while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |a| matches!(a, Action::SeekBack | Action::SeekAhead)) {
             seconds += if a == Action::SeekBack { -5 } else { 5 }
         }
         self.seek_by(ctx, seconds * 1000);
-        while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |_| true) {
+        while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, &wanted) {
             self.act(ctx, a)
         }
     }
@@ -342,6 +348,7 @@ impl Desk {
             Action::Shuffle | Action::Repeat if self.audio.context_uri == rustify_core::dj::URI => (),
             Action::Shuffle => self.toggle_shuffle_active(),
             Action::Repeat => self.cycle_repeat_active(),
+            Action::Lyrics if self.v.visual.open => self.visual_words(),
             Action::Lyrics if self.v.expanded => self.show_mode(if self.v.stage.mode == 1 { 0 } else { 1 }),
             Action::Lyrics => self.flip(Pane::Lyrics),
             Action::Queue => self.flip(Pane::Queue),
@@ -363,6 +370,7 @@ impl Desk {
                 ctx.close_popups();
                 self.history_forward()
             }
+            Action::FullScreen if self.v.visual.open => self.visual_full(),
             Action::FullScreen => {
                 ctx.close_popups();
                 self.full_screen()
@@ -388,6 +396,7 @@ impl Desk {
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
             Action::ShowPlaying => self.show_playing(ctx),
             Action::SingAlong => self.toggle_voice(),
+            Action::Visualizer => self.toggle_visual(ctx),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.

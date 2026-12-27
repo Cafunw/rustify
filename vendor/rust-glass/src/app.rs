@@ -950,9 +950,12 @@ impl<A: App> Host<A> {
         }
 
         if live.cursor != self.ctx.cursor {
+            if (live.cursor == Cursor::Hidden) != (self.ctx.cursor == Cursor::Hidden) {
+                live.window.set_cursor_visible(live.cursor == Cursor::Hidden)
+            }
             live.cursor = self.ctx.cursor;
             let icon = match live.cursor {
-                Cursor::Default => CursorIcon::Default,
+                Cursor::Default | Cursor::Hidden => CursorIcon::Default,
                 Cursor::Pointer => CursorIcon::Pointer,
                 Cursor::Text => CursorIcon::Text,
                 Cursor::Grab => CursorIcon::Default,

@@ -875,6 +875,8 @@ pub struct Extras {
     pub no_places: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
+    /// The picture that fills the window.
+    pub visual: visual::Choice,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -1194,6 +1196,7 @@ pub struct View {
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,
+    pub visual: visual::Visual,
     pub fresh: fresh::Record,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,

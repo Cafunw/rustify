@@ -60,6 +60,8 @@ pub enum Menu {
     Controls,
     /// How fast a podcast is played.
     Pace,
+    /// The pictures of the visualizer.
+    Pictures,
     /// An entry of the sidebar of the Apple Music version, with the menu it has elsewhere.
     Side(SideHidden, Option<Box<Menu>>),
     /// What is hidden in this part of the sidebar, to be shown again.
@@ -134,6 +136,7 @@ impl Menu {
             Columns { album, .. } => format!("columns:{album}"),
             Controls => "controls".into(),
             Pace => "pace".into(),
+            Pictures => "pictures".into(),
             Side(e, _) => format!("side:{}:{}", e.group, e.key),
             Hidden(group) => format!("hidden:{group}"),
             Profile { username, .. } => format!("profile:{username}"),
@@ -337,6 +340,8 @@ impl Part {
 
 enum Do {
     Pace(f32),
+    Picture(visual::Pick),
+    Visualizer,
     /// Hides this entry of the sidebar, or shows it again.
     Hide(SideHidden, bool),
     Open(Route),
@@ -1381,6 +1386,13 @@ impl Desk {
                     list.push(Entry::mark(pace_label(pace), (pace - now).abs() < 0.01, Do::Pace(pace)))
                 }
             }
+            Pictures => {
+                for s in visual::Scene::ALL {
+                    list.push(Entry::mark(s.label(), s == self.scene(), Do::Picture(visual::Pick::Scene(s))))
+                }
+                list.push(Entry::new(Icon::Forward, tr("Next picture"), Do::Picture(visual::Pick::Next)).hint("N").divider());
+                list.push(Entry::switch(Icon::Wave, tr("Change on the beat"), self.extra.visual.roams, Do::Picture(visual::Pick::Roam)))
+            }
             Controls => {
                 if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
                     list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions));
@@ -1418,6 +1430,7 @@ impl Desk {
                 }
                 let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
                 list.push(Entry::new(Icon::ArrowsOut, label, Do::FullScreen).divider());
+                list.push(Entry::new(Icon::Sparkles, tr("Visualizer"), Do::Visualizer).hint(self.extra.shortcuts.label(shortcuts::Action::Visualizer)));
                 if self.can_mini_player() {
                     list.push(Entry::new(Icon::MiniPlayer, tr("Mini player"), Do::Mini))
                 }
@@ -2321,6 +2334,8 @@ impl Desk {
                     }
                     self.save()
                 }
+                Do::Picture(pick) => self.pick_visual(ctx, pick),
+                Do::Visualizer => self.open_visual(ctx),
                 Do::Pace(pace) => {
                     self.extra.pace = (pace != 1.).then_some(pace);
                     self.save();

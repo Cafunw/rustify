@@ -98,6 +98,8 @@ impl Desk {
         } else if ctx.close_popups() {
         } else if self.v.menu.is_none() && self.v.feed.is_some() {
             self.close_feed(ctx.time)
+        } else if self.v.menu.is_none() && self.v.visual.open {
+            self.close_visual(ctx)
         } else if self.v.search_history_open || self.v.suggest_open {
             (self.v.search_history_open, self.v.suggest_open) = (false, false);
             ctx.set_focus(None)
@@ -168,6 +170,9 @@ impl Desk {
             || self.v.feed.is_some()
         {
             return;
+        }
+        if self.v.visual.open {
+            return self.visual_keys(ctx);
         }
         // The two buttons on the side of a mouse.
         if !self.v.editing && ctx.input.take_back() {
@@ -293,7 +298,12 @@ impl Desk {
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
         self.apply_look(ctx);
-        if css::spotify() {
+        self.visual_way(ctx);
+        if self.v.visual.covers() {
+            // Nobody sees what is behind it.
+            let all = ctx.screen;
+            ctx.background().fill(all, 0., Color::BLACK)
+        } else if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
             self.spotify_layout(ctx)
@@ -605,6 +615,7 @@ impl Desk {
         let light = ctx.set_negative(false);
         self.dj_panel(ctx);
         ctx.set_negative(light);
+        self.visual(ctx);
         // Its menus open above it.
         self.feed_window(ctx);
         self.menu(ctx);
