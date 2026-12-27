@@ -2022,7 +2022,11 @@ impl Desk {
                             ),
                             ClearStats => (
                                 tr("Clear listening stats?"),
-                                tr("Everything counted so far on this computer will be deleted.").into(),
+                                if self.v.diary.years().is_some() {
+                                    tr("Everything counted so far and your Spotify history will be deleted from this computer.").into()
+                                } else {
+                                    tr("Everything counted so far on this computer will be deleted.").into()
+                                },
                                 tr("Clear"),
                             ),
                             _ => (
