@@ -1890,9 +1890,10 @@ impl Desk {
             self.skip(1)
         }
         if !dj && !speech && sizes[2] > 4. {
-            if glyph(ui, "shuffle", at[0], sizes[2], Icon::Shuffle, tr("Shuffle"), rest * 0.8, a.shuffle).clicked() {
+            if glyph(ui, "shuffle", at[0], sizes[2], Icon::Shuffle, self.shuffle_name(), rest * 0.8, a.shuffle).clicked() {
                 self.toggle_shuffle_active()
             }
+            self.shuffle_star(ui, "bar", true, at[0], sizes[2]);
             let (i, label) = match a.repeat {
                 RepeatMode::Off => (Icon::Repeat, tr("Repeat is off")),
                 RepeatMode::Context => (Icon::Repeat, tr("Repeating all")),
@@ -2179,6 +2180,9 @@ impl Desk {
             self.heart_apple(ui, "like", Rect::from_center_size(vec2(top.right() + mark + 11., top.center().y), vec2(20., 20.)), t, shown, 13., None, false)
         }
         let low = sub(a, 0., line + 1., a.width(), line);
+        let whole = low.width();
+        let low = self.playing_star(ui, low);
+        let a = sub(a, whole - low.width(), 0., low.width(), a.height());
         self.artist_line_in(ui, ui.make_id("by"), low, t, small, Weight::Regular, MUTED);
         // An episode has its podcast in both places.
         if let Some(al) = t.album.as_ref().filter(|al| !al.name.is_empty() && !rustify_player::is_speech(t)) {
@@ -2412,7 +2416,11 @@ impl Desk {
         let (r, h) = hit(ui, LIST, b, item_title(&t.uri, &t.title));
         let picked = self.v.apple.line.as_ref().is_some_and(|l| l.0 == LIST && l.1 == t.uri);
         let by = ui.make_id((LIST, "by"));
+        self.v.wander.row = self.guest_plays();
         self.queue_row(ui, by, b, &recent_item_from_track(&t), t.explicit, &format_ms(t.duration_ms), h, (picked, true));
+        if self.guest_plays() && self.out_buttons(ui, &[(b, r.id, t.clone())]) {
+            return;
+        }
         self.v.right_targets.push((b, Menu::track(t.clone(), None)));
         let on_cover = ui.ctx.input.pointer.is_some_and(|p| playback::queue_cover(b).contains(p));
         if r.secondary_clicked {
@@ -2845,7 +2853,9 @@ impl Desk {
         let mut x = a.left() + 18.;
         if count > 0 {
             if random {
-                if round(ui, "random", vec2(x, mid), 36., Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
+                let pressed = round(ui, "random", vec2(x, mid), 36., Icon::Shuffle, if on { self.shuffle_name() } else { tr("Shuffle") }, on && self.audio.shuffle);
+                self.shuffle_star(ui, "random", on, vec2(x, mid), 36. * 0.46);
+                if pressed {
                     if on {
                         self.toggle_shuffle_active()
                     } else {

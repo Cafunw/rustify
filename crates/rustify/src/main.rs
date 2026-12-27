@@ -128,6 +128,7 @@ mod updater;
 mod upnext;
 mod versions;
 mod visual;
+mod wander;
 mod wave_bar;
 mod worker;
 

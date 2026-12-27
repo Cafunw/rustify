@@ -44,6 +44,10 @@ impl Desk {
     fn freshness(&self) -> Freshness {
         Freshness { fewer: !self.extra.plain_shuffle, days: self.extra.spare_days, heard: self.v.fresh.heard.clone() }
     }
+    /// Whether the listener is to be spared from this song for now.
+    pub fn heard_lately(&self, t: &Track) -> bool {
+        self.freshness().too_soon(t, now_secs())
+    }
     pub fn send_freshness(&self, anew: bool) {
         self.player.send(PlayerCommand::SetFreshness { to: self.freshness(), anew })
     }
@@ -136,6 +140,7 @@ impl Desk {
                 ui.styled_text(what, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
             }
         }
+        self.smart_shuffle_setting(ui);
         let times = [tr("Off"), tr("1 day"), tr("1 week"), tr("1 month")];
         if let Some(b) = self.setting_of(ui, tr("Avoid recently heard songs"), &times) {
             let mut at = DAYS.iter().position(|d| *d == self.extra.spare_days).unwrap_or(0);
