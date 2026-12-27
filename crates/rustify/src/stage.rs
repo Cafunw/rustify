@@ -105,16 +105,22 @@ impl Desk {
         region(ctx, "stage", area.translate(whole(vec2(0., 12. * (1. - t)))), |ui| {
             ui.opacity = t;
             let a = ui.available();
-            if icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
+            // Its own window has other buttons, in one of the corners.
+            let (own, both) = (self.v.apart, 2. * aside::LINE + 8.);
+            let from = match own {
+                false => sub(a, 48., 0., a.width() - 96., 40.),
+                true => sub(a, if cfg!(target_os = "macos") { both } else { 0. }, 0., a.width() - both, 40.),
+            };
+            if !own && icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
                 self.v.expanded = false;
                 self.v.fullscreen = false
             }
             // The bar that has it otherwise is gone by now.
-            if t > 0.5 && !css::spotify() && !self.v.fullscreen {
+            if t > 0.5 && !css::spotify() && !self.v.fullscreen && !own {
                 self.dj_button(ui, sub(a, a.width() - 40., 0., 40., 40.))
             }
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
-            if !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
+            if !label.is_empty() && link_text_ex(ui, "from", from, &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
                 if rustify_core::dj::is_uri(&uri) { self.open(ui.ctx, &uri) } else { self.show_playing(ui.ctx) }
             }
@@ -242,6 +248,7 @@ impl Desk {
                 && !self.updater.visible()
                 && self.v.artist_modal.is_none()
                 && self.v.credits.is_none()
+                && self.v.sheet.is_none()
                 && !self.dj.open
                 && self.v.menu.is_none()
             {

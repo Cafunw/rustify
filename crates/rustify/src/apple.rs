@@ -981,6 +981,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)
     }
@@ -2445,6 +2446,20 @@ impl Desk {
 
     // ----- the big player -----
 
+    /// The big player in its own window.
+    pub fn aside_apple(&mut self, ctx: &mut Context) {
+        if self.v.pane == Pane::Lyrics {
+            // The player has them itself.
+            self.show_mode(1)
+        }
+        self.stage_apple(ctx, 1.);
+        // It lights up as the window opens.
+        let dark = 1. - aside::shown(ctx, Tuning::new(0.55, 1.));
+        if dark > 0.001 {
+            let (s, layer) = (ctx.screen, ctx.layer(Id::new("aside-dark"), Order::Toast));
+            ctx.painter(layer, s).fill(s, 0., Color::black(dark))
+        }
+    }
     /// The big player, `t` of the way up from the lower edge of the window.
     fn stage_apple(&mut self, ctx: &mut Context, t: f32) {
         let s = ctx.screen.translate(vec2(0., (ctx.screen.height() * (1. - t) * ctx.pixels_per_point).round() / ctx.pixels_per_point));
@@ -2452,7 +2467,11 @@ impl Desk {
         let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color)));
         let id = Id::new("stage");
         let layer = ctx.layer(id, Order::Window);
-        ctx.interact(id.with("block"), s, Rect::EVERYTHING, layer, Sense::Hover);
+        // In its own window there is nothing below but what moves that.
+        let own = self.v.apart;
+        if !own {
+            ctx.interact(id.with("block"), s, Rect::EVERYTHING, layer, Sense::Hover);
+        }
         let far = ctx.screen.expand(64.);
         // On to where the window is not seen any more, which the glass blurs as well.
         let face = Rect { min: vec2(far.left(), if t < 1. { s.top() } else { far.top() }), max: far.max };
@@ -2514,12 +2533,27 @@ impl Desk {
             let top_y = a.top() + TOOLS;
             let can_mini = self.can_mini_player();
             let tl_x = if self.v.whole_screen || chrome::own_frame() { a.left() + 14. } else { a.left() + 80. };
-            let tl_w = if can_mini { 66. } else { 32. };
+            let out = self.can_stand_aside();
+            let tl_w = 32. + 34. * (can_mini as u8 + out as u8 + own as u8) as f32;
             let tl_pill = rect(tl_x, top_y - 16., tl_w, 32.);
             stage_glass(ui, "stage-tl-pill", tl_pill, glass_mat);
             let close_at = vec2(tl_pill.left() + 17., tl_pill.center().y);
-            if glyph(ui, "stage-close", close_at, 14., Icon::Close, tr("Close player"), 0.88, false).clicked() {
-                (self.v.expanded, self.v.fullscreen) = (false, false)
+            let close = if own { tr("Close window") } else { tr("Close player") };
+            if glyph(ui, "stage-close", close_at, 14., Icon::Close, close, 0.88, false).clicked() {
+                if own { self.leave_aside() } else { (self.v.expanded, self.v.fullscreen) = (false, false) }
+            }
+            if own {
+                let at = vec2(tl_pill.right() - 18., tl_pill.center().y);
+                let (i, name) = if self.v.fullscreen { (Icon::ArrowsIn, tr("Leave full screen")) } else { (Icon::ArrowsOut, tr("Full screen")) };
+                if glyph(ui, "stage-whole", at, 15., i, name, 0.88, false).clicked() {
+                    self.fill_aside()
+                }
+            }
+            if out {
+                let at = vec2(tl_pill.left() + 48., tl_pill.center().y);
+                if glyph(ui, "stage-out", at, 16., Icon::Window, tr("Player in its own window"), 0.88, self.v.beside.aside.on).clicked() {
+                    self.show_aside(!self.v.beside.aside.on)
+                }
             }
             if can_mini {
                 let pip_at = vec2(tl_pill.right() - 18., tl_pill.center().y);
@@ -3493,6 +3527,7 @@ impl Desk {
             }
             self.lifted_row(ui, id.with("lifted"), b.shrink2(vec2(0., 1.)), 6., way.lift);
             self.jump_light(ui, i, t, b.shrink2(vec2(0., 1.)), 6.);
+            self.clip_light(ui, t, b.shrink2(vec2(0., 1.)), 6.);
             let mid = b.center().y;
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             let short = matches!(list.uri, LIKED | LIKED_SONGS_URI);
@@ -4024,7 +4059,7 @@ impl Desk {
         self.mood_chips(ui);
         let sort = self.playlist_sort_for(&l.uri, true);
         let sorted = match sort.key {
-            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key => Rc::new(self.song_order(&l.tracks, sort)),
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists => Rc::new(self.song_order(&l.tracks, sort)),
             _ => remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort)),
         };
         let order = self.in_mood(&l.tracks, sorted.to_vec());

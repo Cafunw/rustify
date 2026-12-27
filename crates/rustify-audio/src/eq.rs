@@ -1,6 +1,7 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
 use crate::chain::{Live, Report};
 use crate::compare::{Ask, Compare, Listen};
+use crate::correct::{Correction, Corrector, Wanted};
 use crate::room::Room;
 use crate::space::{Crossfeed, Place, Spread};
 use crate::spectrum::Tap;
@@ -161,6 +162,7 @@ pub struct EqShared {
     version: AtomicU64,
     pub(crate) tap: Tap,
     place: Place,
+    correction: Wanted,
     ask: Ask,
     report: Report,
 }
@@ -178,6 +180,7 @@ impl EqShared {
             version: AtomicU64::new(1),
             tap: Tap::default(),
             place: Place::default(),
+            correction: Wanted::default(),
             ask: Ask::default(),
             report: Report::default(),
         }
@@ -212,6 +215,10 @@ impl EqShared {
     pub fn set_crossfeed(&self, kind: Crossfeed) {
         self.place.set_crossfeed(kind)
     }
+    /// Filters for the headphones, after everything else and also without the equalizer.
+    pub fn set_correction(&self, c: Option<&Correction>) {
+        self.correction.set(c)
+    }
     /// How far away the music plays: here at 0, in the next room at 0.5, down the hall at 1.
     pub fn set_distance(&self, distance: f32) {
         self.place.set_distance(distance)
@@ -233,6 +240,12 @@ pub(crate) struct Biquad {
 impl Biquad {
     pub(crate) fn new([b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Self {
         Self { b0, b1, b2, a1, a2 }
+    }
+    /// What it does to the power of a tone, whose period is a full turn of `w`.
+    pub(crate) fn power(&self, w: f64) -> f64 {
+        let (cos, cos2) = (w.cos(), (2. * w).cos());
+        let square = |a: f64, b: f64, c: f64| a * a + b * b + c * c + 2. * (a * b + b * c) * cos + 2. * a * c * cos2;
+        square(self.b0, self.b1, self.b2) / square(1., self.a1, self.a2)
     }
     fn peaking(fs: f32, freq: f32, db: f32) -> Self {
         let w = std::f64::consts::TAU * (freq as f64 / fs as f64).min(0.45);
@@ -396,6 +409,7 @@ pub(crate) struct EqRuntime {
     capture: bool,
     room: Room,
     spread: Spread,
+    corrector: Corrector,
     compare: Compare,
     /// The least the limiter let through since the last report.
     lowest: f32,
@@ -449,6 +463,7 @@ impl EqRuntime {
         let active_effect = wanted_effect;
         let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
         let spread = Spread::new(&shared.place, fs);
+        let corrector = Corrector::new(&shared.correction, fs, channels);
         let mut room = Room::new(fs, channels);
         room.begin_at(shared.place.distance());
         let mut rt = Self {
@@ -480,6 +495,7 @@ impl EqRuntime {
             capture: false,
             room,
             spread,
+            corrector,
             compare: Compare::new(fs, channels),
             lowest: 1.,
             live: Live::default(),
@@ -489,9 +505,10 @@ impl EqRuntime {
         rt.shared.report.write(&rt.live);
         rt
     }
-    /// What was done to the song before it came here: its level, its key in semitones, its speed, and the volume.
-    pub(crate) fn comes_with(&mut self, [level, shift, speed]: [f32; 3], volume: f32) {
-        (self.live.level, self.live.shift, self.live.speed, self.live.volume) = (level, shift, speed, volume)
+    /// What was done to the song before it came here: its level, its key in semitones, its speed and what is left out of the
+    /// voice, and the volume.
+    pub(crate) fn comes_with(&mut self, [level, shift, speed, voice]: [f32; 4], volume: f32) {
+        (self.live.level, self.live.shift, self.live.speed, self.live.voice, self.live.volume) = (level, shift, speed, voice, volume)
     }
     fn report(&mut self) {
         let db = |amp: f32| if amp == 1. { 0. } else { 20. * amp.max(1e-6).log10() };
@@ -501,6 +518,7 @@ impl EqRuntime {
         self.live.crossfeed = self.spread.kind;
         self.live.distance = self.shared.place.distance();
         self.live.sides = self.spread.wanted_sides;
+        self.live.filters = self.corrector.count();
         self.live.limiter = db(std::mem::replace(&mut self.lowest, 1.));
         self.shared.report.write(&self.live)
     }
@@ -516,6 +534,9 @@ impl EqRuntime {
         self.room.go(self.shared.place.distance());
         self.spread.follow(&self.shared.place);
         self.compare.follow(&self.shared.ask);
+        if self.corrector.follow(&self.shared.correction) {
+            self.compare.changed()
+        }
         if self.room.on_the_way() || (self.live.crossfeed, self.live.sides) != (self.spread.kind, self.spread.wanted_sides) {
             self.compare.changed()
         }
@@ -740,6 +761,7 @@ impl EqRuntime {
         }
         self.room.frame(frame);
         self.spread.frame(frame);
+        self.corrector.frame(frame);
         if compares {
             self.compare.frame(frame)
         }

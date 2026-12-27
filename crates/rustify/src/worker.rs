@@ -35,6 +35,7 @@ pub enum ExportOutcome {
 pub enum Event {
     Outputs(Vec<(String, String)>),
     DeviceFormat(Option<String>, Option<signal::DeviceFormat>),
+    Headphones(headphones::News),
     Account(String, String),
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
@@ -88,6 +89,7 @@ pub enum Event {
     /// The folder that the settings are saved to, and how that and loading them went.
     BackupTo(String),
     Backup(backup::News),
+    Care(care::News),
 }
 #[derive(Clone)]
 pub struct Jobs {
@@ -262,6 +264,14 @@ impl Jobs {
         }
     }
 
+    /// The same, but never the copy of a download, which may be older.
+    pub(crate) async fn fetch_fresh(&self, r: &Route) -> Result<Page, SpotifyError> {
+        #[cfg(feature = "lab")]
+        if let Some(page) = lab::fixture::page(r).await {
+            return page;
+        }
+        self.fetch_online(r).await
+    }
     async fn fetch_online(&self, r: &Route) -> Result<Page, SpotifyError> {
         let api = &self.api;
         let pf = Pathfinder::new(api.clone());

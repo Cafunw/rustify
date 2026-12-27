@@ -650,7 +650,7 @@ impl Desk {
         if ui.ctx.take_drop::<Carried>(seen).is_some() {
             self.lands_in(a, "plus");
             self.drop_selection(&songs);
-            self.new_list_of(ui.ctx, songs.tracks)
+            self.new_list_of(ui.ctx, songs.tracks, String::new())
         }
     }
     /// Songs that were dragged together are not selected any more, unless they have to wait for another edit.
@@ -1632,6 +1632,7 @@ impl Desk {
             let b = sub(area, 0., place.y + aside, w, if flat { h } else { h - 2. });
             self.lifted_row(ui, id.with("lifted"), b, if flat { 4. } else { h * 0.24 }, place.lift);
             self.jump_light(ui, i, t, b, if flat { 4. } else { h * 0.24 });
+            self.clip_light(ui, t, b, if flat { 4. } else { h * 0.24 });
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
@@ -1969,11 +1970,7 @@ impl Desk {
         if searching {
             SETTINGS_FOUND.set(0);
         }
-        let note = |ui: &mut Ui, s: &str| {
-            if !searching {
-                ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
-            }
-        };
+        let note = |ui: &mut Ui, s: &str| setting_note(ui, s, searching);
         ui.space(4.);
         if let Some(b) = self.setting(ui, tr("Language")) {
             let current = self.extra.language.unwrap_or_else(i18n::current);
@@ -2068,6 +2065,11 @@ impl Desk {
                 self.v.pane = Pane::AudioOutput;
                 self.jobs.outputs()
             }
+        }
+        // It is below the outputs, but found from here too.
+        let alone = self.extra.is_exclusive();
+        if searching && exclusive::offered() && self.setting_switch(ui, tr("Exclusive mode"), alone) {
+            self.set_exclusive(!alone)
         }
         self.unplugged_setting(ui);
         self.line_start_setting(ui);
@@ -2209,7 +2211,7 @@ impl Desk {
                 ui.ctx.request_repaint_after(Duration::from_millis(33));
             }
         }
-        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ", "Crossfeed", "Balance", "Headphones"]) {
+        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ", "Crossfeed", "Balance", "Headphones", "Headphone correction"]) {
             if searching {
                 settings_mark();
             }
@@ -2425,6 +2427,7 @@ impl Desk {
         if tray::NOTES {
             note(ui, tr("With the cover, and only while another window is in front."));
         }
+        self.next_settings(ui);
         if !searching { group(ui, tr("Lyrics")); }
         let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
         if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
@@ -2491,6 +2494,7 @@ impl Desk {
                 self.save()
             }
         }
+        self.overlay_settings(ui);
         if !searching { group(ui, tr("Discord Rich Presence")); }
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;
@@ -2578,6 +2582,8 @@ impl Desk {
         self.shortcut_settings(ui, &q);
         if !searching { group(ui, tr("Other programs")); }
         self.control_settings(ui, &q);
+        if !searching { group(ui, tr(tables::GROUP)); }
+        self.table_settings(ui, &q);
         if !searching { group(ui, tr("Move to another computer")); }
         self.backup_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }
@@ -2910,6 +2916,12 @@ impl Desk {
     }
     pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
         self.setting_with(ui, label, 52.).is_some_and(|a| switch(ui, a, label, value))
+    }
+}
+/// What is said below a setting, unless the listener searches for one.
+pub fn setting_note(ui: &mut Ui, s: &str, searching: bool) {
+    if !searching {
+        ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
     }
 }
 /// The switch at the end of a line of the settings. Returns whether it was pressed.

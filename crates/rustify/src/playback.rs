@@ -948,13 +948,13 @@ impl Desk {
         self.v.more_has_volume = volume;
         if css::apple() {
             let at = a.center();
-            if apple::glyph(ui, "more", at, a.height() * 0.72, Icon::Ellipsis, tr("More controls"), 0.8, false).clicked() {
+            if apple::glyph(ui, "more", at, a.height() * 0.72, Icon::Ellipsis, tr("More controls"), 0.8, self.sings()).clicked() {
                 self.popup(ui.ctx, Menu::Controls)
             }
             return;
         }
         // What is on in there shows through.
-        let on = ui.ctx.popup_open(Self::more_id()) || !self.v.away.shown && self.away_place().is_some();
+        let on = ui.ctx.popup_open(Self::more_id()) || !self.v.away.shown && self.away_place().is_some() || self.sings();
         if icon(ui, "more", a, Icon::Ellipsis, tr("More controls"), on) {
             ui.ctx.toggle_popup(Self::more_id())
         }
@@ -964,7 +964,7 @@ impl Desk {
         let id = Self::more_id();
         let (mut close, mut song, mut key, mut show, mut signal, mut away) = (false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
-        let [mini, full, find] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::ShowPlaying].map(|a| self.extra.shortcuts.label(a));
+        let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
@@ -1003,6 +1003,9 @@ impl Desk {
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
                     (close, key) = (true, true)
                 }
+                if ui.add(MenuItem::new(tr("Sing along")).icon(Icon::Mic).checked(self.sings()).shortcut(&sing)).clicked() {
+                    self.toggle_voice()
+                }
             }
             if self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {
                 (close, signal) = (true, true)
@@ -1040,6 +1043,11 @@ impl Desk {
                 self.full_screen();
                 close = true
             }
+            let out = self.v.beside.aside.on;
+            if self.can_stand_aside() && ui.add(MenuItem::new(tr("Player in its own window")).icon(Icon::Window).shortcut(&own).checked(out)).clicked() {
+                self.show_aside(!out);
+                close = true
+            }
         });
         if close {
             ctx.set_popup(id, false)
@@ -1063,6 +1071,9 @@ impl Desk {
         }
     }
     pub fn full_screen(&mut self) {
+        if self.v.apart {
+            return self.fill_aside();
+        }
         self.v.fullscreen ^= true;
         self.v.fullscreen_once = false;
         if self.v.fullscreen {

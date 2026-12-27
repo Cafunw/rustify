@@ -499,6 +499,45 @@ fn build(r: &Route) -> Option<Page> {
         Route::Files | Route::Themes | Route::Theme(_) | Route::Stats => None,
     }
 }
+/// A few lines of the list of AutoEq, and filters as its files have them.
+pub const HEADPHONES: &str = "\
+- [AKG K371](./oratory1990/over-ear/AKG%20K371)
+- [AKG K240 Studio](./oratory1990/over-ear/AKG%20K240%20Studio)
+- [AKG K701](./oratory1990/over-ear/AKG%20K701)
+- [Apple AirPods Max](./oratory1990/over-ear/Apple%20AirPods%20Max)
+- [Apple AirPods Pro](./crinacle/711%20in-ear/Apple%20AirPods%20Pro)
+- [Audio-Technica ATH-M50x](./oratory1990/over-ear/Audio-Technica%20ATH-M50x)
+- [Beyerdynamic DT 880 (250 Ohm)](./Auriculares%20Argentina/over-ear/Beyerdynamic%20DT%20880%20(250%20Ohm))
+- [Etymotic ER4SR](./oratory1990/in-ear/Etymotic%20ER4SR)
+- [Focal Clear](./oratory1990/over-ear/Focal%20Clear)
+- [HIFIMAN Sundara](./crinacle/GRAS%2043AG-7%20over-ear/HIFIMAN%20Sundara)
+- [HIFIMAN Edition XS](./oratory1990/over-ear/HIFIMAN%20Edition%20XS)
+- [Koss Porta Pro](./oratory1990/over-ear/Koss%20Porta%20Pro)
+- [Koss KSC75](./oratory1990/over-ear/Koss%20KSC75)
+- [Meze 99 Classics](./oratory1990/over-ear/Meze%2099%20Classics)
+- [Moondrop Aria](./oratory1990/in-ear/Moondrop%20Aria)
+- [Moondrop Blessing 2](./oratory1990/in-ear/Moondrop%20Blessing%202)
+- [Philips SHP9500](./oratory1990/over-ear/Philips%20SHP9500)
+- [Sennheiser HD 600](./oratory1990/over-ear/Sennheiser%20HD%20600)
+- [Sennheiser HD 650](./oratory1990/over-ear/Sennheiser%20HD%20650)
+- [Sennheiser HD 800 S](./oratory1990/over-ear/Sennheiser%20HD%20800%20S)
+- [Sennheiser HD 25](./Rtings/Bruel%20&%20Kjaer%205128%20over-ear/Sennheiser%20HD%2025)
+- [Shure SE215](./oratory1990/in-ear/Shure%20SE215)
+- [Sony MDR-7506](./oratory1990/over-ear/Sony%20MDR-7506)
+- [Sony WH-1000XM4](./oratory1990/over-ear/Sony%20WH-1000XM4)
+- [Sony WH-1000XM5](./oratory1990/over-ear/Sony%20WH-1000XM5)
+- [Sony WF-1000XM4](./oratory1990/in-ear/Sony%20WF-1000XM4)
+- [Samsung Galaxy Buds2 Pro](./oratory1990/in-ear/Samsung%20Galaxy%20Buds2%20Pro)
+- [Final Audio E500](./oratory1990/in-ear/Final%20Audio%20E500)
+- [Audeze LCD-X](./Kuulokenurkka/over-ear/Audeze%20LCD-X)
+";
+pub fn headphone_filters(name: &str) -> &'static str {
+    if name.starts_with("Sennheiser") {
+        "Preamp: -6.1 dB\nFilter 1: ON LSC Fc 105 Hz Gain 6.4 dB Q 0.70\nFilter 2: ON PK Fc 131 Hz Gain -2.6 dB Q 0.52\nFilter 3: ON PK Fc 1265 Hz Gain -1.6 dB Q 1.99\nFilter 4: ON PK Fc 3286 Hz Gain -2.2 dB Q 2.70\nFilter 5: ON HSC Fc 10000 Hz Gain -2.9 dB Q 0.70"
+    } else {
+        "Preamp: -3.7 dB\nFilter 1: ON LSC Fc 105 Hz Gain -3.6 dB Q 0.70\nFilter 2: ON PK Fc 197 Hz Gain -3.0 dB Q 0.60\nFilter 3: ON PK Fc 2950 Hz Gain 3.7 dB Q 1.92\nFilter 4: ON PK Fc 6100 Hz Gain -4.4 dB Q 3.00\nFilter 5: ON HSC Fc 10000 Hz Gain -2.0 dB Q 0.70"
+    }
+}
 const MOODS: [&str; 16] = ["Fast", "Sad", "Aggressive", "Energetic", "Rap", "Alternative Pop", "Dark", "Alternative Rock", "Happy", "Chill", "Indie", "Melancholic", "Party", "Acoustic", "Dream Pop", "Electronic"];
 pub fn moods() -> Vec<rustify_core::moods::Mood> {
     MOODS.iter().map(|m| rustify_core::moods::Mood { title: (*m).into(), query: format!("tags contains {}", m.to_lowercase()) }).collect()

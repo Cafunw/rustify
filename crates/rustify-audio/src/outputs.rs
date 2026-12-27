@@ -31,7 +31,7 @@ impl Player {
     }
     /// What a song would come out of now that is played on the output `id`, or on the one of the system.
     pub fn sink_for(id: Option<&str>) -> Option<Sink> {
-        Output::find(id).ok()?.sink()
+        Output::share(crate::exclusive::split(id).1).ok()?.sink()
     }
     /// What it plays on. Not known where the system does not tell.
     pub fn sink(&self) -> Option<&Sink> {

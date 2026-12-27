@@ -3,7 +3,9 @@
 mod bands;
 pub mod chain;
 mod compare;
+mod correct;
 pub mod eq;
+mod exclusive;
 pub mod flac;
 pub mod growing;
 pub mod local;
@@ -19,15 +21,20 @@ mod room;
 mod space;
 mod spectrum;
 mod speech;
+mod voice;
 pub mod text;
+#[cfg(windows)]
+mod wasapi;
 pub use bands::{Bands, BANDS};
 pub use compare::Listen;
+pub use correct::{Correction, Filter, Shape, Unusable};
 pub use outputs::Sink;
 pub use space::Crossfeed;
 pub use spectrum::Spectrum;
 
 pub use chain::{Live, Source};
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
+pub use exclusive::{exclusive_id, Exclusive, Refusal, EXCLUSIVE};
 pub use flac::decode_flac;
 pub use growing::GrowingAudio;
 pub use local::{decode_file, decode_file_bytes, probe_info, AudioInfo, StreamDecoder, MAX_SHIFT};

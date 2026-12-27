@@ -383,7 +383,7 @@ impl Desk {
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
         extra.tune(player.equalizer());
-        player.send(PlayerCommand::SetOutput(extra.output.clone()));
+        player.send(PlayerCommand::SetOutput(extra.output_id()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
@@ -711,7 +711,7 @@ impl Desk {
     }
     /// Closes the lyrics where they lie over the page that opens. In the Apple Music version the settings
     /// have their switches at the edge that the sheet takes, so they close whatever lies there.
-    fn uncover(&mut self, r: &Route) {
+    pub fn uncover(&mut self, r: &Route) {
         let settings = css::apple() && *r == Route::Settings;
         if self.v.pane == Pane::Lyrics && css::spotify() || settings {
             self.v.pane = Pane::None;
@@ -1641,6 +1641,9 @@ impl Desk {
             None => "Rustify".into(),
         };
         tray::status(&tip, a.is_playing());
+        #[cfg(windows)]
+        tray::thumbnail::played(if self.extra.taskbar_progress { tray::thumbnail::part(a) } else { None });
+        tray::lyrics(self.v.beside.floats().then_some((self.extra.desk_lyrics, self.extra.desk_lyrics_locked)));
     }
     /// `state`, or what it will be as soon as the player begins with what was asked for.
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
@@ -2011,28 +2014,38 @@ impl Desk {
     pub fn look_at_player(&mut self, ctx: &mut Context) {
         self.audio = self.player_now(ctx)
     }
-    pub fn tick(&mut self, ctx: &mut Context) {
-        self.art.away = false;
+    /// The same between two of the frames that do everything else as well.
+    pub fn follow_player(&mut self, ctx: &mut Context) {
+        let display = self.player_now(ctx);
+        self.track_transition(ctx, &display);
+        self.audio = display
+    }
+    /// Does what the button in a message says.
+    pub fn toast_pressed(&mut self, ctx: &mut Context) {
         match ctx.take_toast_action() {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
+            Some(tables::SHOW) => self.show_tables(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
+    }
+    pub fn tick(&mut self, ctx: &mut Context) {
+        self.art.begin();
+        self.toast_pressed(ctx);
         self.themes_tick(ctx);
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
         if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
             self.v.loading_since = Some(ctx.time);
         }
-        let display = self.player_now(ctx);
-        self.track_transition(ctx, &display);
-        self.audio = display;
+        self.follow_player(ctx);
         self.touch_library();
         self.remember_played();
         self.remember_heard();
         self.count_listening();
         self.tell_song();
+        self.tell_refusal(ctx);
         self.follow_heard();
         self.follow_queue(ctx);
         self.follow_past(ctx);
@@ -2041,6 +2054,8 @@ impl Desk {
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);
+        self.pasted(ctx);
+        self.keep_lists(ctx);
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
         } else {
@@ -2053,6 +2068,7 @@ impl Desk {
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
                 Event::DeviceFormat(output, format) => self.took_device_format(output, format),
+                Event::Headphones(news) => self.headphone_news(ctx, news),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
                     self.v.market = market;
@@ -2195,6 +2211,7 @@ impl Desk {
                             // A search shows folders too, so any of them can change it.
                             let (library, any) = (r == Route::library(), matches!(r, Route::Library(_)));
                             self.learn_heard(&p);
+                            self.keep_page(&p, None);
                             // The way back to the shelf that it was opened from.
                             let from = match self.pages.get(&r).map(|p| &**p) {
                                 Some(Page::Cards(c)) => c.from.clone(),
@@ -2343,7 +2360,10 @@ impl Desk {
                     }
                 }
                 Event::LibraryFolder(folder, request, result) => {
-                    if let Some(menus::Submenu::Pick(pick)) = self.v.submenu.as_mut() {
+                    // The menu of the player in its own window is not in its place here.
+                    let menus = [&mut self.v.submenu, &mut self.v.beside.aside.own.submenu];
+                    let mut asked = menus.into_iter().flatten().filter(|m| matches!(m, menus::Submenu::Pick(p) if p.request == request));
+                    if let Some(menus::Submenu::Pick(pick)) = asked.next() {
                         if pick.request == request
                             && pick.folder.as_ref().is_some_and(|f| f.uri == folder)
                         {
@@ -2428,6 +2448,7 @@ impl Desk {
                 }
                 Event::BackupTo(folder) => self.save_backup(folder),
                 Event::Backup(news) => self.backup_news(ctx, news),
+                Event::Care(news) => self.care_news(ctx, news),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }
@@ -2561,7 +2582,8 @@ impl Desk {
         }
         let can_canvas =
             cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
-        let panel = (self.v.pane == Pane::Details || self.v.expanded)
+        let own = self.v.beside.aside.shows_cover();
+        let panel = (self.v.pane == Pane::Details || self.v.expanded || own)
             && !ctx.software_renderer()
             && !uri.is_empty();
         // Look up Canvas metadata as soon as a track starts, so opening Now Playing does not
@@ -2576,7 +2598,7 @@ impl Desk {
             let token = self.movie.next_token();
             self.movie.meta_task = Some(self.jobs.canvas_meta(uri.to_owned(), token));
         }
-        let visible = panel && (self.v.pane == Pane::Details || self.v.stage.mode == 0);
+        let visible = panel && (self.v.pane == Pane::Details || self.v.expanded && self.v.stage.mode == 0 || own);
         if !visible || !self.extra.canvas {
             // Let the closing animation finish and avoid decoding again on a quick reopen.
             if !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
@@ -2598,6 +2620,7 @@ impl Desk {
     }
     pub fn windows(&mut self, win: Option<&Window>) {
         let Some(w) = win else { return };
+        self.v.beside.aside.look(w);
         if self.extra.no_keys {
             self.media = None;
             self.v.media_tried = false

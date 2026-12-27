@@ -84,6 +84,9 @@ impl Desk {
                 }
             }
             ctx.set_focus(None)
+        } else if self.v.sheet.is_some() {
+            self.leave_sheet(ctx.time);
+            ctx.set_focus(None)
         } else if self.v.artist_modal.is_some() {
             if self.v.artist_modal.as_ref().is_some_and(|m| m.closing_at.is_none()) {
                 let now = ctx.time;
@@ -160,6 +163,7 @@ impl Desk {
             || self.dj.editing
             || self.v.artist_modal.is_some()
             || self.v.credits.is_some()
+            || self.v.sheet.is_some()
             || self.v.cover_view.is_some()
             || self.v.feed.is_some()
         {
@@ -441,6 +445,7 @@ impl Desk {
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)
     }
@@ -608,6 +613,7 @@ impl Desk {
         self.menu(ctx);
         self.cover_view(ctx);
         self.credits_modal(ctx);
+        self.sheet(ctx);
         self.artist_modal(ctx);
         self.mix_dialog(ctx);
         if show_news {

@@ -356,6 +356,15 @@ impl Input {
         n != self.keys.len()
     }
 
+    /// Returns the text that was pasted this frame, and removes it so
+    /// widgets drawn later do not see it.
+    pub fn take_paste(&mut self) -> Option<String> {
+        let at = self.typed.iter().position(|t| matches!(t, Typed::Text(_, true)))?;
+        let Typed::Text(text, _) = self.typed.remove(at) else { return None };
+        self.text = self.typed.iter().filter_map(|t| if let Typed::Text(t, _) = t { Some(t.as_str()) } else { None }).collect();
+        Some(text)
+    }
+
     /// Returns `true` if the mouse back button was pressed this frame.
     pub fn take_back(&mut self) -> bool {
         std::mem::take(&mut self.back)

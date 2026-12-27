@@ -7,6 +7,10 @@ pub enum Command {
     Toggle,
     Next,
     Previous,
+    /// The lyrics over other windows, on or off.
+    Lyrics,
+    /// The pointer goes through them, or not.
+    LockLyrics,
     #[cfg_attr(windows, allow(dead_code))]
     Quit,
 }
@@ -51,6 +55,30 @@ pub fn next() -> Option<Command> {
 
 pub fn status(tip: &str, playing: bool) {
     imp::status(tip, playing)
+}
+
+/// Something fills the screen that nothing is to come over, such as a game or a presentation.
+pub fn quiet() -> bool {
+    #[cfg(windows)]
+    return !cfg!(test) && imp::quiet();
+    #[cfg(not(windows))]
+    false
+}
+
+/// The lyrics over other windows as the menu shows them: 0 where there are none, then off, on, and on with
+/// the pointer going through.
+static LYRICS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+fn lyrics_now() -> u8 {
+    LYRICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Whether they are on and let the pointer through, or `None` where they are not possible.
+pub fn lyrics(state: Option<(bool, bool)>) {
+    let n = state.map_or(0, |(on, locked)| 1 + on as u8 + (on && locked) as u8);
+    if LYRICS.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
+        // Windows makes its menu when it opens.
+        #[cfg(not(windows))]
+        imp::refresh_language()
+    }
 }
 
 pub fn set_visible(visible: bool) {
@@ -330,7 +358,10 @@ mod imp {
         if id == 0 {
             p.insert("children-display".into(), sval("submenu"));
             children = vec![1, 6, 2, 3, 4, 7, 5];
-        } else if id == 6 || id == 7 {
+            // Those of the lyrics with a line below them.
+            let words: &[i32] = match super::lyrics_now() { 0 => &[], 1 => &[8, 10], _ => &[8, 9, 10] };
+            children.splice(6..6, words.iter().copied());
+        } else if matches!(id, 6 | 7 | 10) {
             p.insert("type".into(), sval("separator"));
             p.insert("visible".into(), bval(true));
         } else {
@@ -352,8 +383,15 @@ mod imp {
                 3 => tr("Next track"),
                 4 => tr("Previous track"),
                 5 => tr("Quit Rustify"),
+                8 => tr("Lyrics over other windows"),
+                9 => tr("Let the pointer through"),
                 _ => "",
             };
+            if id == 8 || id == 9 {
+                let on = super::lyrics_now() >= if id == 8 { 2 } else { 3 };
+                p.insert("toggle-type".into(), sval("checkmark"));
+                p.insert("toggle-state".into(), OwnedValue::try_from(Value::from(on as i32)).unwrap_or_else(|_| sval("")));
+            }
             p.insert("label".into(), sval(label));
             p.insert("enabled".into(), bval(true));
             p.insert("visible".into(), bval(true));
@@ -416,7 +454,7 @@ mod imp {
             property_names: Vec<String>,
         ) -> Vec<(i32, Props)> {
             // No ids at all ask for every item.
-            let ids = if ids.is_empty() { (0..=7).collect() } else { ids };
+            let ids = if ids.is_empty() { (0..=10).collect() } else { ids };
             ids.into_iter().map(|id| (id, named_props(id, &property_names))).collect()
         }
         fn get_property(&self, id: i32, name: String) -> OwnedValue {
@@ -435,6 +473,8 @@ mod imp {
                 3 => push(Command::Next),
                 4 => push(Command::Previous),
                 5 => quit(),
+                8 => push(Command::Lyrics),
+                9 => push(Command::LockLyrics),
                 _ => {}
             }
         }
@@ -633,7 +673,7 @@ mod imp {
 
         #[test]
         fn the_menu_answers_as_the_protocol_asks() {
-            assert_eq!(Menu.get_group_properties(vec![], vec![]).len(), 8);
+            assert_eq!(Menu.get_group_properties(vec![], vec![]).len(), 11);
             let labels = Menu.get_group_properties(vec![3, 6], vec!["label".into()]);
             assert_eq!(labels.iter().map(|(id, p)| (*id, p.len())).collect::<Vec<_>>(), [(3, 1), (6, 0)]);
             let children = |id, depth| Menu.get_layout(id, depth, vec![]).1 .2.len();
@@ -712,6 +752,14 @@ mod imp {
             fn previous(&self, _sender: Option<&AnyObject>) {
                 push(Command::Previous);
             }
+            #[unsafe(method(toggleLyrics:))]
+            fn lyrics(&self, _sender: Option<&AnyObject>) {
+                push(Command::Lyrics);
+            }
+            #[unsafe(method(lockLyrics:))]
+            fn lock_lyrics(&self, _sender: Option<&AnyObject>) {
+                push(Command::LockLyrics);
+            }
             #[unsafe(method(quitRustify:))]
             fn quit(&self, _sender: Option<&AnyObject>) {
                 EXITING.store(true, Ordering::Relaxed);
@@ -754,6 +802,8 @@ mod imp {
         play: Retained<NSMenuItem>,
         next: Retained<NSMenuItem>,
         previous: Retained<NSMenuItem>,
+        /// The lyrics over other windows, whether the pointer goes through them, and the line below.
+        lyrics: [Retained<NSMenuItem>; 3],
         quit: Retained<NSMenuItem>,
     }
 
@@ -831,6 +881,12 @@ mod imp {
             target,
         );
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        let words = menu_item(&menu, mtm, crate::i18n::tr("Lyrics over other windows"), sel!(toggleLyrics:), target);
+        let lock = menu_item(&menu, mtm, crate::i18n::tr("Let the pointer through"), sel!(lockLyrics:), target);
+        let line = NSMenuItem::separatorItem(mtm);
+        menu.addItem(&line);
+        let lyrics = [words, lock, line];
+        sync_lyrics(&lyrics);
         let quit = menu_item(
             &menu,
             mtm,
@@ -848,6 +904,7 @@ mod imp {
                 play,
                 next,
                 previous,
+                lyrics,
                 quit,
             })
         });
@@ -856,6 +913,16 @@ mod imp {
 
     pub fn next() -> Option<Command> {
         QUEUE.lock().ok()?.pop_front()
+    }
+
+    fn sync_lyrics([words, lock, line]: &[Retained<NSMenuItem>; 3]) {
+        let n = super::lyrics_now();
+        words.setTitle(&NSString::from_str(crate::i18n::tr("Lyrics over other windows")));
+        lock.setTitle(&NSString::from_str(crate::i18n::tr("Let the pointer through")));
+        for (item, there, on) in [(words, n > 0, n > 1), (lock, n > 1, n > 2), (line, n > 0, false)] {
+            let _: () = unsafe { msg_send![&**item, setHidden: !there] };
+            let _: () = unsafe { msg_send![&**item, setState: on as isize] };
+        }
     }
 
     fn sync_visibility(tray: &MacTray) {
@@ -871,6 +938,7 @@ mod imp {
         TRAY.with(|cell| {
             if let Some(tray) = &*cell.borrow() {
                 sync_visibility(tray);
+                sync_lyrics(&tray.lyrics);
                 let play = if PLAYING.load(Ordering::Relaxed) {
                     crate::i18n::tr("Pause")
                 } else {
@@ -964,7 +1032,7 @@ mod imp {
                     GetCursorPos, KillTimer, LoadIconW,
                     PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW,
                     SetForegroundWindow, SetTimer, TrackPopupMenu, HICON, ICON_SMALL, IDI_APPLICATION,
-                    MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
+                    MF_CHECKED, MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
                     TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND, WM_GETICON, WM_LBUTTONDBLCLK,
                     WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP, WM_TIMER,
                 },
@@ -1077,6 +1145,12 @@ mod imp {
         let _ = unsafe { AppendMenuW(menu, MF_STRING, id, PCWSTR(text.as_ptr())) };
     }
 
+    fn menu_switch(menu: windows::Win32::UI::WindowsAndMessaging::HMENU, id: usize, label: &str, on: bool) {
+        let text = wide(label);
+        let flags = if on { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let _ = unsafe { AppendMenuW(menu, flags, id, PCWSTR(text.as_ptr())) };
+    }
+
     fn popup(raw: isize) {
         let w = hwnd(raw);
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
@@ -1104,6 +1178,14 @@ mod imp {
         );
         menu_item(menu, 3, tr("Next track"));
         menu_item(menu, 4, tr("Previous track"));
+        let lyrics = super::lyrics_now();
+        if lyrics > 0 {
+            menu_separator(menu);
+            menu_switch(menu, 6, tr("Lyrics over other windows"), lyrics > 1);
+            if lyrics > 1 {
+                menu_switch(menu, 7, tr("Let the pointer through"), lyrics > 2)
+            }
+        }
         menu_separator(menu);
         menu_item(menu, 5, tr("Quit Rustify"));
         let mut point = POINT::default();
@@ -1136,6 +1218,8 @@ mod imp {
             3 => push(Command::Next),
             4 => push(Command::Previous),
             5 => quit(raw),
+            6 => push(Command::Lyrics),
+            7 => push(Command::LockLyrics),
             _ => {}
         }
     }
@@ -1361,6 +1445,14 @@ mod imp {
 
     pub fn refresh_language() {
         thumbnail::refresh();
+    }
+
+    pub fn quiet() -> bool {
+        use windows::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        unsafe { SHQueryUserNotificationState() }
+            .is_ok_and(|s| [QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN].contains(&s))
     }
 
     #[test]

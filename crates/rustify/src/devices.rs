@@ -89,7 +89,7 @@ impl Desk {
             self.v.outputs = None;
             self.jobs.outputs()
         }
-        let Some(devices) = &self.v.outputs else {
+        let Some(devices) = self.v.outputs.clone() else {
             spinner(ui, ui.available().center(), 1.);
             return;
         };
@@ -97,7 +97,8 @@ impl Desk {
             para(ui, tr("Output unavailable. Choose a connected device."))
         }
         let mut change = None;
-        ScrollArea::new().id("outputs").fade(6., 20.).show(ui, |ui| {
+        let room = self.exclusive_switch(ui);
+        ScrollArea::new().id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
             let g = lines(ui, "outputs", devices.len() + 1, 54., 18.);
             let all = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str())));
             for (n, (id, name)) in all.enumerate() {
@@ -125,8 +126,9 @@ impl Desk {
     pub fn pick_output(&mut self, output: Option<String>) {
         self.extra.switch_eq_output(output);
         self.v.eq = Default::default();
+        self.v.refused = None;
         self.extra.tune(self.player.equalizer());
-        self.player.send(PlayerCommand::SetOutput(self.extra.output.clone()));
+        self.player.send(PlayerCommand::SetOutput(self.extra.output_id()));
         self.save()
     }
     pub fn connect_pane(&mut self, ui: &mut Ui) {

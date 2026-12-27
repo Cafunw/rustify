@@ -25,16 +25,21 @@ pub enum Action {
     Forward,
     FullScreen,
     MiniPlayer,
+    OwnWindow,
     Larger,
     Smaller,
     UsualSize,
     Undo,
     Find,
     SelectAll,
+    Copy,
+    Cut,
+    Paste,
     Remove,
     Like,
     AddToQueue,
     ShowPlaying,
+    SingAlong,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -47,7 +52,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 36] = [
+const ACTIONS: [(Action, &str, &str); 41] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -65,16 +70,21 @@ const ACTIONS: [(Action, &str, &str); 36] = [
     (Action::Forward, "Forward", "Alt+Right"),
     (Action::FullScreen, "Full screen", "F11"),
     (Action::MiniPlayer, "Mini player", "Ctrl+Shift+M"),
+    (Action::OwnWindow, "Player in its own window", "Shift+F11"),
     (Action::Larger, "Zoom in", "Ctrl++"),
     (Action::Smaller, "Zoom out", "Ctrl+-"),
     (Action::UsualSize, "Default size", "Ctrl+0"),
     (Action::Undo, "Undo", "Ctrl+Z"),
     (Action::Find, "Find in playlist", "Ctrl+F"),
     (Action::SelectAll, "Select all songs", "Ctrl+A"),
+    (Action::Copy, "Copy songs", "Ctrl+C"),
+    (Action::Cut, "Cut songs", "Ctrl+X"),
+    (Action::Paste, "Paste songs", "Ctrl+V"),
     (Action::Remove, "Remove from playlist", "Delete"),
     (Action::Like, "Like this song", "Alt+Shift+B"),
     (Action::AddToQueue, "Add to queue", "Shift+Q"),
     (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
+    (Action::SingAlong, "Sing along", "Alt+Shift+V"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -108,6 +118,10 @@ impl Action {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn named(name: &str) -> Option<Self> {
         Self::all(true).find(|a| a.name() == name)
+    }
+    /// Is about the player and not about pages, so it works in a window that has only that.
+    fn of_player(self) -> bool {
+        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying | Self::SingAlong)
     }
     /// Goes on while its keys are held.
     pub fn repeats(self) -> bool {
@@ -309,6 +323,13 @@ const SPACE: f32 = 6.;
 impl Desk {
     /// Does what the pressed shortcuts say.
     pub fn shortcuts(&mut self, ctx: &mut Context) {
+        self.pressed_among(ctx, |_| true)
+    }
+    /// The same in the window that has only the big player.
+    pub fn player_shortcuts(&mut self, ctx: &mut Context) {
+        self.pressed_among(ctx, Action::of_player)
+    }
+    fn pressed_among(&mut self, ctx: &mut Context, wanted: impl Fn(Action) -> bool + Copy) {
         let typing = self.v.editing;
         let (mut seconds, held) = (0, ctx.input.repeat);
         while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |a| matches!(a, Action::SeekBack | Action::SeekAhead)) {
@@ -321,7 +342,7 @@ impl Desk {
             }
         }
         self.seek_by(ctx, seconds * 1000);
-        while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |_| true) {
+        while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, wanted) {
             self.act(ctx, a)
         }
     }
@@ -366,6 +387,8 @@ impl Desk {
                 self.full_screen()
             }
             Action::MiniPlayer => self.v.mini_requested |= self.can_mini_player(),
+            Action::OwnWindow if self.v.apart => self.leave_aside(),
+            Action::OwnWindow => self.show_aside(!self.v.beside.aside.on),
             Action::Larger => self.rescale(ctx, 1),
             Action::Smaller => self.rescale(ctx, -1),
             Action::UsualSize => self.rescale(ctx, 0),
@@ -377,10 +400,15 @@ impl Desk {
             Action::GlobalLike => self.like_playing(ctx, false),
             Action::AddToQueue if self.v.menu.is_some() => (),
             Action::AddToQueue => self.ask_rows(ctx, picking::RowsAct::Queue),
-            Action::SelectAll | Action::Remove if self.v.expanded || self.v.menu.is_some() => (),
+            Action::Copy if self.v.menu.is_some() => (),
+            Action::Copy => self.ask_rows(ctx, picking::RowsAct::Copy),
+            Action::SelectAll | Action::Remove | Action::Cut | Action::Paste if self.v.expanded || self.v.menu.is_some() => (),
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
+            Action::Cut => self.ask_rows(ctx, picking::RowsAct::Cut),
+            Action::Paste => self.paste_here(ctx),
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
             Action::ShowPlaying => self.show_playing(ctx),
+            Action::SingAlong => self.toggle_voice(),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.
@@ -452,7 +480,7 @@ impl Desk {
             let group = if global { OTHER_WINDOWS } else { "Keyboard shortcuts" };
             let keys = &self.extra.shortcuts;
             let label = |a| self.desktop_caps(a).map_or_else(|| keys.label(a), |caps| caps.join("+"));
-            let actions: Vec<_> = Action::all(global).filter(|a| settings_hit_any(q, &[a.label(), &label(*a), "Keyboard", group])).collect();
+            let actions: Vec<_> = Action::all(global).filter(|a| *a != Action::OwnWindow || self.can_stand_aside()).filter(|a| settings_hit_any(q, &[a.label(), &label(*a), "Keyboard", group])).collect();
             if actions.is_empty() {
                 continue;
             }
