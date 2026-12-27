@@ -357,7 +357,7 @@ impl Tool {
 impl Desk {
     pub fn progress(&mut self, ui: &mut Ui, a: Rect) {
         let duration = self.audio.duration_ms.max(1);
-        let mut pos = displayed_progress(self.audio.position_ms, duration, self.v.seek);
+        let mut pos = displayed_progress(self.shown_position(ui.ctx), duration, self.v.seek);
         let pad = if duration >= 3600000 { 62. } else { 46. };
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
         let r = ui.in_rect("seek", b, |ui| {

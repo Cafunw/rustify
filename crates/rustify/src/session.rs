@@ -1184,6 +1184,15 @@ impl Desk {
             self.player.seek_ms(ms);
         }
     }
+    /// From where the next press seeks.
+    pub fn seek_from(&self, ctx: &mut Context) -> u64 {
+        let run: Option<SeekRun> = ctx.try_get(Id::new("seek-run"));
+        let song = self.audio.now_playing.as_ref().map(|t| &t.uri);
+        match run.filter(|r| Some(&r.song) == song && ctx.time - r.at <= 2.) {
+            Some(r) => r.to + if self.audio.is_playing() { ((ctx.time - r.at) * 1000. * self.audio.speed() as f64) as u64 } else { 0 },
+            None => self.audio.position_ms,
+        }
+    }
     /// Seeks `by` milliseconds from here, or from the last target while presses follow each other:
     /// the player reports its position late, and another device much later. Runs every frame, with
     /// 0 when nothing was pressed.
@@ -1959,6 +1968,7 @@ impl Desk {
         let local = self.player.snapshot();
         self.local = local.clone();
         self.mix_tick();
+        self.follow_rest();
         if self.v.starts.as_ref().is_some_and(|s| s.is_over(&local, s.at.elapsed())) {
             self.v.starts = None
         }
@@ -2019,6 +2029,7 @@ impl Desk {
         self.follow_heard();
         self.follow_queue(ctx);
         self.follow_past(ctx);
+        self.follow_again(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);

@@ -1913,12 +1913,12 @@ impl Desk {
     }
     /// The seek line in `a`. Returns where it stands, from 0 to 1.
     fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
-        let now = self.seek_at();
+        let now = self.seek_at(ui.ctx);
         let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"));
         self.seek_to(to, done, now)
     }
-    fn seek_at(&self) -> f32 {
-        self.v.seek.unwrap_or_else(|| (self.audio.position_ms / 125 * 125) as f32 / self.audio.duration_ms.max(1) as f32)
+    fn seek_at(&self, ctx: &Context) -> f32 {
+        self.v.seek.unwrap_or_else(|| (self.shown_position(ctx) / 125 * 125) as f32 / self.audio.duration_ms.max(1) as f32)
     }
     /// Takes over what a bar for the position returned.
     fn seek_to(&mut self, to: Option<f32>, done: bool, now: f32) -> f32 {
@@ -2100,7 +2100,7 @@ impl Desk {
         }
         // That line grows, and the time stands above it. Speech between two songs cannot be skipped through.
         if t.narration.is_none() {
-            let (x, wide, now) = (a.left() + left, right - left, self.seek_at());
+            let (x, wide, now) = (a.left() + left, right - left, self.seek_at(ui.ctx));
             let zone = Rect { min: vec2(x, a.top() + lerp(42., 28., was)), max: vec2(x + wide, a.bottom()) };
             let (to, done, h) = slim_in(ui, "seek", zone, now, tr("Seek"), |h| rect(x, a.top() + lerp(47.3, 36.5, h), wide, lerp(2.2, 8., h)));
             ui.ctx.set(id, h);

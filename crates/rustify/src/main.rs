@@ -50,6 +50,7 @@ mod canvas_codec;
 mod changes;
 mod landing;
 mod library;
+mod line_start;
 mod memory;
 mod menus;
 mod motion;
@@ -550,6 +551,7 @@ impl App for Rustify {
             d.poll_remote_ab_minimized(&a);
             d.local = a.clone();
             d.mix_tick();
+            d.follow_rest();
             if let Some(media) = &mut d.media {
                 d.v.media_error = media.sync(&a).is_err();
             }
@@ -624,7 +626,8 @@ impl App for Rustify {
             d.local = d.player.snapshot();
             d.count_listening();
             d.tell_song();
-            d.mix_tick()
+            d.mix_tick();
+            d.follow_rest()
         }
     }
     fn closed(&mut self) {

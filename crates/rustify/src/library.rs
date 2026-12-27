@@ -2070,6 +2070,7 @@ impl Desk {
             }
         }
         self.unplugged_setting(ui);
+        self.line_start_setting(ui);
         let labels: Vec<&str> = AudioQuality::ALL.iter().map(|q| tr(q.label())).collect();
         if let Some(b) = self.setting(ui, tr("Streaming quality")) {
             let mut quality = self.extra.audio_quality.index();

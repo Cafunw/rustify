@@ -872,6 +872,8 @@ pub struct Extras {
     pub places: Vec<places::Place>,
     /// Lists do not offer to go on where they were left.
     pub no_places: bool,
+    /// A song that was paused for long goes on where it was, not from the start of its line.
+    pub goes_on_exactly: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
     #[serde(default)]
@@ -1199,6 +1201,7 @@ pub struct View {
     pub queue_gone: Option<queue::Gone>,
     /// Queues that played before this one.
     pub earlier: past::Earlier,
+    pub line_start: line_start::LineStart,
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,

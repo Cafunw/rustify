@@ -55,7 +55,7 @@ impl Comes {
     }
 }
 /// Goes a little past its end and swings back.
-fn swing(t: f32) -> f32 {
+pub fn swing(t: f32) -> f32 {
     1. - (1. - t).powi(3) * (std::f32::consts::PI * 1.25 * t).cos()
 }
 

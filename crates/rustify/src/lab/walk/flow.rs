@@ -282,3 +282,109 @@ async fn a_replaced_queue_comes_back_in_a_small_window() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Where the lyrics or the player are in the pictures.
+fn lyrics_open(w: &mut Walk, skin: Skin) {
+    w.desk().v.pane = if skin == Skin::Spotify { Pane::Lyrics } else { Pane::None };
+    w.desk().v.expanded = skin != Skin::Spotify;
+    w.desk().v.stage.mode = 1
+}
+/// Pauses at `ms`, waits for `long` as if it were minutes, and presses the button again.
+async fn pause_and_go_on(w: &mut Walk, ms: u64, long: bool) -> u64 {
+    if w.desk().local.is_playing() {
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        until(w, "it is paused", |d| d.local.paused).await
+    }
+    // It was paused there, and not only looked for.
+    w.desk().player.seek_ms(ms);
+    w.desk().player.send(PlayerCommand::SetPaused(false));
+    until(w, "it plays there", |d| d.local.is_playing() && d.local.position_ms.abs_diff(ms) < 600).await;
+    w.desk().player.send(PlayerCommand::SetPaused(true));
+    until(w, "it is paused", |d| d.local.paused).await;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(1100) {
+        w.frames(2);
+        tokio::time::sleep(Duration::from_millis(15)).await
+    }
+    let at = w.desk().local.position_ms;
+    if long {
+        w.desk().player.send(PlayerCommand::RestLong)
+    }
+    w.tap(Key::Space);
+    until(w, "it goes on", |d| d.local.is_playing()).await;
+    at
+}
+
+/// After a long pause a song goes on from the start of its line or its bar, and after a short one where it was.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_goes_on_from_the_start_of_the_line() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 1_000, false).await;
+        lyrics_open(&mut w, skin);
+        w.wait().await;
+        // The fourth line begins at 25.2 seconds.
+        let at = pause_and_go_on(&mut w, 28_400, true).await;
+        let again = w.desk().local.again.unwrap_or_else(|| panic!("{tag}: not from the line"));
+        assert_eq!((again.from_ms, again.until_ms / 1000), (25_200, at / 1000), "{tag}");
+        let screen = w.host.ctx.screen;
+        assert!(w.strip(&format!("line-{tag}-back"), screen, 48, 4) > 6, "{tag}: it is just there");
+        w.save(&format!("line-{tag}-sung"));
+        assert!((25_200..27_600).contains(&w.desk().local.position_ms), "{tag}");
+        w.wait().await;
+        let at = pause_and_go_on(&mut w, 28_400, false).await;
+        assert!(w.desk().local.again.is_none() && w.desk().local.position_ms.abs_diff(at) < 700, "{tag}: that was short");
+        // Held, the keys go by the lines.
+        w.wait().await;
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        w.desk().player.seek_ms(21_000);
+        until(&mut w, "it is there", |d| d.local.position_ms.abs_diff(21_000) < 60).await;
+        let shift = Modifiers { shift: true, ..Default::default() };
+        w.frames(150);
+        w.events(&[E::Modifiers(shift), E::Key(Key::Right)]);
+        until(&mut w, "five seconds", |d| d.local.position_ms.abs_diff(26_000) < 60).await;
+        for line in [36_000, 41_400, 46_800] {
+            w.frames(20);
+            w.events(&[E::Repeat(Key::Right)]);
+            until(&mut w, "the next line", |d| d.local.position_ms.abs_diff(line) < 60).await
+        }
+        for line in [41_400, 36_000] {
+            w.frames(20);
+            w.events(&[E::Repeat(Key::Left)]);
+            until(&mut w, "the line before", |d| d.local.position_ms.abs_diff(line) < 60).await
+        }
+        w.events(&[E::Modifiers(Modifiers::default())]);
+        // Who does not want that has it as before.
+        w.desk().extra.goes_on_exactly = true;
+        let at = pause_and_go_on(&mut w, 28_400, true).await;
+        assert!(w.desk().local.again.is_none() && w.desk().local.position_ms.abs_diff(at) < 700, "{tag}: not wanted");
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// Without lyrics it is the bar, and the line of the player slides back. In a small window, with the switch for it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_goes_on_from_the_start_of_the_bar() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(SMALL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 2, 1_000, false).await;
+        let at = pause_and_go_on(&mut w, 60_900, true).await;
+        let again = w.desk().local.again.unwrap_or_else(|| panic!("{tag}: not from the bar"));
+        let uri = w.desk().local.now_playing.as_ref().unwrap().uri.clone();
+        let bar = fixture::grid(&uri).beats.iter().filter(|b| b.1 && u64::from(b.0) <= at).last().unwrap().0;
+        assert_eq!(again.from_ms, bar as u64, "{tag}: paused at {at}");
+        let s = w.host.ctx.screen;
+        w.strip(&format!("line-{tag}-small-back"), rect(0., s.bottom() - 130., s.width(), 130.), 48, 4);
+        w.go(Route::Settings).await;
+        w.desk().v.settings_query = "start of the line".into();
+        w.wait().await;
+        w.save(&format!("line-{tag}-small-setting"));
+        w.click("Go on from the start of the line");
+        assert!(w.desk().extra.goes_on_exactly, "{tag}");
+    }
+    css::set_skin(Skin::Glass);
+}

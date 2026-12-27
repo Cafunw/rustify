@@ -549,6 +549,8 @@ struct StreamShared {
     finished: AtomicBool,
     volume: AtomicU32,
     gain: AtomicU32,
+    /// How much louder each frame is while the music comes back slowly, or 0.
+    rise: AtomicU32,
     eq: Arc<EqShared>,
 }
 
@@ -1249,6 +1251,7 @@ impl Player {
             finished: AtomicBool::new(false),
             volume: AtomicU32::new(initial_volume.clamp(0., 1.5).to_bits()),
             gain: AtomicU32::new(0.0f32.to_bits()),
+            rise: AtomicU32::new(0),
             eq,
         });
         let sh = shared.clone();
@@ -1313,9 +1316,11 @@ impl Player {
             }
             fx.comes_with(mix.treated(), volume);
             drop(mix);
+            let rise = f32::from_bits(sh.rise.load(Ordering::Relaxed));
+            let up = if rise > 0. { rise.min(fade_step) } else { fade_step };
             for frame in output[..count].chunks_exact_mut(out_ch) {
                 fade = if playing_now {
-                    (fade + fade_step).min(target)
+                    (fade + up).min(target)
                 } else {
                     (fade - fade_step).max(target)
                 };
@@ -1330,6 +1335,9 @@ impl Player {
                 splice.cut();
                 fade = 0.;
                 splice.silence(&mut output[count..]);
+            }
+            if fade >= 1. {
+                sh.rise.store(0, Ordering::Relaxed)
             }
             sh.gain.store(fade.to_bits(), Ordering::Relaxed);
         })?;
@@ -1678,6 +1686,13 @@ impl Player {
         }
     }
 
+    /// The song that is paused comes back within `time`, not as fast as after every pause.
+    pub fn rise(&self, time: Duration) {
+        if let PlayerInner::Stream(s) = &self.inner {
+            s.shared.rise.store((1. / (time.as_secs_f32() * s.out_rate as f32).max(1.)).to_bits(), Ordering::Relaxed)
+        }
+    }
+
     /// Fades the current output to silence without cutting the waveform, then
     /// waits up to `wait` for the audio callback to reach zero gain.
     pub fn fade_out(&self, wait: Duration) {
@@ -1840,6 +1855,32 @@ mod clicks {
     #[test]
     fn nor_to_the_voice_of_the_dj() {
         listen(Player::play_owned(tone().collect(), RATE, 1, None, Default::default(), 1., "voice").unwrap(), "voice")
+    }
+
+    #[test]
+    fn a_song_comes_back_slowly_after_a_long_pause() {
+        let title = "rise";
+        TAPES.lock().unwrap().entry(title.to_owned()).or_default().patient = true;
+        let out = Player::play_decoder(wav(RATE, 1, tone()), 0, None, Default::default(), 1., title).unwrap();
+        after(title, 300, || out.pause());
+        let from = after(title, 300, || {
+            out.seek_ms(1_000).unwrap();
+            out.rise(Duration::from_millis(600));
+            out.resume()
+        });
+        after(title, 900, || {});
+        let heard = heard(title);
+        // The loudest of twenty milliseconds.
+        let loud = |ms: usize| heard[from + RATE as usize * ms / 1000..][..RATE as usize / 50].iter().fold(0f32, |m, x| m.max(x.abs())) / 0.9;
+        let [early, half, late] = [100, 300, 750].map(loud);
+        assert!((0.08..0.3).contains(&early) && (0.4..0.65).contains(&half) && late > 0.98, "{early} {half} {late}");
+        // The next pause is over as fast as ever.
+        after(title, 20, || out.pause());
+        let from = after(title, 300, || out.resume());
+        after(title, 300, || {});
+        let heard = clicks::heard(title);
+        let rise = heard[from..].iter().position(|x| x.abs() > 0.85).unwrap() * 1000 / RATE as usize;
+        assert!(rise < 200, "{rise} ms");
     }
 
     #[test]

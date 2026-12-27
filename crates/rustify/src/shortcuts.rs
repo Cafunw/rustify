@@ -310,9 +310,15 @@ impl Desk {
     /// Does what the pressed shortcuts say.
     pub fn shortcuts(&mut self, ctx: &mut Context) {
         let typing = self.v.editing;
-        let mut seconds = 0;
+        let (mut seconds, held) = (0, ctx.input.repeat);
         while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |a| matches!(a, Action::SeekBack | Action::SeekAhead)) {
-            seconds += if a == Action::SeekBack { -5 } else { 5 }
+            let step = if a == Action::SeekBack { -1 } else { 1 };
+            if !held {
+                self.ready_lines()
+            }
+            if !held || !self.seek_line(ctx, step) {
+                seconds += 5 * step
+            }
         }
         self.seek_by(ctx, seconds * 1000);
         while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |_| true) {

@@ -191,6 +191,7 @@ impl Engine {
                 let at = self.pending_seek.unwrap_or(self.state.position_ms);
                 self.pending_seek = Some(at.saturating_sub(BEFORE));
                 self.outputs.fell = false;
+                self.step_back();
                 self.go_on_here();
                 return None;
             }
@@ -214,6 +215,7 @@ impl Engine {
                 self.state.gone = Some(Arc::new(Gone { name: away.sink.name.clone(), position_ms }));
                 self.state.audio_loading = false;
                 self.state.paused = true;
+                self.begin_rest();
                 if let Some(away) = &mut self.outputs.away {
                     away.stopped = true
                 }

@@ -8,12 +8,14 @@ mod level;
 mod loader;
 mod outputs;
 mod past;
+mod rest;
 mod preview;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use fresh::{Freshness, Heard};
 pub use outputs::Gone;
 pub use past::{Jump, Past};
+pub use rest::{Again, GoOn, MOST_BACK};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
@@ -175,6 +177,8 @@ pub struct PlayerState {
     pub past_serial: u64,
     /// The last long jump in this song.
     pub jumped: Option<Jump>,
+    /// What is heard once more since the music went on after a long pause.
+    pub again: Option<Again>,
 }
 
 impl Default for PlayerState {
@@ -224,6 +228,7 @@ impl Default for PlayerState {
             past: Default::default(),
             past_serial: 0,
             jumped: None,
+            again: None,
         }
     }
 }
@@ -262,6 +267,11 @@ pub enum PlayerCommand {
     PlayTrack(Track),
     /// Plays an earlier queue on, by the id of its [`Past`]. `undo` takes back that it was replaced.
     BringBack { id: u64, undo: bool },
+    /// Where the song that is paused goes on after a long pause.
+    GoOnFrom(GoOn),
+    /// Makes the pause that is on a long one.
+    #[cfg(feature = "lab")]
+    RestLong,
     Prefetch(String),
     TogglePause,
     SetPaused(bool),
@@ -1309,6 +1319,7 @@ struct Engine {
     device_losses: Vec<Instant>,
     outputs: outputs::Outputs,
     past: past::Kept,
+    rest: rest::Rest,
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
     preview: Option<preview::Preview>,
@@ -1356,6 +1367,7 @@ impl Engine {
             device_losses: Vec::new(),
             outputs: Default::default(),
             past: Default::default(),
+            rest: Default::default(),
             coming: None,
             bypassed_from: None,
             preview: None,
@@ -2083,6 +2095,7 @@ impl Engine {
             player.pause();
         }
         self.meet_output(&player);
+        self.rise_again(&player);
         let duration_ms = if duration_ms == 0 { player.total_ms() } else { duration_ms };
         let shown_ms = self
             .state
@@ -2133,6 +2146,7 @@ impl Engine {
 
     fn begin_track(&mut self, track: Track) -> Track {
         self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
+        self.keep_again();
         self.state.ab_repeat_available = false;
         self.state.ab_repeat.clear();
         self.dj_levels.clear();
@@ -2470,6 +2484,9 @@ impl Engine {
                 return true;
             }
             PlayerCommand::BringBack { id, undo } => return self.bring_back(id, undo),
+            PlayerCommand::GoOnFrom(_) => (),
+            #[cfg(feature = "lab")]
+            PlayerCommand::RestLong => self.rest_long(),
             PlayerCommand::Next => {
                 if let Some(t) = self.queue.next_track(false) {
                     self.sync_queue_state();
