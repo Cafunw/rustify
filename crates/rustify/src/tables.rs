@@ -139,11 +139,9 @@ impl Work {
                 return Some(songs(kept.now().into_iter()));
             }
         }
-        let (mut pause, mut rest) = (PAUSE, REST);
+        let (pause, rest) = (PAUSE, REST);
         #[cfg(feature = "lab")]
-        if lab::fixture::active() {
-            (pause, rest) = (lab::fixture::LATENCY / 4, lab::fixture::LATENCY / 4)
-        }
+        let (pause, rest) = if lab::fixture::active() { (lab::fixture::LATENCY / 4, lab::fixture::LATENCY / 4) } else { (pause, rest) };
         for wait in [pause, rest] {
             tokio::time::sleep(wait).await;
             if let Ok(Page::List(p)) = jobs.fetch_fresh(&Route::item(&l.uri)).await {

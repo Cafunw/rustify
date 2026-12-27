@@ -371,7 +371,6 @@ impl Jobs {
             ),
             Route::Lyrics(u) => Page::Lyrics(self.lyrics(u).await?),
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
-            Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
             Route::Concert(u) => Page::Concert(Box::new(rustify_core::concerts::load_concert(&pf, u).await?)),
             Route::Tour(u, place) => Page::Tour(rustify_core::concerts::load_tour(&pf, u, place).await?),

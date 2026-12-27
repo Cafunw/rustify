@@ -126,7 +126,6 @@ struct Origin {
     at: usize,
 }
 impl Carried {
-    #[cfg(test)]
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }
