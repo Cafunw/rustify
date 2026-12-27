@@ -306,12 +306,12 @@ async fn a_town_has_its_events() {
 }
 
 /// Links Rustify to Spotify as far as a Jam needs it.
-fn linked(w: &mut Walk) {
+pub(super) fn linked(w: &mut Walk) {
     w.desk().extra.no_connect = false;
     w.desk().v.connect = crate::connect::ConnectState { enabled: true, connected: true, connection: "lab".into(), ..Default::default() }
 }
 /// Spotify tells that these people are in the Jam, or that something else happened.
-fn jam_tells(w: &mut Walk, reason: &str, people: &[(&str, &str, &str)], at: u64) {
+pub(super) fn jam_tells(w: &mut Walk, reason: &str, people: &[(&str, &str, &str)], at: u64) {
     use crate::lab::fixture::{jam_of, jammer};
     let mut news = serde_json::json!({ "reason": reason });
     if !people.is_empty() {
@@ -320,13 +320,13 @@ fn jam_tells(w: &mut Walk, reason: &str, people: &[(&str, &str, &str)], at: u64)
     w.app.0.jam_news(&mut w.host.ctx, crate::jam::News::Told(news));
     w.frames(1)
 }
-const MIRA: (&str, &str, &str) = ("mira", "Mira", "avatar");
-const IDA: (&str, &str, &str) = ("ida", "Ida", "p_vera");
-const TOMAS: (&str, &str, &str) = ("tomas", "Tomas Berg", "room");
-const LOOP: (&str, &str, &str) = ("loop", "Loop Collective, the whole crew of it", "marea");
+pub(super) const MIRA: (&str, &str, &str) = ("mira", "Mira", "avatar");
+pub(super) const IDA: (&str, &str, &str) = ("ida", "Ida", "p_vera");
+pub(super) const TOMAS: (&str, &str, &str) = ("tomas", "Tomas Berg", "room");
+pub(super) const LOOP: (&str, &str, &str) = ("loop", "Loop Collective, the whole crew of it", "marea");
 
 /// Presses something in the panel on the right, which a low window has to scroll to.
-fn press_in_pane(w: &mut Walk, label: &str) {
+pub(super) fn press_in_pane(w: &mut Walk, label: &str) {
     let screen = w.host.ctx.screen;
     let edge = vec2(screen.right() - 60., screen.bottom() * 0.5);
     for _ in 0..30 {

@@ -262,11 +262,14 @@ async fn audit_of_all_languages() {
     println!("{} findings in {} places", a.found.len(), a.places);
 }
 
+/// What can be asked for one at a time, since all of it takes long.
+const PARTS: [&str; 9] = ["pages", "settings", "panes", "menus", "player", "sheets", "past", "together", "itself"];
+
 async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
     let mut w = Walk::playing(size).await;
     w.app.0.set_skin(&mut w.host.ctx, skin);
     w.wait().await;
-    let part = |a: &Audit, s: &str| a.only.as_ref().is_none_or(|o| !o.iter().any(|s| ["pages", "settings", "panes", "menus", "player", "sheets"].contains(&s.as_str())) || o.iter().any(|p| p == s));
+    let part = |a: &Audit, s: &str| a.only.as_ref().is_none_or(|o| !o.iter().any(|s| PARTS.contains(&s.as_str())) || o.iter().any(|p| p == s));
     if part(a, "pages") {
         for (name, route, screens) in [
             ("home", Route::home(), 2),
@@ -518,6 +521,254 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             w.desk().v.sheet = None;
             w.wait().await;
         }
+    }
+    // Each has a window of its own, whose state would else be too large for the stack of a test.
+    if part(a, "past") {
+        Box::pin(the_past(a, skin, size)).await
+    }
+    if part(a, "together") {
+        Box::pin(with_others(a, skin, size)).await
+    }
+    if part(a, "itself") {
+        Box::pin(by_itself(a, skin, size)).await
+    }
+}
+
+/// What tells about the past: the recap of a year with its pictures, the goals, the history, and the map of a song.
+async fn the_past(a: &mut Audit, skin: Skin, size: (u32, u32)) {
+    let (mut w, _) = kitchen(skin, size, false).await;
+    let dir = std::env::temp_dir().join(format!("rustify-audit-{}", std::process::id()));
+    recap::years(&mut w, &dir).await;
+    screens_of(a, &mut w, "years", 5).await;
+    w.scroll_to("Clear", 300.).await;
+    w.click("Listening history");
+    recap::rests(&mut w).await;
+    a.look(&mut w, "history");
+    w.tap(Key::Escape);
+    recap::rests(&mut w).await;
+    w.scroll_up().await;
+    w.click("Recap");
+    recap::rests(&mut w).await;
+    screens_of(a, &mut w, "recap", 4).await;
+    w.scroll_up().await;
+    w.scroll_to("Set goals", size.1 as f32 * 0.5).await;
+    w.click("Set goals");
+    recap::rests(&mut w).await;
+    a.look(&mut w, "goals");
+    w.click("Higher goal: Hours");
+    w.frames(20);
+    w.tap(Key::Escape);
+    recap::rests(&mut w).await;
+    w.scroll_up().await;
+    a.look(&mut w, "recap-goals");
+    w.click("Year before");
+    recap::rests(&mut w).await;
+    w.click("Mar");
+    recap::rests(&mut w).await;
+    screens_of(a, &mut w, "recap-month", 2).await;
+    w.scroll_up().await;
+    w.click("Year before");
+    recap::rests(&mut w).await;
+    w.scroll_to("Watch recap", size.1 as f32 * 0.3).await;
+    w.click("Watch recap");
+    w.frames(180);
+    w.tap(Key::Space);
+    for n in 0..9 {
+        w.frames(150);
+        a.look(&mut w, &format!("sheet-reel-{n}"));
+        if w.desk().v.reel.is_none() {
+            break;
+        }
+        w.tap(Key::Right)
+    }
+    w.tap(Key::Escape);
+    recap::rests(&mut w).await;
+    w.desk().v.meter.file = None;
+    _ = std::fs::remove_dir_all(&dir);
+
+    w.app.0.open_credits(&mut w.host.ctx, lab::fixture::all_tracks()[8].clone());
+    recap::rests(&mut w).await;
+    a.look(&mut w, "sheet-credits");
+    w.click("Song map");
+    recap::rests(&mut w).await;
+    a.look(&mut w, "sheet-map");
+    if size == SMALL {
+        w.scroll_to("Look for related songs", 300.).await
+    }
+    w.click("Look for related songs");
+    w.frames(20);
+    recap::rests(&mut w).await;
+    recap::rests(&mut w).await;
+    for n in 0..3 {
+        a.look(&mut w, &format!("sheet-map-songs-{n}"));
+        w.at(vec2(size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+        w.events(&[E::Scroll(vec2(0., -400.))]);
+        w.wait().await
+    }
+}
+
+/// What other people have a part in: shared playlists, concerts, and Jams.
+async fn with_others(a: &mut Audit, skin: Skin, size: (u32, u32)) {
+    let (mut w, songs) = kitchen(skin, size, false).await;
+    w.click("More options");
+    w.wait().await;
+    a.look(&mut w, "menu-share");
+    w.click("Invite collaborators");
+    w.wait().await;
+    a.look(&mut w, "sheet-people");
+    w.click("Remove Tomas Berg");
+    w.wait().await;
+    a.look(&mut w, "sheet-people-ask");
+    w.click("Cancel");
+    w.wait().await;
+    w.tap(Key::Escape);
+    w.wait().await;
+    for (name, link) in [("list", "https://open.spotify.com/playlist/friends9?pt=0a1b2c"), ("blend", "spotify:blend:taste-match:four"), ("full", "spotify:blend:taste-match:full"), ("mine", "spotify:blend:taste-match:mine"), ("gone", "spotify:blend:taste-match:gone")] {
+        w.app.0.open(&mut w.host.ctx, link);
+        w.wait().await;
+        w.wait().await;
+        a.look(&mut w, &format!("sheet-join-{name}"));
+        w.tap(Key::Escape);
+        w.wait().await;
+    }
+    w.at(vec2(size.0 as f32 * 0.4, size.1 as f32 * 0.3));
+    w.app.0.popup(&mut w.host.ctx, Menu::Create);
+    w.wait().await;
+    a.look(&mut w, "menu-new");
+    w.click("Blend with friends");
+    w.wait().await;
+    w.wait().await;
+    a.look(&mut w, "sheet-blend");
+    w.tap(Key::Escape);
+    w.wait().await;
+
+    w.go(Route::item("spotify:artist:vera")).await;
+    w.scroll_to("On tour", 200.).await;
+    a.look(&mut w, "tour-shelf");
+    w.click("On tour");
+    w.wait().await;
+    a.look(&mut w, "tour");
+    for n in [1, 3] {
+        w.go(Route::Concert(format!("spotify:concert:vera{n}"))).await;
+        screens_of(a, &mut w, &format!("concert-{n}"), 2).await;
+    }
+    w.go(Route::Concerts).await;
+    a.look(&mut w, "town-none");
+    w.click("Search for a town");
+    w.text("os");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    w.wait().await;
+    a.look(&mut w, "town-found");
+    w.tap(Key::Enter);
+    w.wait().await;
+    w.wait().await;
+    screens_of(a, &mut w, "town", 2).await;
+    w.desk().extra.town = None;
+
+    together::linked(&mut w);
+    w.desk().use_jam(true);
+    w.go(list("m_kitchen")).await;
+    w.scroll_to(&songs[1], 300.).await;
+    let song = w.top(&songs[1]);
+    w.desk().v.pane = Pane::Jam;
+    w.wait().await;
+    a.look(&mut w, "jam-none");
+    w.click("Start a Jam");
+    w.wait().await;
+    w.wait().await;
+    a.look(&mut w, "jam-alone");
+    together::jam_tells(&mut w, "USER_JOINED", &[together::MIRA, together::IDA, together::TOMAS, together::LOOP], 30);
+    w.wait().await;
+    a.look(&mut w, "jam-people");
+    together::press_in_pane(&mut w, "Remove Ida");
+    w.wait().await;
+    a.look(&mut w, "sheet-jam-remove");
+    w.click("Cancel");
+    w.wait().await;
+    together::press_in_pane(&mut w, "End the Jam");
+    w.wait().await;
+    a.look(&mut w, "sheet-jam-end");
+    w.click("End it for everybody");
+    w.wait().await;
+    w.desk().v.pane = Pane::None;
+    w.wait().await;
+    w.right_press(song);
+    w.wait().await;
+    a.look(&mut w, "menu-song-jam");
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.app.0.open(&mut w.host.ctx, "https://open.spotify.com/socialsession/friend7?si=1");
+    w.wait().await;
+    w.wait().await;
+    a.look(&mut w, "jam-invitation");
+    w.click("Join");
+    w.wait().await;
+    w.wait().await;
+    a.look(&mut w, "jam-guest");
+}
+
+/// What the player does by itself and tells about, and what changes how it plays.
+async fn by_itself(a: &mut Audit, skin: Skin, size: (u32, u32)) {
+    use crate::reasons::What;
+    use rustify_player::Why;
+    {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 60_000, false).await;
+        let volume = Why::Volume { output: "Headphones".into(), before: 0.8, now: 0.2 };
+        let told = [Why::Similar, Why::Ended, Why::Later, Why::Quality(1), volume, Why::WentBack, Why::Gone("Speakers".into()), Why::WentOn("Speakers".into())];
+        for what in told.into_iter().map(What::Told).chain([What::Slept, What::Level(-7.), What::Equalizer(-4.), What::Headphones("HD 600".into())]) {
+            w.desk().because(what);
+            w.wait().await;
+        }
+        w.app.0.open_reasons(&mut w.host.ctx);
+        w.wait().await;
+        for n in 0..3 {
+            a.look(&mut w, &format!("open-reasons-{n}"));
+            let s = w.host.ctx.screen;
+            w.at(vec2(s.right() - 200., s.bottom() - 250.));
+            w.events(&[E::Scroll(vec2(0., -300.))]);
+            w.wait().await
+        }
+        w.tap(Key::Escape);
+        w.wait().await;
+        w.app.0.open_speed(&mut w.host.ctx);
+        w.wait().await;
+        a.look(&mut w, "open-speed");
+        w.tap(Key::Escape);
+        w.wait().await;
+    }
+    {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        play_sound(&mut w, "water").await;
+        w.desk().player.seek_ms(42_000);
+        w.wait().await;
+        w.app.0.open_part(&mut w.host.ctx);
+        w.wait().await;
+        a.look(&mut w, "open-part");
+        w.click("Start here");
+        w.wait().await;
+        a.look(&mut w, "open-part-set");
+        w.tap(Key::Escape);
+        w.wait().await;
+    }
+    let (mut w, _) = kitchen(skin, size, false).await;
+    let songs = w.desk().pages[&list("m_kitchen")].playback().expect("songs").2.to_vec();
+    let uri = list("m_kitchen").uri().to_owned();
+    w.desk().v.radios.insert("spotify:track:seed".into(), uri.clone());
+    w.desk().start_list("Kitchen", &uri, &songs);
+    w.desk().v.pane = Pane::Queue;
+    for (name, place) in [("Guest DJ", "open-guests"), ("Tune similar songs", "open-tune")] {
+        recap::rests(&mut w).await;
+        // Either stands in the queue of a list that has it.
+        if w.find(name).is_none() {
+            continue;
+        }
+        w.click(name);
+        recap::rests(&mut w).await;
+        a.look(&mut w, place);
+        w.tap(Key::Escape);
     }
 }
 

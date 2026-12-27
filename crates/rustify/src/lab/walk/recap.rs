@@ -29,7 +29,7 @@ fn spotify_file(at: &std::path::Path, tracks: &[Track], today: i64) -> usize {
     all.len()
 }
 /// Waits until everything that is read in the background is there.
-async fn rests(w: &mut Walk) {
+pub(super) async fn rests(w: &mut Walk) {
     for _ in 0..3 {
         w.wait().await
     }
@@ -43,7 +43,7 @@ fn there(w: &Walk, label: &str) -> bool {
 }
 
 /// A new folder with the history of three years in it, and where the plays of this computer would be.
-async fn years(w: &mut Walk, dir: &std::path::Path) -> std::path::PathBuf {
+pub(super) async fn years(w: &mut Walk, dir: &std::path::Path) -> std::path::PathBuf {
     let tracks: Vec<Track> = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
         Some(Page::List(l)) => l.tracks.clone(),
         _ => panic!("no list"),
