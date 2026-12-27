@@ -189,6 +189,8 @@ pub enum Submenu {
     Share(String),
     /// What looks after the songs of a playlist: its address, its name, and whether it is the listener's own.
     Tools(String, String, bool),
+    /// The listener's lists that this song is in.
+    Held(Box<Track>),
 }
 /// A line in the menu of orders, and what it changes.
 struct OrderRow {
@@ -215,6 +217,7 @@ enum SubKind {
     Order(Sorted),
     Share(String),
     Tools(String, String, bool),
+    Held(Box<Track>),
 }
 
 struct Entry {
@@ -345,6 +348,8 @@ enum Do {
     Names,
     /// Adds the songs that were copied to this playlist.
     Paste(String),
+    /// Opens a list at a song, or takes the song out of it.
+    Held(String, keep::Of),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -714,6 +719,13 @@ impl Desk {
             },
         );
     }
+    /// The way to the listener's lists that have this song, if there are some.
+    fn held_entry(&self, t: &Track) -> Option<Entry> {
+        let n = self.lists_with(&t.uri).len();
+        let song = t.uri.starts_with("spotify:track:") && (n > 0 || self.lists_missing());
+        let label = if n == 0 { tr("In your playlists").to_owned() } else { i18n::tn("In {count} playlist", "In {count} playlists", n as u64) };
+        song.then(|| Entry::submenu(Icon::NoteList, label, SubKind::Held(Box::new(t.clone()))))
+    }
     /// What can be done with the songs of the playlist `uri` as a whole.
     fn tools(&self, uri: &str, _name: &str, own: bool) -> Vec<Entry> {
         let mut list = Vec::new();
@@ -842,6 +854,7 @@ impl Desk {
                             Do::Change(Change::Like(track.clone(), !saved)),
                         ));
                     }
+                    list.extend(self.held_entry(&track));
                     list.push(Entry::new(
                         Icon::Queue,
                         tr("Add to queue"),
@@ -1547,6 +1560,13 @@ impl Desk {
                 let words = rows.iter().map(|r| ctx.measure(&r.label, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
                 vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * rows.len() as f32 + MENU_PAD * 2. + 2.)
             }
+            Submenu::Held(t) => {
+                let rows = self.lists_with(&t.uri);
+                let none = if rows.is_empty() || self.lists_missing() { ctx.measure(tr("Looking through your playlists…"), 13.5, Weight::Regular).x } else { 0. };
+                let words = rows.iter().map(|r| ctx.measure(&r.1, MENU_TEXT, Weight::Medium).x).fold(none, f32::max);
+                let tall = ROW_H * rows.len() as f32 + if none > 0. { 54. } else { 0. };
+                vec2((words + MENU_INDENT + 52. + 2. * MENU_PAD).clamp(236., 380.), (tall.min(ROW_H * 9.) + MENU_PAD * 2. + 2.).min((ctx.screen.height() - 24.).max(120.)))
+            }
             Submenu::Order(what) => {
                 let rows = self.order_rows(what);
                 let words = rows.iter().map(|r| ctx.measure(&r.label, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
@@ -1589,6 +1609,7 @@ impl Desk {
             (Submenu::Order(a), SubKind::Order(b)) => a == b,
             (Submenu::Share(a), SubKind::Share(b)) => a == b,
             (Submenu::Tools(a, ..), SubKind::Tools(b, ..)) => a == b,
+            (Submenu::Held(a), SubKind::Held(b)) => a.uri == b.uri,
             _ => false,
         }
     }
@@ -2104,6 +2125,10 @@ impl Desk {
                     SubKind::Order(what) => (Submenu::Order(what), Vec2::ZERO),
                     SubKind::Share(uri) => (Submenu::Share(uri), Vec2::ZERO),
                     SubKind::Tools(uri, name, own) => (Submenu::Tools(uri, name, own), Vec2::ZERO),
+                    SubKind::Held(t) => {
+                        self.hurry_lists(ctx);
+                        (Submenu::Held(t), Vec2::ZERO)
+                    }
                 };
                 let size = if size.x > 0. {
                     size
@@ -2237,6 +2262,8 @@ impl Desk {
                     }
                 }
                 Do::Paste(u) => self.ask_paste(ctx, u),
+                Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
+                Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx
                     .host_commands
                     .push(rust_glass::context::HostCommand::OpenUrl(u)),
@@ -2490,6 +2517,7 @@ impl Desk {
                 }
                 None
             }
+            Submenu::Held(t) => self.held_rows(ui, t).map(|(list, what)| SubAction::Do(Do::Held(list, what))),
             Submenu::Order(what) => {
                 for (n, e) in self.order_rows(what).into_iter().enumerate() {
                     if e.divider {
@@ -2684,10 +2712,11 @@ enum SubAction {
     Pick(PickAction),
 }
 
-struct SubRow {
-    clicked: bool,
+pub struct SubRow {
+    pub clicked: bool,
+    pub area: Rect,
 }
-fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option<Icon>, danger: bool) -> SubRow {
+pub fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option<Icon>, danger: bool) -> SubRow {
     let b = row(ui, ROW_H);
     let (r, h) = hit_line(ui, ("submenu-row", key), b, label);
     let down = press(ui, &r);
@@ -2713,6 +2742,7 @@ fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option
     );
     SubRow {
         clicked: r.clicked(),
+        area: b,
     }
 }
 /// An entry with a mark in front of it while it is on. `n` tells apart two with the same words.
@@ -2729,7 +2759,7 @@ fn mark_row(ui: &mut Ui, n: usize, label: &str, on: bool) -> bool {
     text(ui, sub(b, MENU_INDENT, 0., b.width() - MENU_INDENT - 6., ROW_H), label, MENU_TEXT, Weight::Medium, WHITE);
     r.clicked()
 }
-fn submenu_label_row(ui: &mut Ui, label: &str) {
+pub fn submenu_label_row(ui: &mut Ui, label: &str) {
     let a = row(ui, 54.);
     center(ui, a, label, 13.5, Weight::Regular, MUTED);
 }

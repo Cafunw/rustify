@@ -30,6 +30,7 @@ mod i18n;
 mod icons;
 mod instance;
 mod jump;
+mod keep;
 #[cfg(feature = "lab")]
 mod lab;
 mod media;

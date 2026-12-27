@@ -262,6 +262,14 @@ impl Jobs {
         }
     }
 
+    /// The same, but never the copy of a download, which may be older.
+    pub(crate) async fn fetch_fresh(&self, r: &Route) -> Result<Page, SpotifyError> {
+        #[cfg(feature = "lab")]
+        if let Some(page) = lab::fixture::page(r).await {
+            return page;
+        }
+        self.fetch_online(r).await
+    }
     async fn fetch_online(&self, r: &Route) -> Result<Page, SpotifyError> {
         let api = &self.api;
         let pf = Pathfinder::new(api.clone());

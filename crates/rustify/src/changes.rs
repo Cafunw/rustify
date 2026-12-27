@@ -60,6 +60,7 @@ const AT_ONCE: usize = 100;
 /// And no more that are liked.
 const LIKES_AT_ONCE: usize = 50;
 pub struct Undo {
+    what: Change,
     pages: Pages,
     keys: Vec<Route>,
     delete: Option<String>,
@@ -370,7 +371,7 @@ impl Change {
         }
         Ok(None)
     }
-    fn keys(&self) -> Vec<Route> {
+    pub fn keys(&self) -> Vec<Route> {
         match self {
             Follow(u, _) => vec![Route::User(u.clone())],
             Like(..) | Likes(..) => vec![Route::item(LIKED), Route::library()],
@@ -539,6 +540,7 @@ impl Desk {
             None
         };
         self.pending = Some(Undo {
+            what: c.clone(),
             pages: old,
             keys,
             delete: if let Delete(u) = &c {
@@ -604,6 +606,7 @@ impl Desk {
                 ctx.toast(Some(Icon::Warning), msg)
             }
             Ok(new) => {
+                self.keep_edit(ctx, &undo.what);
                 self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
                     let n = self.v.undo_number;

@@ -131,3 +131,116 @@ async fn songs_are_copied_cut_and_pasted() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Lets the program look through the playlists and write them into a folder that only this walk has.
+fn keeps(w: &mut Walk, name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rustify-walk-{name}-{}", std::process::id()));
+    w.desk().v.keep.dir = Some(dir.clone());
+    w.desk().v.keep.on = true;
+    w.frames(2);
+    dir
+}
+/// Opens the list of the playlists that have a song, from the menu of the song.
+fn held(w: &mut Walk) {
+    let entry = |n: &&Node| n.label.starts_with("In ") && (n.label.ends_with(" playlist") || n.label.ends_with(" playlists"));
+    let at = w.host.ctx.access_nodes().iter().rev().find(entry).map(|n| n.rect.center());
+    w.press(at.expect("the entry"));
+    w.frames(24)
+}
+/// Waits until all playlists were looked through.
+async fn looked(w: &mut Walk) {
+    let start = Instant::now();
+    while w.desk().lists_missing() {
+        w.frames(2);
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        assert!(start.elapsed().as_secs() < 20, "still looking through the playlists")
+    }
+    w.frames(30)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_tells_which_playlists_have_it() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let small = size == SMALL;
+            let tag = format!("{tag}{}", if small { "-small" } else { "" });
+            let shot = |s: &str| format!("106-lists-{tag}-{s}");
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            let dir = keeps(&mut w, &tag);
+            w.desk().v.edits_are_saved = true;
+            w.go(list("m_road")).await;
+            let road = titles(&mut w, "m_road");
+            // The next time it is not known yet.
+            w.desk().pages.remove(&list("m_road"));
+            w.desk().v.keep.forget("spotify:playlist:m_road");
+            w.go(list("m_kitchen")).await;
+            let songs = titles(&mut w, "m_kitchen");
+            let at = songs.iter().position(|s| road.contains(s)).expect("a song in both");
+            let song = songs[at].clone();
+            let uri = fixture::all_tracks().into_iter().find(|t| t.title == song).expect("the song").uri;
+            w.scroll_to(&song, 260.).await;
+            w.right_press(w.top(&song));
+            w.frames(40);
+            // The one that is open is known already, and the others are looked through now.
+            held(&mut w);
+            assert!(w.desk().lists_missing(), "{tag}");
+            w.save(&shot("looks"));
+            looked(&mut w).await;
+            let road = w.find("Дорога домой").unwrap_or_else(|| panic!("{tag}: the other playlist"));
+            w.at(road);
+            w.frames(20);
+            w.save(&shot("menu"));
+            w.press(road);
+            w.wait().await;
+            assert_eq!(w.uri(), "spotify:playlist:m_road", "{tag}");
+            assert!(w.node(&song).is_some(), "{tag}: the page is at the song");
+            w.save(&shot("there"));
+
+            // Out of the other one from here, which is not even open, and back in.
+            w.desk().pages.remove(&list("m_kitchen"));
+            w.right_press(w.find(&song).expect("the song"));
+            w.frames(40);
+            held(&mut w);
+            let mut kitchen = w.find("Kitchen radio").expect("the playlist in the menu");
+            w.at(kitchen);
+            w.frames(20);
+            let out = w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Remove from playlist" && (n.rect.center().y - kitchen.y).abs() < 9.).map(|n| n.rect.center());
+            kitchen = out.expect("the way out of it");
+            w.press(kitchen);
+            w.wait().await;
+            assert!(!titles(&mut w, "m_kitchen").contains(&song), "{tag}: taken out");
+            assert!(!w.desk().lists_with(&uri).iter().any(|l| l.0 == "spotify:playlist:m_kitchen"), "{tag}: the menu knows");
+            control(&mut w, 'z');
+            w.frames(60);
+            assert_eq!(titles(&mut w, "m_kitchen"), songs, "{tag}: back in it");
+            assert!(w.desk().lists_with(&uri).iter().any(|l| l.0 == "spotify:playlist:m_kitchen"), "{tag}");
+
+            // As a column, which leaves out the list that is open.
+            w.scroll_up().await;
+            w.desk().extra.columns[0].toggle(crate::columns::Column::Lists, false);
+            w.frames(8);
+            w.save(&shot("comes"));
+            w.frames(60);
+            w.save(&shot("column"));
+            let (n, names) = w.desk().labels(&uri);
+            assert!(n >= 1 && names.contains("Kitchen radio") && !names.contains("Дорога домой"), "{tag}: {names}");
+            drop(w);
+
+            // The next time all of that is in the files, and nothing has to be asked for.
+            let mut w = Walk::new(size).await;
+            assert!(!w.desk().lists_with(&uri).iter().any(|l| l.0.contains("m_road")), "{tag}");
+            keeps(&mut w, &tag);
+            let start = Instant::now();
+            while w.desk().lists_with(&uri).len() < 2 && start.elapsed().as_secs() < 5 {
+                w.frames(1);
+                tokio::time::sleep(Duration::from_millis(5)).await
+            }
+            assert!(!w.desk().lists_missing(), "{tag}: all of them were read");
+            drop(w);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    css::set_skin(Skin::Glass);
+}

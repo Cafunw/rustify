@@ -2,7 +2,6 @@
 //! and any text with such links in it can be pasted into a playlist.
 use super::*;
 use rust_glass::geometry::{lerp, smoothstep};
-use std::sync::Arc;
 
 /// How long the rows are lit whose songs were copied, in seconds.
 const LIT: f64 = 0.8;
