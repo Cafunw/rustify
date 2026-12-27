@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use crate::accessibility::Role;
 use crate::animation::Tuning;
 use crate::color::Color;
-use crate::context::{Cursor, Response, Sense};
+use crate::context::{Context, Cursor, Response, Sense};
 use crate::geometry::{Rect, smoothstep, vec2};
 use crate::input::Key;
 use crate::material::Corner;
@@ -27,12 +27,13 @@ pub struct Slider<'a> {
     track: Option<Color>,
     tracking: bool,
     origin: Option<f32>,
+    bare: f32,
 }
 
 impl<'a> Slider<'a> {
     /// Creates a slider for `value` within `range`.
     pub fn new(value: &'a mut f32, range: RangeInclusive<f32>) -> Self {
-        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false, origin: None }
+        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false, origin: None, bare: 0.0 }
     }
     /// Follow a moving clock at the host's cadence without restarting the
     /// spring for every small update. Presses and large seeks still animate.
@@ -69,6 +70,17 @@ impl<'a> Slider<'a> {
     pub fn fill_from(mut self, value: f32) -> Self {
         self.origin = Some(value);
         self
+    }
+    /// Leaves out so much of the track, from 0 to 1, and of the thumb while it rests. For a track
+    /// that is drawn by something else, below the slider.
+    pub fn bare(mut self, amount: f32) -> Self {
+        self.bare = amount.clamp(0.0, 1.0);
+        self
+    }
+    /// Where the travel of the thumb begins, from the start of the track, and as far from its end
+    /// it is over.
+    pub fn inset(ctx: &Context, scale: f32) -> f32 {
+        0.5 * if ctx.theme.flat.is_some() { 12.0 } else { 37.0 * scale }
     }
     /// Sets the color of the empty part of the track.
     pub fn track_color(mut self, color: Color) -> Self {
@@ -154,7 +166,12 @@ impl Widget for Slider<'_> {
         let knob = self.knob.unwrap_or(ui.surface.thumb_color());
         let track = Rect::from_center_size(r.rect.center(), vec2(w, track_h));
         let thumb = thumb_rect(ui.ctx, vec2(px, cy), &f).expand(if flat { 0.0 } else { 2.4 * k * near });
-        let glass = thumb_glass(ui.ctx, thumb, &f, knob, k);
+        let mut glass = thumb_glass(ui.ctx, thumb, &f, knob, k);
+        let shown = 1.0 - self.bare;
+        if self.bare > 0.0 {
+            glass.presence *= if flat { shown } else { shown.max((f.lift * 1.4).clamp(0.0, 1.0)) };
+        }
+        let (track_c, accent) = (track_c.fade(shown), accent.fade(shown));
         let step = self.step;
         let mut p = ui.painter();
         p.fill(track, Corner::Circular(track_h), track_c);

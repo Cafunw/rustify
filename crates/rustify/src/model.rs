@@ -73,6 +73,9 @@ impl Route {
         if s.recent {
             return Some(Self::Recents(0));
         }
+        if s.uri == once::PLAYED {
+            return Some(Self::Stats);
+        }
         if s.cards.len() == 1 {
             // Spotify has nothing more behind a single recommendation.
             return None;
@@ -879,6 +882,12 @@ pub struct Extras {
     pub places: Vec<places::Place>,
     /// Lists do not offer to go on where they were left.
     pub no_places: bool,
+    /// Neither Alt nor a drag of the line of the time lets songs be heard.
+    pub no_taste: bool,
+    /// The line of the time is the waveform of the song.
+    pub wave_bar: bool,
+    /// Home has no shelves with what was played in earlier years, and with birthdays of albums.
+    pub no_past: bool,
     /// A song that was paused for long goes on where it was, not from the start of its line.
     pub goes_on_exactly: bool,
     /// A song that is asked for does not wait for the next bar.
@@ -902,6 +911,9 @@ pub struct Extras {
     /// Japanese, Korean and Chinese in Latin letters below the words.
     #[serde(default)]
     pub lyric_latin: bool,
+    /// What the lines say in the language of the app, below them.
+    #[serde(default)]
+    pub translate: bool,
     /// The lyrics are in a window over those of other programs too, and the pointer goes through it.
     pub desk_lyrics: bool,
     pub desk_lyrics_locked: bool,
@@ -1204,6 +1216,7 @@ pub struct View {
     pub played_known: bool,
     /// By song. `None` while they are worked out.
     pub readings: HashMap<String, Option<Arc<Vec<rustify_core::readings::LineReading>>>>,
+    pub translator: translate::Translator,
     /// The song that went into the played ones last.
     pub played_last: String,
     /// The button the player menu grows from, and whether volume is in reach without it.
@@ -1239,6 +1252,9 @@ pub struct View {
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
+    pub once: once::Once,
+    pub taste: taste::Taste,
+    pub wave: wave_bar::Wave,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,
     /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.

@@ -62,6 +62,19 @@ const LYRICS: &[&str] = &[
     "", "So leave the gate, I know the way", "I've walked it every night this year",
 ];
 
+/// The same in Spanish.
+const MEANING: &[&str] = &[
+    "Suena la tetera, brillan las ventanas", "Dejo atrás la luz del pasillo", "El camino es estrecho, la hora es tardía",
+    "Al río no le importa la espera", "", "Hay un largo camino hasta el agua", "Un largo camino hasta ti",
+    "Cuento los pasos, pierdo la cuenta", "Y vuelvo a empezar desde dos", "", "Tu abrigo aún cuelga tras la puerta",
+    "La sal ha dibujado un mapa en el suelo", "Lo doblo y me lo llevo conmigo", "Por si la marea se ha equivocado", "",
+    "Hay un largo camino hasta el agua", "Un largo camino hasta ti", "Y cada farol a lo largo del puerto", "Arde a media luz",
+    "", "Así que deja la verja, conozco el camino", "Lo he andado cada noche este año",
+];
+pub fn meaning(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|l| LYRICS.iter().position(|w| w == l).map_or(String::new(), |n| MEANING[n].into())).collect()
+}
+
 fn dir() -> Option<PathBuf> {
     std::env::var_os("RUSTIFY_FIXTURE").map(PathBuf::from)
 }
@@ -206,6 +219,23 @@ pub fn previews(offset: u64) -> (Vec<rustify_core::feed::Preview>, Option<u64>) 
         }
     });
     if offset == 0 { (all.take(6).collect(), Some(6)) } else { (all.skip(6).take(3).collect(), None) }
+}
+/// Notes that go up and down for half a minute, as the preview of a song. Those of one album have none.
+pub fn taste(uri: &str) -> Option<Vec<u8>> {
+    if uri.contains("ferry") {
+        return None;
+    }
+    let (rate, len) = (22_050u32, 22_050 * 30u32);
+    let mut wav = [b"RIFF".as_slice(), &(len * 2 + 36).to_le_bytes(), b"WAVEfmt \x10\0\0\0\x01\0\x01\0"].concat();
+    wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend((len * 2).to_le_bytes());
+    wav.extend((0..len).flat_map(|n| {
+        let t = n as f32 / rate as f32;
+        let x = (-(t % 0.5) * 6.).exp() * ((t * 80. * std::f32::consts::TAU).sin() + 0.4 * (t * 700. * std::f32::consts::TAU).sin());
+        ((x * 18_000.) as i16).to_le_bytes()
+    }));
+    Some(wav)
 }
 /// Silence, as the sound of a preview.
 pub fn sound() -> Option<Vec<u8>> {
@@ -567,6 +597,14 @@ pub fn released(uris: &[String]) -> HashMap<String, u32> {
     };
     uris.iter().filter_map(|u| Some((u.clone(), of(u)?))).collect()
 }
+/// Some albums came out on this day or shortly before it, in other years.
+pub fn albums_released(uris: &[String], today: i64) -> HashMap<String, u32> {
+    let day = |n: usize| {
+        let (y, m, d) = civil_from_days(today - n as i64 % 5);
+        ((y - 1 - 7 * n as i64) * 10_000 + m * 100 + d) as u32
+    };
+    uris.iter().enumerate().map(|(n, u)| (u.clone(), if n % 3 == 2 { 20_130_000 } else { day(n) })).collect()
+}
 pub fn grid(uri: &str) -> rustify_core::mix::Grid {
     let beat = 60_000. / tempos(&[uri.into()])[uri].bpm;
     let length = all_tracks().iter().find(|t| t.uri == uri).map_or(180_000, |t| t.duration_ms) as f32;
@@ -576,6 +614,17 @@ pub fn grid(uri: &str) -> rustify_core::mix::Grid {
         [(230. * kick * slow) as u8, (120. * slow) as u8, 60]
     });
     rustify_core::mix::Grid { beats, wave: wave.collect() }
+}
+/// A song with verses and choruses, for its wave. Those of one album have none.
+pub fn song(uri: &str) -> rustify_core::mix::Grid {
+    let seed = uri.bytes().fold(7usize, |s, b| s.wrapping_mul(31).wrapping_add(b as usize));
+    let noise = |n: usize| ((n.wrapping_mul(7_919) ^ seed).wrapping_mul(2_654_435_761) >> 7) % 1000;
+    let parts = [0.28, 0.5, 0.85, 0.55, 0.9, 0.35, 1., 0.3];
+    let wave = (0..if uri.contains("ferry") { 0 } else { 8_000 }).map(|n| {
+        let level = parts[(n / 1000 + (n % 1000 > 700 + seed % 200) as usize) % 8] * (0.72 + 0.28 * noise(n / 31) as f32 / 1000.);
+        [230., 170., 110.].map(|v: f32| (v * level) as u8)
+    });
+    rustify_core::mix::Grid { beats: Vec::new(), wave: wave.collect() }
 }
 /// Answers a route from the fixtures. `None` means fixtures are off and the network applies.
 pub async fn page(r: &Route) -> Option<Result<Page, SpotifyError>> {

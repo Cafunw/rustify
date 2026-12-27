@@ -383,6 +383,8 @@ impl Desk {
     /// Cover, title and artists of a song. The pointer brings its play and menu buttons.
     pub fn side_row(&mut self, ui: &mut Ui, b: Rect, i: &RecentItem, explicit: bool, h: f32, on: bool) {
         ui.painter().fill(b, 3.6, Color::white(0.1 * h));
+        let id = ui.make_id(("side-row", &i.uri, b.top() as i32));
+        self.taste_row(ui, id, &i.uri, b, 3.6);
         let art = Rect::from_center_size(vec2(b.left() + ROW_PAD + COVER * 0.5, b.center().y), Vec2::splat(COVER));
         self.cover(ui, art, &i.art, false, Icon::Music);
         if h > 0.01 {

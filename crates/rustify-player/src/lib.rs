@@ -13,6 +13,7 @@ mod past;
 mod rest;
 mod watch;
 mod preview;
+mod taste;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use fresh::{Freshness, Heard};
@@ -22,11 +23,13 @@ pub use on_beat::{Joining, LONGEST_WAIT};
 pub use outputs::Gone;
 pub use past::{Jump, Past};
 pub use rest::{Again, GoOn, MOST_BACK};
+pub use taste::TASTE_END;
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
-use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
+use rustify_audio::{DecodedAudio, Player as AudioOutput};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
+pub use rustify_audio::{outline, StreamDecoder};
 #[cfg(feature = "lab")]
 pub use rustify_audio::outputs::pretend;
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
@@ -141,6 +144,8 @@ pub struct PlayerState {
     pub mix_preview: Option<f32>,
     /// How far the clip is that plays next to the queue, from 0 to 1.
     pub clip: Option<f32>,
+    /// Where a song is that is only tasted while the one that plays waits, and how long it is, in ms.
+    pub taste: Option<(u64, u64)>,
     pub position_ms: u64,
     /// Changes on every track start, even for two occurrences of the same URI.
     pub playback_generation: u64,
@@ -216,6 +221,7 @@ impl Default for PlayerState {
             mixing_from: None,
             mix_preview: None,
             clip: None,
+            taste: None,
             position_ms: 0,
             playback_generation: 0,
             ab_repeat: AbRepeat::Off,
@@ -361,6 +367,12 @@ pub enum PlayerCommand {
     PlayClip { data: Arc<Vec<u8>>, muted: bool },
     MuteClip(bool),
     StopClip,
+    /// Lets a song be heard from a place between 0 and 1, instead of the one that plays, which waits until
+    /// `EndTaste`. `data` is a sound file, for a song that is not on the disk.
+    Taste { uri: String, data: Option<Arc<Vec<u8>>>, at: f32 },
+    /// The song is not to be heard any more, but another one may follow.
+    Swallow,
+    EndTaste,
     SetBlockedArtists(Vec<String>),
     SetOutput(Option<String>),
     /// Forgets the songs that the listener added to play next, or those that wait for the end of the context.
@@ -1359,6 +1371,7 @@ struct Engine {
     lengthening: longer::Lengthening,
     preview: Option<preview::Preview>,
     clip: Option<preview::Clip>,
+    taste: taste::Taste,
     /// The preview paused the main output and has not resumed it yet.
     preview_holds_main: bool,
 }
@@ -1411,6 +1424,7 @@ impl Engine {
             lengthening: Default::default(),
             preview: None,
             clip: None,
+            taste: Default::default(),
             preview_holds_main: false,
         }
     }
@@ -2389,6 +2403,9 @@ impl Engine {
             PlayerCommand::PlayClip { data, muted } => self.play_clip(data, muted),
             PlayerCommand::MuteClip(muted) => self.mute_clip(muted),
             PlayerCommand::StopClip => self.stop_clip(),
+            PlayerCommand::Taste { uri, data, at } => self.taste(uri, data, at),
+            PlayerCommand::Swallow => self.swallow(),
+            PlayerCommand::EndTaste => self.end_taste(),
             PlayerCommand::Prefetch(uri) => self.prefetch_uri(&uri),
             PlayerCommand::SkipDjSpeech(skip) => {
                 self.queue.skip_dj_speech = skip;
@@ -3959,6 +3976,47 @@ mod blends {
         until(&player, "the clip once more", |s| s.clip.is_some());
         player.send(PlayerCommand::TogglePause);
         until(&player, "the song", |s| s.clip.is_none() && s.is_playing());
+    }
+
+    #[test]
+    fn a_taste_of_another_song_lets_the_playing_one_wait() {
+        let (player, tracks) = play(0);
+        let taste = |n: usize, at| PlayerCommand::Taste { uri: tracks[n].uri.clone(), data: None, at };
+        let before = until(&player, "some of the song", |s| s.position_ms > 200);
+        player.send(PlayerCommand::Taste { uri: "spotify:track:nowhere".into(), data: None, at: 0.5 });
+        until(&player, "the song to go on", |s| s.taste.is_none() && s.position_ms > before.position_ms + 100);
+        // They are three seconds long, which is all they have: every place is the start.
+        player.send(taste(1, 0.5));
+        let during = until(&player, "the other song", |s| s.taste.is_some_and(|(at, all)| at > 400 && all == 3000));
+        std::thread::sleep(Duration::from_millis(100));
+        let later = player.snapshot();
+        assert!(later.is_playing() && title(&later) == "a" && later.position_ms <= during.position_ms + 30, "it waits, and still counts as playing");
+        assert_eq!((later.playback_generation, later.finished_serial, later.context_revision), (before.playback_generation, before.finished_serial, before.context_revision));
+        // Between two songs, and at another place of its own.
+        player.send(PlayerCommand::Swallow);
+        let between = until(&player, "silence", |s| s.taste.is_none());
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(player.snapshot().position_ms <= between.position_ms + 30);
+        player.send(taste(0, 0.));
+        until(&player, "its own beginning", |s| s.taste.is_some_and(|t| t.0 < 300));
+        player.seek_ms(1500);
+        player.send(PlayerCommand::EndTaste);
+        let after = until(&player, "the song again", |s| s.taste.is_none() && s.position_ms > 1600);
+        assert!(after.is_playing() && title(&after) == "a");
+
+        // A song that stood still does so afterwards, and to play it ends the taste.
+        player.send(PlayerCommand::SetPaused(true));
+        let paused = until(&player, "a pause", |s| s.paused);
+        player.send(taste(2, 1.));
+        until(&player, "the third song", |s| s.taste.is_some());
+        player.send(PlayerCommand::EndTaste);
+        let still = until(&player, "the end of it", |s| s.taste.is_none());
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(still.paused && player.snapshot().position_ms <= paused.position_ms + 130);
+        player.send(taste(2, 0.));
+        until(&player, "the third song again", |s| s.taste.is_some());
+        player.send(PlayerCommand::TogglePause);
+        until(&player, "the song", |s| s.taste.is_none() && s.is_playing());
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! The drawer and the stage share the playback timeline and highlight settings.
 use super::*;
 use rust_glass::{
+    geometry::smoothstep,
     text::TextLayout,
     animation::Spring,
-    widgets::scroll::{restore_scroll_offset, scroll_to},
+    widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_on, scroll_position, scroll_to},
 };
 use rustify_core::readings::{self, LineReading};
 use std::rc::Rc;
@@ -64,6 +65,10 @@ pub struct Voice<'a> {
     pub side: f32,
 }
 impl Stack {
+    /// What a line says in another language, below everything else.
+    fn meaning(ui: &mut Ui, words: &str, style: &TextStyle) -> Rc<TextLayout> {
+        ui.layout_text(words, &TextStyle { size: (style.size * 0.58).max(13.), weight: Weight::Semibold, ..*style })
+    }
     pub fn new(ui: &mut Ui, words: &str, reading: Option<&LineReading>, show: [bool; 2], style: &TextStyle) -> Self {
         let size = style.size;
         let kana = reading.map_or(&[][..], |r| if show[0] { &r.ruby } else { &[] });
@@ -145,10 +150,16 @@ fn came_back(t: f32, height: f32, size: f32, rtl: bool) -> (f32, Vec2, f32) {
     }
 }
 
-/// A quiet switch below the lyrics.
-fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool) -> bool {
+/// A quiet switch below the lyrics. It breathes while what it turns on is on its way.
+fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool, busy: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
-    let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
+    let mut t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
+    let busy = ui.ctx.animate_bool(r.id.with("busy"), busy, Tuning::SMOOTH).clamp(0., 1.);
+    if busy > 0.01 {
+        let wave = if ui.ctx.theme.reduce_motion { 0.5 } else { 0.5 + 0.5 * (ui.ctx.time as f32 * 5.).sin() };
+        t *= 1. - busy * 0.75 * wave;
+        ui.ctx.request_repaint()
+    }
     let gel = PressEffect::update(ui.ctx, &r, 1.);
     let corner = button_corner(gel.rect.height());
     let mut p = ui.painter();
@@ -176,28 +187,38 @@ impl Desk {
         None
     }
     /// Who wrote the lyrics down, and how they can be read.
-    fn verse_foot(&mut self, ui: &mut Ui, a: Rect, l: &lyrics::Lyrics, flat: bool) {
+    fn verse_foot(&mut self, ui: &mut Ui, a: Rect, uri: &str, l: &lyrics::Lyrics, flat: bool) {
         let provider = l.provider_display_name.as_deref().or(l.provider.as_deref()).unwrap_or(tr("Lyrics"));
         let (furigana, latin) = readings::wanted(l.lines.iter().map(|l| l.words.as_str()));
-        let chips = [(furigana, tr("Furigana"), &mut self.extra.no_furigana, false), (latin, tr("Romanization"), &mut self.extra.lyric_latin, true)];
-        let chips: Vec<_> = chips.into_iter().filter(|c| c.0).map(|c| (c.1, ui.ctx.measure(c.1, 12., Weight::Semibold).x + 20., c.2, c.3)).collect();
-        let taken = chips.iter().map(|c| c.1 + 6.).sum::<f32>();
+        let (means, busy) = self.translation_state(uri, l);
+        let chips = [(furigana, tr("Furigana"), !self.extra.no_furigana), (latin, tr("Romanization"), self.extra.lyric_latin), (means, tr("Translation"), self.extra.translate)];
+        let mut chips: Vec<_> = chips.into_iter().enumerate().filter(|c| c.1 .0).map(|(n, c)| (n, c.1, ui.ctx.measure(c.1, 12., Weight::Semibold).x + 20., c.2)).collect();
+        let mut taken = chips.iter().map(|c| c.2 + 6.).sum::<f32>();
+        if taken > a.width() {
+            // All of them in a narrow panel. Their words get smaller.
+            let less = a.width() / taken;
+            chips.iter_mut().for_each(|c| c.2 = (c.2 + 6.) * less - 6.);
+            taken = a.width()
+        }
         let (size, color) = if flat { (13., Color::white(0.7)) } else { (12., MUTED) };
         let wide = (ui.ctx.measure(provider, size, Weight::Medium).x + 2.).min((a.width() - taken - 12.).max(0.));
         let mut x = if flat { 6. } else { (a.width() - wide - taken) * 0.5 };
         text(ui, sub(a, x, 0., wide, a.height()), provider, size, Weight::Medium, color);
         x = if flat { a.width() - taken } else { x + wide };
-        let mut pressed = false;
-        for (label, w, flag, on) in chips {
-            if chip(ui, label, sub(a, x + 6., a.height() * 0.5 - 12., w, 24.), label, *flag == on) {
-                *flag ^= true;
-                pressed = true
+        let mut pressed = None;
+        for (n, label, w, on) in chips {
+            if chip(ui, label, sub(a, x + 6., a.height() * 0.5 - 12., w, 24.), label, on, n == 2 && busy) {
+                pressed = Some(n)
             }
             x += w + 6.
         }
-        if pressed {
-            self.save()
+        match pressed {
+            Some(0) => self.extra.no_furigana ^= true,
+            Some(1) => self.extra.lyric_latin ^= true,
+            Some(_) => return self.toggle_translation(),
+            None => return,
         }
+        self.save()
     }
     pub fn verse(&mut self, ui: &mut Ui, a: Rect, song: &Track, pos: u64, big: bool) {
         self.verse_in(ui, a, song, pos, big, None)
@@ -238,6 +259,7 @@ impl Desk {
             return;
         };
         let found = self.readings(&song.uri, l);
+        let (means, means_on) = self.translation(&song.uri, l);
         let show = [!self.extra.no_furigana, self.extra.lyric_latin];
         let synced = l.sync_type != "UNSYNCED";
         let playing = self.audio.is_playing();
@@ -315,11 +337,34 @@ impl Desk {
             if laid.is_empty() {
                 return false;
             }
+            // How far the translation is there, and the room that each row has for it then. Lyrics that come into
+            // sight have it already.
+            let meaning = |i: usize| means.as_ref().and_then(|t| t.lines.get(i)).filter(|w| !w.is_empty());
+            let means_id = id.with("means");
+            let on = means_on && means.is_some();
+            if fresh {
+                ui.ctx.set(means_id, Spring::new(on as u8 as f32))
+            }
+            let before = ui.ctx.try_get::<Spring>(means_id).map_or(0., |s| s.value).clamp(0., 1.);
+            let shown = ui.ctx.animate_bool(means_id, on, motion::tune(Move::Lyrics, Tuning::SMOOTH)).clamp(0., 1.);
+            let below: Rc<Vec<f32>> = if shown.max(before) == 0. {
+                Rc::new(vec![0.; laid.len()])
+            } else {
+                let key = metric.with(means.as_ref().map_or(0, |t| Arc::as_ptr(t) as usize));
+                ui.ctx.try_get(key).unwrap_or_else(|| {
+                    let mut room = |i: usize, style: &TextStyle| meaning(i).map_or(0., |w| Stack::meaning(ui, w, style).size.y);
+                    let all = laid.iter().map(|(r, _)| r.line.map_or(0., |i| room(i, &style) + r.also.iter().map(|(j, _)| room(*j, &small_style)).sum::<f32>()));
+                    let v = Rc::new(all.collect::<Vec<_>>());
+                    ui.ctx.set(key, v.clone());
+                    v
+                })
+            };
             let active = if synced { laid.partition_point(|r| r.0.from <= now).checked_sub(1) } else { None };
             let fade = (b.height() * 0.22).min(size * 2.7);
             // Dots take no room before and after their time.
-            let height = |n: usize| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 } else { 0. };
-            let (lead, tail) = if synced { (if css::apple() { fade * 0.3 } else { (b.height() - size - pad).max(0.) * focus }, (b.height() - laid.last().unwrap().1).max(0.) * (1. - focus)) } else { (0., 0.) };
+            let height_at = |n: usize, t: f32| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 + below[n] * t } else { 0. };
+            let height = |n: usize| height_at(n, shown);
+            let (lead, tail) = if synced { (if css::apple() { fade * 0.3 } else { (b.height() - size - pad).max(0.) * focus }, (b.height() - height(laid.len() - 1).max(laid.last().unwrap().1)).max(0.) * (1. - focus)) } else { (0., 0.) };
             // On a card the button is over the last lines.
             let (lead, tail) = if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
             let manual = ui.make_id("manual");
@@ -336,6 +381,26 @@ impl Desk {
             }
             let resume = ui.ctx.try_get::<f64>(manual).unwrap_or(0.);
             let n = active.unwrap_or(0);
+            // While the lines move apart for the translation, the one that is sung stays where it is, or the one
+            // that is read.
+            if before != shown && !fresh {
+                let (to, at) = (scroll_offset(ui, "lines"), scroll_position(ui, "lines"));
+                let still = if synced && ui.ctx.time >= resume {
+                    n
+                } else {
+                    let (mut y, mid) = (lead, at.y + b.height() * 0.4);
+                    (0..laid.len()).find(|n| {
+                        y += height_at(*n, before);
+                        y > mid
+                    }).unwrap_or(laid.len() - 1)
+                };
+                let place = |t: f32| (0..still).map(|n| height_at(n, t)).sum::<f32>() + height_at(still, t) * focus;
+                let by = vec2(0., if at.y <= 0. && !synced { 0. } else { place(shown) - place(before) });
+                restore_scroll_offset(ui, "lines", at + by);
+                if (to - at).length() > 0.5 {
+                    scroll_on(ui, "lines", to + by)
+                }
+            }
             // The line and the layout it was scrolled to.
             let last = ui.ctx.try_get::<(usize, Id)>(id.with("last")).filter(|l| !fresh && l.1 == metric).map(|l| l.0);
             // While a card grows the line goes along with its middle.
@@ -365,6 +430,7 @@ impl Desk {
                 ui.spacing = 0.;
                 ui.space(lead);
                 for (n, (line, full)) in laid.iter().enumerate() {
+                    let full = &(full + below[n] * shown);
                     let on = active == Some(n);
                     let lit = ui.ctx.animate_bool(id.with(("focus", n)), on, motion::tune(Move::Lyrics, Tuning::new(0.42, 0.86))).clamp(0., 1.);
                     let r = row(ui, if line.line.is_some() { *full } else { full * lit });
@@ -420,7 +486,9 @@ impl Desk {
                     for (j, vwords, vstyle) in voices {
                         let text = &l.lines[j].words;
                         let stack = Stack::new(ui, text, reading(j), show, vstyle);
-                        let height = stack.height;
+                        let means = meaning(j).filter(|_| shown > 0.).map(|w| Stack::meaning(ui, w, vstyle));
+                        let means_top = stack.height;
+                        let height = stack.height + means.as_ref().map_or(0., |l| l.size.y * shown);
                         let vr = rect(r.left(), voice_y, r.width(), height);
                         voice_y += height + voice_gap;
                         let (pressed, h) = if card == Some(false) {
@@ -458,7 +526,9 @@ impl Desk {
                         let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
                         // The last letters settle while the next line begins.
                         let sung = synced && mode != LyricMode::Line && (on || lit > 0.01);
-                        stack.sing(ui, vr.center().y - height * 0.5, &Voice {
+                        let top = vr.center().y - height * 0.5;
+                        let side = if centered { 0.5 } else if l.is_rtl { 1. } else { 0. };
+                        stack.sing(ui, top, &Voice {
                             text,
                             words: vwords,
                             now,
@@ -469,10 +539,15 @@ impl Desk {
                             below: dim.lerp(WHITE, lit).fade(0.72),
                             origin,
                             scale,
-                            side: if centered { 0.5 } else if l.is_rtl { 1. } else { 0. },
+                            side,
                         });
                         if let Some(ms) = rest(vwords, now).filter(|_| on && sung) {
                             wake(ms)
+                        }
+                        if let Some(l) = &means {
+                            // It comes out from under the line.
+                            let y = top + means_top - l.size.y * 0.4 * (1. - shown);
+                            ui.painter().text_scaled(vec2(origin.x - l.size.x * side, y), l, dim.lerp(WHITE, lit * 0.8).fade(0.82 * smoothstep(0.3, 1., shown)), scale, origin)
                         }
                     }
                 }
@@ -490,7 +565,7 @@ impl Desk {
         if card.is_some() {
             return;
         }
-        self.verse_foot(ui, rect(b.left(), a.top() + full + 6., width, 26.), l, flat || css::apple())
+        self.verse_foot(ui, rect(b.left(), a.top() + full + 6., width, 26.), &song.uri, l, flat || css::apple())
     }
 }
 

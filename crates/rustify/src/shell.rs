@@ -618,6 +618,7 @@ impl Desk {
     }
     /// Menus, dialogs and the DJ, above whatever the layout has drawn.
     fn overlays(&mut self, ctx: &mut Context, show_news: bool) {
+        self.taste_lens(ctx);
         let light = ctx.set_negative(false);
         self.dj_panel(ctx);
         ctx.set_negative(light);

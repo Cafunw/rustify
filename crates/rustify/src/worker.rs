@@ -71,6 +71,10 @@ pub enum Event {
     /// The sound of a preview by its address.
     Clip(String, Option<Vec<u8>>),
     Readings(String, Vec<rustify_core::readings::LineReading>),
+    Translation(translate::News),
+    Once(once::News),
+    Taste(taste::News),
+    Wave(wave_bar::News),
     ConnectTracks(Vec<String>, Vec<Track>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),
@@ -349,7 +353,7 @@ impl Jobs {
                     .await
                     .unwrap_or_default(),
             ),
-            Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
+            Route::Lyrics(u) => Page::Lyrics(self.lyrics(u).await?),
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
             Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
@@ -564,6 +568,8 @@ impl Jobs {
                 }
                 if clear {
                     cover_cache::clear()?;
+                    rustify_core::translate::clear()?;
+                    wave_bar::clear()?;
                 } else if let Ok(cover_bytes) = cover_cache::bytes() {
                     bytes = bytes.saturating_add(cover_bytes);
                 }
@@ -861,18 +867,20 @@ async fn download_playlist_job(
         if cancel.load(Ordering::Relaxed) {
             return DownloadOutcome::Cancelled;
         }
-        if !cache.is_pinned(track_uri) {
-            let result = wait_or_cancel(download_track(&sp, cache, track_uri), cancel).await;
-            match result {
-                None => return DownloadOutcome::Cancelled,
-                Some(Err(e)) => {
-                    if cancel.load(Ordering::Relaxed) {
-                        return DownloadOutcome::Cancelled;
-                    }
-                    return DownloadOutcome::Failed(download_error(&e));
+        let song = async {
+            if cache.is_pinned(track_uri) { Ok(()) } else { download_track(&sp, cache, track_uri).await }
+        };
+        let words = lyrics::load_lyrics(&j.api, track_uri);
+        let result = wait_or_cancel(kept_lyrics::along(cache, track_uri, song, words), cancel).await;
+        match result {
+            None => return DownloadOutcome::Cancelled,
+            Some(Err(e)) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return DownloadOutcome::Cancelled;
                 }
-                Some(Ok(())) => {}
+                return DownloadOutcome::Failed(download_error(&e));
             }
+            Some(Ok(())) => {}
         }
         j.send(Event::DownloadProgress(
             playlist.uri.clone(),

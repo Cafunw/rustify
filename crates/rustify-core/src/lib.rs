@@ -28,6 +28,7 @@ pub mod readings;
 pub mod released;
 pub mod spclient;
 pub mod time_zone;
+pub mod translate;
 pub mod user_data;
 mod proto;
 

@@ -488,6 +488,7 @@ impl Desk {
         }
         if parts.contains(&Stats) {
             self.forget_heard();
+            self.past_changed();
             self.read_heard()
         }
         if parts.contains(&Settings) {
@@ -497,6 +498,7 @@ impl Desk {
             if (self.extra.discord, self.extra.discord_source) != shared {
                 self.discord_changed()
             }
+            self.put_past_on_home();
             self.send_freshness(true);
             self.set_artwork(ctx, self.extra.artwork)
         }

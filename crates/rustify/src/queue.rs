@@ -289,7 +289,6 @@ impl Desk {
         let all = songs.len();
         let mut songs: Vec<Track> = songs.into_iter().filter(|t| t.uri.starts_with("spotify:") && !local_files::is_local_uri(&t.uri)).collect();
         let local = all - songs.len();
-        songs.truncate(MOST);
         if songs.is_empty() {
             return ctx.toast(Some(Icon::Info), tr("Local files can’t be added to a playlist."));
         }
@@ -297,6 +296,11 @@ impl Desk {
             ctx.toast(Some(Icon::Info), i18n::tn("{count} local file is left out.", "{count} local files are left out.", local as u64))
         }
         let name = tf("Queue from {date}", &[("date", &pages::day(&stats::today(), false))]);
+        self.new_playlist(ctx, songs, name, from)
+    }
+    /// Asks what a playlist with these songs is to be called, next to the button that is there for it.
+    pub fn new_playlist(&mut self, ctx: &mut Context, mut songs: Vec<Track>, name: String, from: Rect) {
+        songs.truncate(MOST);
         self.v.create_add_track = Some(songs.into());
         ctx.set_focus(None);
         self.popup_from(ctx, Menu::Edit { uri: String::new(), name, desc: String::new(), folder: false }, Some(from))

@@ -5,9 +5,10 @@ use crate::proto::{first_bytes, first_varint, parse_fields};
 use crate::{SpClient, SpotifyError};
 use std::collections::HashMap;
 
-/// The kind of `extended-metadata` that has all Spotify knows of a song.
+/// The kind of `extended-metadata` that has all Spotify knows of a song, and that for an album.
 const SONG: u64 = 10;
-/// Songs per request.
+const ALBUM: u64 = 9;
+/// Songs or albums per request.
 pub const RELEASED_BATCH: usize = 100;
 
 /// A number of a date, which is stored with its sign in the last bit. Should that ever change, the plain number
@@ -17,8 +18,10 @@ fn number(n: u64, sense: std::ops::RangeInclusive<u64>) -> Option<u32> {
 }
 /// The day as 20110304. The month and the day are 0 where only the year is known.
 fn parse_day(song: &[u8]) -> Option<u32> {
-    let song = parse_fields(song).ok()?;
-    let album = parse_fields(first_bytes(&song, 3)?).ok()?;
+    album_day(first_bytes(&parse_fields(song).ok()?, 3)?)
+}
+fn album_day(album: &[u8]) -> Option<u32> {
+    let album = parse_fields(album).ok()?;
     let date = parse_fields(first_bytes(&album, 6)?).ok()?;
     let year = number(first_varint(&date, 1)?, 1000..=9999)?;
     let month = first_varint(&date, 2).and_then(|n| number(n, 1..=12)).unwrap_or(0);
@@ -31,6 +34,11 @@ impl SpClient {
     pub async fn released(&self, uris: &[String]) -> Result<HashMap<String, u32>, SpotifyError> {
         let raw = self.extended_metadata(uris, SONG).await?;
         Ok(entries(&raw)?.into_iter().filter_map(|(uri, song)| Some((uri, parse_day(song)?))).collect())
+    }
+    /// The same for albums.
+    pub async fn albums_released(&self, uris: &[String]) -> Result<HashMap<String, u32>, SpotifyError> {
+        let raw = self.extended_metadata(uris, ALBUM).await?;
+        Ok(entries(&raw)?.into_iter().filter_map(|(uri, album)| Some((uri, album_day(album)?))).collect())
     }
 }
 
@@ -56,6 +64,8 @@ mod tests {
         assert_eq!(parse_day(&song(&[(1, 3996)])), Some(19980000));
         assert_eq!(parse_day(&song(&[(1, 3996), (3, 8)])), Some(19980000), "a day without a month is none");
         assert_eq!(parse_day(&song(&[(1, 2011)])), Some(20110000), "a plain number");
+        let whole = song(&[(1, 4022), (2, 6), (3, 8)]);
+        assert_eq!(album_day(first_bytes(&parse_fields(&whole).unwrap(), 3).unwrap()), Some(20110304), "an album by itself");
         assert_eq!(parse_day(&song(&[(1, 0)])), None);
         assert_eq!(parse_day(&song(&[])), None);
         assert_eq!(parse_day(&[]), None);

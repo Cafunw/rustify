@@ -46,6 +46,7 @@ impl Desk {
             return;
         }
         self.v.song_told = t.uri.clone();
+        self.complete_download(&t.uri);
         // A small player on the screen says it itself.
         if !self.extra.song_notes || !self.v.behind || self.v.mini_there {
             return;
