@@ -115,7 +115,6 @@ struct Pool {
 /// A guest that was thrown out, for as long as that can be taken back.
 struct Thrown {
     number: u64,
-    uri: String,
     /// The song it would have come behind.
     host: String,
 }
@@ -595,7 +594,7 @@ impl Desk {
         let number = self.v.undo_number;
         self.v.undo_number += 1;
         self.v.wander.used.insert(uri.into());
-        self.v.wander.thrown = Some(Thrown { number, uri: uri.into(), host });
+        self.v.wander.thrown = Some(Thrown { number, host });
         ctx.toast_action(Some(Icon::Sparkles), tr("Song thrown out"), tr("Undo"), number)
     }
     fn forget_thrown(&mut self, ctx: &mut Context) {

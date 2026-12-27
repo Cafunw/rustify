@@ -103,6 +103,7 @@ pub fn savable(ctx: &mut Context, songs: Vec<Track>) -> Option<Vec<Track>> {
 
 impl Desk {
     /// How long the queue goes on, to the minute. Nothing where nobody can say.
+    #[cfg(feature = "lab")]
     pub fn queue_time(&self) -> Option<String> {
         self.queue_times().map(|[long, _]| long)
     }
