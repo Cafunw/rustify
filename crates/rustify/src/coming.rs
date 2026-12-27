@@ -222,8 +222,12 @@ impl Desk {
         self.v.coming.next = 0
     }
     fn wait_for(&mut self, uri: &str, on: bool, known: Option<Waiting>) {
+        let before = self.extra.pre_saved.clone();
         self.extra.pre_saved.retain(|w| w.uri != uri);
-        self.extra.pre_saved.extend(known.filter(|_| on))
+        self.extra.pre_saved.extend(known.filter(|_| on));
+        if self.extra.pre_saved != before {
+            self.save()
+        }
     }
     /// Says that a record is out once its time has come. Called again and again, also while the window is away.
     pub fn tell_coming(&mut self, ctx: Option<&mut Context>) {
@@ -240,6 +244,7 @@ impl Desk {
             return;
         }
         let Some(w) = take_out(&mut self.extra.pre_saved, now) else { return };
+        self.save();
         let uri = if w.album.is_empty() { w.uri } else { w.album };
         self.v.coming.told = Some(Route::item(&uri));
         // The library has the record itself from now on.
@@ -259,12 +264,16 @@ impl Desk {
     pub fn took_announced(&mut self, found: Vec<Announced>) {
         self.v.coming.known = true;
         self.v.coming.next = now_secs() + EVERY;
+        let before = self.extra.pre_saved.clone();
         let all = &mut self.extra.pre_saved;
         for a in &found {
             match a.saved {
                 Some(false) => all.retain(|w| w.uri != a.uri),
                 _ => all.iter_mut().filter(|w| w.uri == a.uri).for_each(|w| w.renew(a)),
             }
+        }
+        if self.extra.pre_saved != before {
+            self.save()
         }
     }
     pub fn open_told(&mut self) {
