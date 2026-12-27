@@ -455,6 +455,7 @@ impl Desk {
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
         self.speed_menu(ctx);
+        self.part_menu(ctx);
         self.signal_path(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);

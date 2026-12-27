@@ -794,7 +794,11 @@ fn slim_in(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, label: &str, line: 
     let mut bare = 1.;
     if let Some((wave, high)) = wave {
         wave.paint(ui, high(h), value, [Color::white(0.7 + 0.3 * h), Color::white(0.27)], (h, 0.));
-        bare -= wave.shown()
+        bare -= wave.shown();
+        let colors = [Color::white(0.62 + 0.38 * h), Color::white(0.2)].map(|c| c.fade(bare));
+        wave.groove.line(ui, line, 0., value, colors);
+        wave.groove.ends(ui, line, 0., lerp(line.height() + 5., high(h).height(), wave.shown()));
+        bare *= 1. - wave.groove.shown()
     }
     ui.painter().fill(line, Corner::Capsule, Color::white(0.2 * bare));
     // As a part of the whole bar, so that both ends keep its shape.
@@ -988,6 +992,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.speed_menu(ctx);
+        self.part_menu(ctx);
         self.signal_path(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
@@ -1927,6 +1932,7 @@ impl Desk {
     pub fn seek_apple(&mut self, ui: &mut Ui, a: Rect, thick: f32) -> f32 {
         let now = self.seek_at(ui.ctx);
         let (to, done) = slim(ui, "seek", a, now, thick, tr("Seek"), &self.v.wave);
+        self.part_from_bar(ui, a);
         self.seek_to(to, done, now)
     }
     fn seek_at(&self, ctx: &Context) -> f32 {
@@ -2122,6 +2128,7 @@ impl Desk {
             let high = |h| rect(x, a.top() + lerp(43., 35.5, h), wide, lerp(8., 15., h));
             let (to, done, h) = slim_in(ui, "seek", zone, now, tr("Seek"), line, Some((&self.v.wave, &high)));
             ui.ctx.set(id, h);
+            self.part_from_bar(ui, zone);
             let past = (self.audio.duration_ms as f32 * self.seek_to(to, done, now)) as u64;
             if h > 0.01 {
                 let line = rect(x, a.top() + 18., wide, 18.);

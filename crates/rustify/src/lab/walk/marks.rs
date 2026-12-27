@@ -92,3 +92,105 @@ async fn song_speed() {
         }
     }
 }
+
+/// What a drag of the pointer from one place to another does, bit by bit like a hand.
+fn drag(w: &mut Walk, from: Vec2, to: Vec2) {
+    w.at(from);
+    w.events(&[E::PointerDown]);
+    for n in 1..=24 {
+        w.at(from + (to - from) * (n as f32 / 24.))
+    }
+}
+
+/// A song gets another start and end, repeats between them, shows them on its line, and plays as a whole again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn song_part() {
+    use rustify_player::Mark;
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let tag = if size == SMALL { format!("{tag}-small") } else { tag.to_owned() };
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            play_sound(&mut w, "water").await;
+            w.desk().player.seek_ms(42_000);
+            w.wait().await;
+            let uri = w.desk().audio.now_playing.clone().unwrap().uri;
+            let mark = |w: &mut Walk| w.desk().extra.marks.of(&uri);
+            w.click("More controls");
+            w.frames(40);
+            w.save(&format!("part-{tag}-menu"));
+            w.click("Start and end");
+            w.wait().await;
+            w.save(&format!("part-{tag}-whole"));
+            let tile = w.node("Start here").unwrap().rect;
+            let menu = Rect { min: tile.min - vec2(12., 130.), max: tile.min + vec2(340., 150.) };
+            w.press(tile.center());
+            w.strip(&format!("part-{tag}-starts"), menu, 27, 3);
+            w.wait().await;
+            let set = mark(&mut w);
+            assert!((42_000..52_000).contains(&set.from) && set.to == 0, "{set:?}");
+            // The end is pulled to the left, and slower away from the song.
+            let grip = w.node("End").unwrap().rect.center();
+            drag(&mut w, grip, grip - vec2(90., 0.));
+            w.frames(20);
+            w.save(&format!("part-{tag}-pulls"));
+            let near = w.desk().v.part.held();
+            drag_on(&mut w, grip - vec2(90., 0.), grip - vec2(60., -90.));
+            w.events(&[E::PointerUp]);
+            w.wait().await;
+            let set = mark(&mut w);
+            assert!(near && (205_000..232_000).contains(&set.to), "{set:?}");
+            w.save(&format!("part-{tag}-set"));
+            // The keys move an end by a bit.
+            let grip = w.node("End").unwrap().rect.center();
+            w.press(grip);
+            w.wait().await;
+            let set = mark(&mut w);
+            w.tap(Key::Left);
+            w.tap(Key::Left);
+            assert_eq!(mark(&mut w).to, set.to - 200);
+            w.click("Repeat this part now");
+            w.wait().await;
+            let set = mark(&mut w);
+            assert_eq!(w.desk().audio.ab_repeat.bounds(), Some((set.from as u64, set.to as u64)));
+            w.save(&format!("part-{tag}-repeats"));
+            w.tap(Key::Escape);
+            w.wait().await;
+            assert!(!w.host.ctx.popup_open(Desk::part_id()));
+            w.save(&format!("part-{tag}-bar"));
+            w.tap(Key::Escape);
+            w.wait().await;
+            assert!(w.desk().audio.ab_repeat.bounds().is_none() && mark(&mut w) == set, "Esc ends only what repeats");
+            // The line of the time opens it as well.
+            let line = w.node("Seek").unwrap().rect.center();
+            w.at(line);
+            w.frames(20);
+            w.save(&format!("part-{tag}-line"));
+            w.right_press(line);
+            w.wait().await;
+            assert!(w.host.ctx.popup_open(Desk::part_id()) && w.desk().v.menu.is_none());
+            w.save(&format!("part-{tag}-from-line"));
+            w.click("Whole song");
+            w.wait().await;
+            assert_eq!(mark(&mut w), Mark::default());
+            w.save(&format!("part-{tag}-back"));
+            let undo = w.host.ctx.toast_buttons().next().unwrap().center();
+            w.press(undo);
+            w.wait().await;
+            assert_eq!(mark(&mut w), set);
+            if w.host.ctx.popup_open(Desk::part_id()) {
+                w.tap(Key::Escape)
+            }
+            w.desk().expand_player();
+            w.wait().await;
+            w.save(&format!("part-{tag}-stage"));
+        }
+    }
+}
+/// Goes on with a drag.
+fn drag_on(w: &mut Walk, from: Vec2, to: Vec2) {
+    for n in 1..=24 {
+        w.at(from + (to - from) * (n as f32 / 24.))
+    }
+}

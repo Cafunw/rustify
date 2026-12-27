@@ -366,13 +366,20 @@ impl Desk {
         self.speed_mark(ui, sub(whole, whole.width() - speed::MARK, 0., speed::MARK, 32.), there);
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
         // The wave of the song takes the place of the line, and the thumb is there only while it is held.
-        let (id, shown) = (ui.make_id("wave"), self.v.wave.shown());
+        let (id, shown, heard) = (ui.make_id("wave"), self.v.wave.shown(), self.v.wave.groove.shown());
         let (over, x) = ui.ctx.get::<(bool, f32)>(id);
         let near = ui.ctx.animate_bool(id.with("near"), over, Tuning::SNAP).clamp(0., 1.);
         let inset = Slider::inset(ui.ctx, 0.52);
         let wave = Rect::from_center_size(b.center(), vec2(b.width() - 2. * inset, 18. + 4. * near));
         let past = if css::spotify() { WHITE.lerp(ui.ctx.theme.accent, near) } else { WHITE };
         self.v.wave.paint(ui, wave, pos, [past, Color::white(0.3)], (near, x));
+        if heard > 0. {
+            // The line of the slider with the parts in it that are not heard.
+            let tall = if css::spotify() { 4. } else { 3.75 } * (1. + 0.3 * near);
+            let line = Rect::from_center_size(b.center(), vec2(b.width(), tall));
+            self.v.wave.groove.line(ui, line, inset, pos, [past, Color::white(0.18)].map(|c| c.fade(1. - shown)));
+            self.v.wave.groove.ends(ui, line, inset, rust_glass::geometry::lerp(10., wave.height(), shown))
+        }
         let r = ui.in_rect("seek", b, |ui| {
             ui.add(
                 Slider::new(&mut pos, 0.0..=1.0)
@@ -381,10 +388,12 @@ impl Desk {
                     .width(b.width())
                     .tint(WHITE)
                     .bare(shown)
+                    .trackless(heard)
                     .track_color(Color::white(0.18)),
             )
         });
-        let there = (shown > 0. && (r.hovered || r.held), r.pointer.map_or(x, |p| p.x));
+        self.part_from_bar(ui, b);
+        let there = (shown.max(heard) > 0. && (r.hovered || r.held), r.pointer.map_or(x, |p| p.x));
         if there.0 != over {
             ui.ctx.request_repaint()
         }
@@ -981,7 +990,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut speed) = (false, false, false, false, false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut speed, mut part) = (false, false, false, false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
@@ -1029,6 +1038,9 @@ impl Desk {
                 if ui.add(MenuItem::new(tr("Playback speed")).icon(Icon::Clock).shortcut(&now)).clicked() {
                     (close, speed) = (true, true)
                 }
+            }
+            if self.has_part() && ui.add(MenuItem::new(tr("Start and end")).icon(Icon::Ends).shortcut(&self.part_label().unwrap_or_default())).clicked() {
+                (close, part) = (true, true)
             }
             if self.movable().is_some() {
                 if ui.add(MenuItem::new(tr("Sing along")).icon(Icon::Mic).checked(self.sings()).shortcut(&sing)).clicked() {
@@ -1101,6 +1113,9 @@ impl Desk {
         }
         if speed {
             self.open_speed(ctx)
+        }
+        if part {
+            self.open_part(ctx)
         }
         if key {
             (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);

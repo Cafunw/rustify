@@ -343,6 +343,7 @@ enum Do {
     Picture(visual::Pick),
     Visualizer,
     Speed,
+    Part,
     /// Hides this entry of the sidebar, or shows it again.
     Hide(SideHidden, bool),
     Open(Route),
@@ -1419,6 +1420,9 @@ impl Desk {
                         None => entry,
                     })
                 }
+                if self.has_part() {
+                    list.push(Entry::new(Icon::Ends, tr("Start and end"), Do::Part).hint(self.part_label().unwrap_or_default()))
+                }
                 if self.movable().is_some() {
                     list.push(Entry::switch(Icon::Mic, tr("Sing along"), self.sings(), Do::Sing).hint(self.extra.shortcuts.label(shortcuts::Action::SingAlong)))
                 }
@@ -2360,6 +2364,7 @@ impl Desk {
                 Do::Picture(pick) => self.pick_visual(ctx, pick),
                 Do::Visualizer => self.open_visual(ctx),
                 Do::Speed => self.open_speed(ctx),
+                Do::Part => self.open_part(ctx),
                 Do::Pace(pace) => {
                     self.extra.pace = (pace != 1.).then_some(pace);
                     self.save();

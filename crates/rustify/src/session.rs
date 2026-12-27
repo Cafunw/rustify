@@ -388,6 +388,7 @@ impl Desk {
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
+        player.send(PlayerCommand::SetMarks(extra.marks.clone()));
         player.even_out(extra.even_out);
         player.set_shuffle(prefs.shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
@@ -2027,6 +2028,7 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(part::UNDO) => self.part_back(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2048,6 +2050,7 @@ impl Desk {
         self.look_back();
         self.taste_tick(ctx);
         self.wave_tick(ctx);
+        self.groove_tick(ctx);
         self.tell_song();
         self.tell_refusal(ctx);
         self.follow_heard();

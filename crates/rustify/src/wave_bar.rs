@@ -23,7 +23,7 @@ const STEP: f32 = 3.;
 const WIDE: f32 = 2.;
 
 /// How high each part of a song is, up to 255.
-type Shape = Arc<[u8; PARTS]>;
+pub type Shape = Arc<[u8; PARTS]>;
 /// The wave of a song. Nothing if it has none, and then whether Spotify has said so.
 pub struct News(String, Result<Shape, bool>);
 
@@ -48,10 +48,14 @@ pub struct Wave {
     shown: f32,
     /// How awake it is. It lies lower while the song is paused.
     awake: f32,
+    /// What is heard of the song, which the plain line shows as well.
+    pub groove: groove::Groove,
+    /// When something else has last shown it.
+    pub wanted: Option<Instant>,
 }
 impl Default for Wave {
     fn default() -> Self {
-        Self { known: HashMap::new(), song: String::new(), came: 0., from: [0.; PARTS], to: None, since: f64::MIN, shown: 0., awake: 1. }
+        Self { known: HashMap::new(), song: String::new(), came: 0., from: [0.; PARTS], to: None, since: f64::MIN, shown: 0., awake: 1., groove: Default::default(), wanted: None }
     }
 }
 
@@ -195,6 +199,10 @@ impl Wave {
     pub fn shown(&self) -> f32 {
         self.shown
     }
+    /// The wave of a song, up to 255, once it is known.
+    pub fn of(&self, uri: &str) -> Option<Shape> {
+        self.known.get(uri).and_then(|k| if let Known::Is(shape) = k { Some(shape.clone()) } else { None })
+    }
     /// Draws the song in `a`, which is as high as its loudest part, with `value` of it in the first of the `colors` and the
     /// rest in the other one. `near` says how much the pointer is on it and where.
     pub fn paint(&self, ui: &mut Ui, a: Rect, value: f32, [past, rest]: [Color; 2], near: (f32, f32)) {
@@ -228,7 +236,8 @@ impl Wave {
                 Skin::Spotify if (x > edge) != (x > near.1) => color = rest.lerp(past, if x > edge { 0.45 * near.0 } else { 1. - 0.45 * near.0 }),
                 _ => (),
             }
-            let h = (WIDE + (high - WIDE) * tall).clamp(WIDE, a.height() * 1.15);
+            let heard = self.groove.high((x + WIDE * 0.5 - left) / a.width());
+            let h = ((WIDE + (high - WIDE) * tall).min(a.height() * 1.15) * heard).max(lerp(1., WIDE, heard));
             p.fill(Rect::from_center_size(vec2(x + WIDE * 0.5, mid), vec2(WIDE, h)), corner, color.fade(self.shown))
         }
         if skin == Skin::Spotify && near.0 > 0.01 {
@@ -249,15 +258,17 @@ impl Desk {
     }
     /// Has the wave of what plays ready, and turns the last one into it.
     pub fn wave_tick(&mut self, ctx: &mut Context) {
-        if !self.extra.wave_bar && self.v.wave.shown == 0. {
+        // Whoever sets where a song begins and ends sees it as well.
+        let parts = self.v.wave.wanted.is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+        if !self.extra.wave_bar && !parts && self.v.wave.shown == 0. {
             if !self.v.wave.known.is_empty() {
-                self.v.wave = Wave::default()
+                self.v.wave = Wave { groove: std::mem::take(&mut self.v.wave.groove), ..Wave::default() }
             }
             return;
         }
         let a = self.audio.clone();
         let named = |t: &Track| Some(t.uri.clone()).filter(|_| t.narration.is_none() && t.duration_ms <= LONGEST);
-        let now = a.now_playing.as_ref().filter(|_| self.extra.wave_bar && a.duration_ms <= LONGEST).and_then(named);
+        let now = a.now_playing.as_ref().filter(|_| (self.extra.wave_bar || parts) && a.duration_ms <= LONGEST).and_then(named);
         if let Some(now) = &now {
             self.want_wave(ctx, now);
             if a.duration_ms.saturating_sub(a.position_ms) < AHEAD && a.playing {
@@ -283,9 +294,9 @@ impl Desk {
         if waits {
             ctx.request_repaint_after(Duration::from_millis(100))
         }
-        let there = to.is_some() || waits && w.shown > 0.5;
+        let there = self.extra.wave_bar && (to.is_some() || waits && w.shown > 0.5);
         // While it goes it keeps what it was, and one that comes to the plain line grows out of it.
-        if to.is_some() || there {
+        if there {
             if w.shown == 0. {
                 (w.from, w.to, w.since) = ([0.; PARTS], None, f64::MIN)
             }

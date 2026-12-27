@@ -73,6 +73,17 @@ fn stepped(speed: f32, by: i32) -> f32 {
     let to = ((speed / STEP).round() + by as f32) * STEP;
     ((to * 100.).round() / 100.).clamp(SLOWEST, FASTEST)
 }
+/// Where the switch of a line stands in such a window.
+pub fn switch_place(a: Rect) -> Rect {
+    let w = if css::spotify() { 42. } else { 60. } * 0.86;
+    rect(a.right() - w, a.center().y - 14., w, 28.)
+}
+/// The last words in such a window.
+pub fn hint(ui: &mut Ui, s: &str) {
+    let l = clamp(ui, s, 12.5, Weight::Regular, ui.available_width() - 16., 2);
+    let a = row(ui, l.size.y + 8.);
+    ui.painter().text(vec2(a.left() + 8., a.top()), &l, muted_color())
+}
 pub fn label(speed: f32) -> String {
     format!("{}×", (speed * 100.).round() / 100.)
 }
@@ -225,16 +236,14 @@ impl Desk {
             let a = line(ui, 40.);
             text(ui, sub(a, 0., 0., a.width() - 60., 40.), tr("Keep pitch"), 14., Weight::Medium, WHITE);
             let mut keeps = keep;
-            let t = ui.in_rect("keep-pitch", sub(a, a.width() - 52., 6., 52., 28.), |ui| ui.add(Toggle::new(&mut keeps).scale(0.86).tint(accent_color())));
+            let t = ui.in_rect("keep-pitch", switch_place(a), |ui| ui.add(Toggle::new(&mut keeps).scale(0.86).tint(accent_color())));
             ui.ctx.access_label(t.id, tr("Keep pitch"));
             if keeps != keep {
                 self.extra.speed_moves_key = !keeps;
                 self.save()
             }
-            let a = line(ui, 38.);
-            let hint = if on { tr("Songs are not mixed while they play at another speed.") } else { tr("Holds for every song until you change it back.") };
-            let l = clamp(ui, hint, 12.5, Weight::Regular, a.width(), 2);
-            ui.painter().text(vec2(a.left(), a.top()), &l, muted_color());
+            let words = if on { tr("Songs are not mixed while they play at another speed.") } else { tr("Holds for every song until you change it back.") };
+            hint(ui, words);
             if self.send_speed(r.held) {
                 // Also when the pointer rests, the last place is heard.
                 ui.ctx.request_repaint_after(PAUSE)

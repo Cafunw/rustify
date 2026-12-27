@@ -71,7 +71,7 @@ impl Part {
             ],
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_headphones", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
-            Mixes => &["mixes", "transpose", "mix_effects"],
+            Mixes => &["mixes", "transpose", "mix_effects", "marks"],
             Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "places"],
             Stats => &[],
         }
@@ -476,7 +476,10 @@ impl Desk {
                     css::set_backdrop(e.theme_background, false)
                 }
                 Equalizer => e.tune(self.player.equalizer()),
-                Mixes => self.player.set_transpose(e.transpose.clone()),
+                Mixes => {
+                    self.player.set_transpose(e.transpose.clone());
+                    self.player.send(PlayerCommand::SetMarks(e.marks.clone()))
+                }
                 Library => {
                     *self.jobs.show_sort.lock().unwrap_or_else(|e| e.into_inner()) = e.show_sort.clone();
                     self.player.set_blocked_artists(e.blocked_artists.clone())
