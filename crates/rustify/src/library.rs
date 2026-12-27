@@ -2145,11 +2145,15 @@ impl Desk {
                     }
                 }
             };
+            if self.v.stream_note.is_some() {
+                self.signal_button(ui, a)
+            }
             if self.v.stream_note_at > 0. && t < 1. {
                 draw_note(ui, &self.v.stream_note_prev, 1. - ease);
             }
             draw_note(ui, &self.v.stream_note, if self.v.stream_note_at > 0. { ease } else { 1. });
         }
+        self.level_setting(ui);
         self.transpose_settings(ui);
         if !searching { group(ui, tr("Downloads")); }
         if let Some(b) = self.setting(ui, tr("Download quality")) {
@@ -2202,7 +2206,7 @@ impl Desk {
                 ui.ctx.request_repaint_after(Duration::from_millis(33));
             }
         }
-        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ"]) {
+        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ", "Crossfeed", "Balance", "Headphones"]) {
             if searching {
                 settings_mark();
             }

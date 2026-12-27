@@ -323,6 +323,8 @@ pub const SMALL_BAR: f32 = 640.;
 enum Tool {
     More,
     Volume,
+    /// Moves the music into the next room.
+    Away,
     Details,
     Devices,
     Queue,
@@ -330,11 +332,12 @@ enum Tool {
     Dj,
 }
 impl Tool {
-    const FROM_THE_RIGHT: [Self; 7] = [Self::More, Self::Volume, Self::Details, Self::Devices, Self::Queue, Self::Lyrics, Self::Dj];
+    const FROM_THE_RIGHT: [Self; 8] = [Self::More, Self::Volume, Self::Away, Self::Details, Self::Devices, Self::Queue, Self::Lyrics, Self::Dj];
     fn width(self) -> f32 {
         match self {
             Self::Volume => 104.,
             Self::Dj => 42.,
+            Self::Away => 32.,
             _ => 36.,
         }
     }
@@ -342,7 +345,7 @@ impl Tool {
     fn fitting(room: f32, dj: bool) -> (Vec<Self>, f32) {
         let mut left = room;
         let mut out = Vec::new();
-        for tool in [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Devices, Self::Details] {
+        for tool in [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Devices, Self::Details, Self::Away] {
             if tool.width() <= left && (dj || tool != Self::Dj) {
                 left -= tool.width();
                 out.push(tool)
@@ -659,14 +662,11 @@ impl Desk {
                 text(ui, low.translate(by), i18n::label(&s.artist_names), size * 0.87, Weight::Regular, MUTED);
             }
             if let Some(fr) = format_rect {
-                let format_color = |lossless: bool| if lossless { crate::ui_kit::SPOTIFY_GREEN } else { MUTED };
-                if let Some((line, lossless)) = old_format.as_ref() {
-                    ui.opacity = base * (1. - x);
-                    text(ui, fr.translate(vec2(-26. * x * self.v.bar_sign, 0.)), line, size * 0.74, Weight::Regular, format_color(*lossless));
-                }
-                if let Some((line, lossless)) = format_line.as_ref() {
-                    ui.opacity = base * x;
-                    text(ui, fr.translate(vec2(26. * (1. - x) * self.v.bar_sign, 0.)), line, size * 0.74, Weight::Regular, format_color(*lossless));
+                for (line, dx, alpha) in [(old_format.as_ref(), -26. * x, 1. - x), (format_line.as_ref(), 26. * (1. - x), x)] {
+                    if let Some((line, _)) = line {
+                        ui.opacity = base * alpha;
+                        self.signal_look(ui, fr.translate(vec2(dx * self.v.bar_sign, 0.)), line, size * 0.74, 0.)
+                    }
                 }
             }
             if with_tempo {
@@ -709,15 +709,8 @@ impl Desk {
         let clip = ui.clip;
         ui.clip = clip.intersect(a);
         let menu = self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
-        if let (Some((line, lossless)), Some(fr)) = (format_line.as_ref(), format_rect) {
-            text(
-                ui,
-                fr,
-                line,
-                size * 0.74,
-                Weight::Regular,
-                if *lossless { crate::ui_kit::SPOTIFY_GREEN } else { MUTED },
-            );
+        if let (Some((line, _)), Some(fr)) = (format_line.as_ref(), format_rect) {
+            self.signal_line(ui, fr, line, size * 0.74)
         }
         ui.clip = clip.intersect(outer);
         if let Some((b, at)) = tempo_at {
@@ -811,6 +804,7 @@ impl Desk {
             self.song_menu(ui.ctx)
         }
         let dj = self.dj_access == Some(true);
+        self.v.away.shown = false;
         if small {
             let right = w - 44.;
             let mut mid = right - 62.;
@@ -836,7 +830,12 @@ impl Desk {
         if !speaking {
             self.progress(ui, sub(a, mid - mid_w * 0.5, 47., mid_w, 32.));
         }
-        let (tools, spare) = Tool::fitting(w - 10. - mid - mid_w * 0.5 - 12., dj);
+        let (mut tools, mut spare) = Tool::fitting(w - 10. - mid - mid_w * 0.5 - 12., dj);
+        self.v.away.shown = tools.contains(&Tool::Away) && self.can_go_away();
+        if !self.v.away.shown && tools.contains(&Tool::Away) {
+            tools.retain(|t| *t != Tool::Away);
+            spare += Tool::Away.width()
+        }
         let loud = tools.contains(&Tool::Volume);
         let mut x = w - 10.;
         for tool in Tool::FROM_THE_RIGHT.into_iter().filter(|t| tools.contains(t)) {
@@ -855,6 +854,7 @@ impl Desk {
             match tool {
                 Tool::More => self.more_button(ui, b, loud),
                 Tool::Volume => self.volume(ui, sub(a, x, 25., size - 10., 34.)),
+                Tool::Away => self.away_button(ui, sub(a, x, 25., 34., 34.)),
                 Tool::Details => pane(ui, self, Icon::TrackDetails, "Song details", Pane::Details),
                 Tool::Devices => pane(ui, self, Icon::Connect, "Devices", Pane::Connect),
                 Tool::Queue => pane(ui, self, Icon::MusicQueue, "Queue", Pane::Queue),
@@ -940,7 +940,8 @@ impl Desk {
             }
             return;
         }
-        let on = ui.ctx.popup_open(Self::more_id());
+        // What is on in there shows through.
+        let on = ui.ctx.popup_open(Self::more_id()) || !self.v.away.shown && self.away_place().is_some();
         if icon(ui, "more", a, Icon::Ellipsis, tr("More controls"), on) {
             ui.ctx.toggle_popup(Self::more_id())
         }
@@ -948,13 +949,19 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show) = (false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away) = (false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, find] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::ShowPlaying].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
                 self.volume(ui, sub(a, 6., 3., a.width() - 16., 34.))
+            }
+            if !self.v.away.shown && self.can_go_away() {
+                let place = self.away_place().unwrap_or_default();
+                if ui.add(MenuItem::new(tr("Distance")).icon(Icon::Doorway).shortcut(place)).clicked() {
+                    (close, away) = (true, true)
+                }
             }
             let audio = self.audio.clone();
             if width < SMALL_BAR && audio.context_uri != rustify_core::dj::URI {
@@ -983,6 +990,9 @@ impl Desk {
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
                     (close, key) = (true, true)
                 }
+            }
+            if self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {
+                (close, signal) = (true, true)
             }
             if width < SMALL_BAR {
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
@@ -1027,6 +1037,12 @@ impl Desk {
         if song {
             self.song_menu(ctx);
             self.v.menu_anchor = Some(self.v.more)
+        }
+        if signal {
+            self.open_signal(ctx)
+        }
+        if away {
+            self.open_away(ctx)
         }
         if key {
             (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);

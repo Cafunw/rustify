@@ -204,6 +204,7 @@ impl Starts {
             duration_ms: self.track.duration_ms,
             format_label: String::new(),
             stream_format: None,
+            source: None,
             sample_rate: 0,
             error: None,
             ..now.clone()
@@ -375,12 +376,13 @@ impl Desk {
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
-        player.equalizer().configure(extra.eq_config());
+        extra.tune(player.equalizer());
         player.send(PlayerCommand::SetOutput(extra.output.clone()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
+        player.even_out(extra.even_out);
         player.set_shuffle(prefs.shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
@@ -2028,6 +2030,7 @@ impl Desk {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
+                Event::DeviceFormat(output, format) => self.took_device_format(output, format),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
                     self.v.market = market;

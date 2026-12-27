@@ -62,14 +62,14 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "no_places",
+                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "no_places", "even_out",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
                 "columns", "artists_width", "spotify_panel", "side_width", "zoom", "plain", "custom_css", "shapes", "theme",
                 "theme_background", "colors", "glass", "record_grid", "beat",
             ],
-            Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_saved", "eq_name"],
+            Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
             Mixes => &["mixes", "transpose", "mix_effects"],
             Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "places"],
@@ -464,6 +464,7 @@ impl Desk {
                     self.player.send(PlayerCommand::SetPace(e.pace.unwrap_or(1.)));
                     self.player.set_auto_advance(self.prefs.auto_advance);
                     self.player.set_autoplay(self.prefs.autoplay);
+                    self.player.even_out(e.even_out);
                     if e.audio_quality != quality {
                         rustify_core::spclient::set_audio_quality(e.audio_quality);
                         self.player.reload_audio()
@@ -474,7 +475,7 @@ impl Desk {
                     css::set_colors(e.colors);
                     css::set_backdrop(e.theme_background, false)
                 }
-                Equalizer => self.player.equalizer().configure(e.eq_config()),
+                Equalizer => e.tune(self.player.equalizer()),
                 Mixes => self.player.set_transpose(e.transpose.clone()),
                 Library => {
                     *self.jobs.show_sort.lock().unwrap_or_else(|e| e.into_inner()) = e.show_sort.clone();

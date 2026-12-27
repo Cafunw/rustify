@@ -404,6 +404,8 @@ enum Do {
     Loved(bool),
     SongOptions,
     Key,
+    Signal,
+    Away,
     Shuffle,
     Repeat,
     Skip,
@@ -1388,6 +1390,16 @@ impl Desk {
                     let entry = Entry::new(Icon::Sliders, tr("Key"), Do::Key);
                     list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) })
                 }
+                if self.signal_light().is_some() {
+                    list.push(Entry::new(Icon::Wave, tr("Signal path"), Do::Signal))
+                }
+                if self.can_go_away() {
+                    let entry = Entry::new(Icon::Doorway, tr("Distance"), Do::Away);
+                    list.push(match self.away_place() {
+                        Some(place) => entry.hint(place.to_owned()),
+                        None => entry,
+                    })
+                }
                 // What a narrow player has no room for.
                 if self.v.apple.transport_folded && !self.v.expanded && self.audio.context_uri != rustify_core::dj::URI {
                     if self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
@@ -2321,6 +2333,8 @@ impl Desk {
                     (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);
                     ctx.set_popup(Self::key_menu_id(), true)
                 }
+                Do::Signal => self.open_signal(ctx),
+                Do::Away => self.open_away(ctx),
                 Do::Flip(pane) => self.flip(pane),
                 Do::Canvas => {
                     self.extra.canvas ^= true;

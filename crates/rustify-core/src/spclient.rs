@@ -169,6 +169,8 @@ pub struct SpClient {
     pub(crate) api: ApiClient,
     /// Overrides the global streaming quality for this client (downloads).
     quality: Option<AudioQuality>,
+    /// Takes what Spotify tells about the loudness of songs.
+    loudness: Option<Arc<crate::loudness::Store>>,
 }
 
 const MEMORY_CACHE_ENTRIES: usize = 3;
@@ -342,7 +344,13 @@ fn shared_playplay() -> &'static Mutex<()> {
 
 impl SpClient {
     pub fn new(api: ApiClient) -> Self {
-        Self { api, quality: None }
+        Self { api, quality: None, loudness: None }
+    }
+
+    /// Remembers there how loud the songs are whose files are asked for.
+    pub fn with_loudness(mut self, store: Arc<crate::loudness::Store>) -> Self {
+        self.loudness = Some(store);
+        self
     }
 
     /// Uses an explicit quality tier instead of the listener's streaming setting.
@@ -893,7 +901,11 @@ impl SpClient {
     ) -> Result<Vec<AudioFileEntry>, SpotifyError> {
         // Audio files = extension kind 5 (verified against live backend).
         let raw = self.extended_metadata(&[track_uri], 5).await?;
-        let value_fields = parse_fields(extension_value(&raw)?)?;
+        let answer = extension_value(&raw)?;
+        let value_fields = parse_fields(answer)?;
+        if let Some(store) = &self.loudness {
+            store.add(track_uri, crate::loudness::told(answer));
+        }
 
         let mut out = Vec::new();
         for field in value_fields {
@@ -1196,6 +1208,10 @@ impl SpClient {
             self.client_token_cached()
         );
         let files = files?;
+        // The player knows the song by the address that was asked for.
+        if let Some((store, known)) = self.loudness.as_ref().and_then(|s| Some((s, s.get(track_uri)?))) {
+            store.add(cache_uri, known);
+        }
         let mut token = token?;
         let candidates = shared_format_access()
             .lock()

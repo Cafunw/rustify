@@ -26,12 +26,13 @@ pub struct Slider<'a> {
     knob: Option<Color>,
     track: Option<Color>,
     tracking: bool,
+    origin: Option<f32>,
 }
 
 impl<'a> Slider<'a> {
     /// Creates a slider for `value` within `range`.
     pub fn new(value: &'a mut f32, range: RangeInclusive<f32>) -> Self {
-        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false }
+        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false, origin: None }
     }
     /// Follow a moving clock at the host's cadence without restarting the
     /// spring for every small update. Presses and large seeks still animate.
@@ -62,6 +63,11 @@ impl<'a> Slider<'a> {
     /// Sets the color of the thumb at rest.
     pub fn thumb_color(mut self, color: Color) -> Self {
         self.knob = Some(color);
+        self
+    }
+    /// Fill the track from this value to the thumb, and not from the start.
+    pub fn fill_from(mut self, value: f32) -> Self {
+        self.origin = Some(value);
         self
     }
     /// Sets the color of the empty part of the track.
@@ -160,7 +166,13 @@ impl Widget for Slider<'_> {
         } else {
             fill_end(px, track, ox + x0, ox + x1)
         };
-        if end - track.min.x >= track_h {
+        if let Some(origin) = self.origin {
+            let (a, b) = (ox + to_x(origin), if flat { ox + to_x(*self.value) } else { px });
+            let part = Rect { min: vec2(a.min(b), track.min.y), max: vec2(a.max(b), track.max.y) };
+            p.fill(part, 0.0, accent);
+            let mark = vec2(2.0, track_h + 5.0);
+            p.fill(Rect::from_center_size(vec2(a, cy), mark), Corner::Circular(1.0), track_c.lerp(accent, 0.5));
+        } else if end - track.min.x >= track_h {
             p.fill(Rect { min: track.min, max: vec2(end, track.max.y) }, Corner::Circular(track_h), accent);
         } else if end > track.min.x + 0.01 {
             let cut = Rect { min: track.min - vec2(1.0, 1.0), max: vec2(end, track.max.y + 1.0) };

@@ -120,6 +120,8 @@ pub(crate) struct Loader {
     rt: tokio::runtime::Runtime,
     pub(crate) api: ApiClient,
     pub(crate) sp: SpClient,
+    /// How loud songs are, kept next to them.
+    pub(crate) loudness: Arc<rustify_core::loudness::Store>,
     cache: AudioCache,
     loads: Loads,
     background: Arc<Semaphore>,
@@ -127,12 +129,14 @@ pub(crate) struct Loader {
 
 impl Loader {
     pub(crate) fn new(api: ApiClient, cache: AudioCache) -> std::io::Result<Self> {
+        let loudness = Arc::new(rustify_core::loudness::Store::new(cache.dir()));
         Ok(Self {
             rt: tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
                 .build()?,
-            sp: SpClient::new(api.clone()),
+            sp: SpClient::new(api.clone()).with_loudness(loudness.clone()),
+            loudness,
             api,
             cache,
             loads: Default::default(),

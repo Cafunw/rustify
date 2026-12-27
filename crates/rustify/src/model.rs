@@ -898,6 +898,8 @@ pub struct Extras {
     pub hidden_recent: Vec<String>,
     #[serde(default)]
     pub blocked_artists: Vec<String>,
+    /// All songs are played at the same loudness.
+    pub even_out: bool,
     pub eq_enabled: bool,
     #[serde(default = "flat_eq")]
     pub eq_gains: [f32; EQ_BANDS],
@@ -912,6 +914,10 @@ pub struct Extras {
         deserialize_with = "crate::equalizer::deserialize_effect_index"
     )]
     pub eq_effect: u8,
+    /// How much each ear hears of the other side, as an index.
+    pub eq_crossfeed: u8,
+    /// From -1, only the left side, to 1.
+    pub eq_balance: f32,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,
@@ -1016,6 +1022,7 @@ pub struct View {
     pub apple: apple::State,
     pub card_seq: u64,
     pub eq: equalizer::Editor,
+    pub held: compare::Held,
     pub plan: String,
     pub market: String,
     pub edit_when_ready: Option<String>,
@@ -1168,6 +1175,8 @@ pub struct View {
     /// The button the player menu grows from, and whether volume is in reach without it.
     pub more: Rect,
     pub more_has_volume: bool,
+    pub signal: signal::Shown,
+    pub away: distance::Away,
     /// What the menu of the key grows out of, and whether that is the button for more controls.
     pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,
     pub key_from_more: bool,

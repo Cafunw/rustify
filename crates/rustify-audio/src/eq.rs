@@ -1,4 +1,8 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
+use crate::chain::{Live, Report};
+use crate::compare::{Ask, Compare, Listen};
+use crate::room::Room;
+use crate::space::{Crossfeed, Place, Spread};
 use crate::spectrum::Tap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -153,8 +157,12 @@ impl EqConfig {
 pub struct EqShared {
     settings: Mutex<(EqConfig, f32)>,
     rate: AtomicU32,
+    channels: AtomicU32,
     version: AtomicU64,
     pub(crate) tap: Tap,
+    place: Place,
+    ask: Ask,
+    report: Report,
 }
 impl Default for EqShared {
     fn default() -> Self {
@@ -166,8 +174,12 @@ impl EqShared {
         Self {
             settings: Mutex::new((EqConfig::default(), 0.)),
             rate: AtomicU32::new(48000),
+            channels: AtomicU32::new(2),
             version: AtomicU64::new(1),
             tap: Tap::default(),
+            place: Place::default(),
+            ask: Ask::default(),
+            report: Report::default(),
         }
     }
     pub fn set(&self, enabled: bool, gains: &[f32; EQ_BANDS]) {
@@ -185,6 +197,29 @@ impl EqShared {
     pub fn sample_rate(&self) -> u32 {
         self.rate.load(Ordering::Relaxed)
     }
+    /// Those of the output. Crossfeed and balance need two.
+    pub fn channels(&self) -> u32 {
+        self.channels.load(Ordering::Relaxed)
+    }
+    /// What is done to the sound right now.
+    pub fn live(&self) -> Live {
+        self.report.read()
+    }
+    /// Lets only this be heard for a moment. It has to be said again before that is over.
+    pub fn listen(&self, to: Listen) {
+        self.ask.ask(to)
+    }
+    pub fn set_crossfeed(&self, kind: Crossfeed) {
+        self.place.set_crossfeed(kind)
+    }
+    /// How far away the music plays: here at 0, in the next room at 0.5, down the hall at 1.
+    pub fn set_distance(&self, distance: f32) {
+        self.place.set_distance(distance)
+    }
+    /// From -1, only the left side, to 1, only the right one.
+    pub fn set_balance(&self, balance: f32) {
+        self.place.set_balance(balance)
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -196,6 +231,9 @@ pub(crate) struct Biquad {
     a2: f64,
 }
 impl Biquad {
+    pub(crate) fn new([b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Self {
+        Self { b0, b1, b2, a1, a2 }
+    }
     fn peaking(fs: f32, freq: f32, db: f32) -> Self {
         let w = std::f64::consts::TAU * (freq as f64 / fs as f64).min(0.45);
         let a = 10f64.powf(db as f64 / 40.);
@@ -207,6 +245,22 @@ impl Biquad {
             b2: (1. - alpha * a) * norm,
             a1: -2. * w.cos() * norm,
             a2: (1. - alpha / a) * norm,
+        }
+    }
+    /// Makes everything below `freq` louder by `db`.
+    pub(crate) fn low_shelf(fs: f32, freq: f32, db: f32) -> Self {
+        let fs = fs.max(1000.) as f64;
+        let (sin, cos) = (std::f64::consts::TAU * (freq as f64 / fs).clamp(0.0001, 0.45)).sin_cos();
+        let a = 10f64.powf(db as f64 / 40.);
+        let side = 2. * a.sqrt() * sin * std::f64::consts::FRAC_1_SQRT_2;
+        let (more, less) = (a + 1., a - 1.);
+        let norm = 1. / (more + less * cos + side);
+        Self {
+            b0: a * (more - less * cos + side) * norm,
+            b1: 2. * a * (less - more * cos) * norm,
+            b2: a * (more - less * cos - side) * norm,
+            a1: -2. * (less + more * cos) * norm,
+            a2: (more + less * cos - side) * norm,
         }
     }
     pub(crate) fn lowpass(fs: f32, freq: f32, q: f32) -> Self {
@@ -268,24 +322,24 @@ const WATER_Q1: f32 = 1.08;
 const WATER_Q2: f32 = 0.72;
 
 #[derive(Default)]
-struct DelayLine {
+pub(crate) struct DelayLine {
     buf: Vec<f32>,
     pos: usize,
 }
 impl DelayLine {
-    fn new(max: usize) -> Self {
+    pub(crate) fn new(max: usize) -> Self {
         Self {
             buf: vec![0.; max.max(4)],
             pos: 0,
         }
     }
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.buf.fill(0.);
         self.pos = 0;
     }
     /// Returns the sample written `delay` samples ago (1 = the last one).
     #[inline]
-    fn read(&self, delay: f32) -> f32 {
+    pub(crate) fn read(&self, delay: f32) -> f32 {
         let len = self.buf.len();
         let delay = delay.clamp(1., (len - 1) as f32);
         let mut p = self.pos as f32 - delay;
@@ -298,7 +352,7 @@ impl DelayLine {
         self.buf[i0] + (self.buf[i1] - self.buf[i0]) * frac
     }
     #[inline]
-    fn write(&mut self, x: f32) {
+    pub(crate) fn write(&mut self, x: f32) {
         self.buf[self.pos] = x;
         self.pos = (self.pos + 1) % self.buf.len();
     }
@@ -340,6 +394,12 @@ pub(crate) struct EqRuntime {
     limit: f32,
     release: f32,
     capture: bool,
+    room: Room,
+    spread: Spread,
+    compare: Compare,
+    /// The least the limiter let through since the last report.
+    lowest: f32,
+    live: Live,
 }
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
     let echo_len = (fs * 0.30).ceil() as usize + 4;
@@ -367,6 +427,7 @@ impl EqRuntime {
         let (cfg, db, version) = {
             let mut guard = shared.settings.lock().unwrap_or_else(|e| e.into_inner());
             shared.rate.store(fs as u32, Ordering::Relaxed);
+            shared.channels.store(channels as u32, Ordering::Relaxed);
             guard.1 = guard.0.preamp_db(fs);
             (
                 guard.0,
@@ -387,6 +448,9 @@ impl EqRuntime {
         };
         let active_effect = wanted_effect;
         let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
+        let spread = Spread::new(&shared.place, fs);
+        let mut room = Room::new(fs, channels);
+        room.begin_at(shared.place.distance());
         let mut rt = Self {
             shared,
             version,
@@ -414,10 +478,31 @@ impl EqRuntime {
             limit: 1.,
             release: 1. - (-1. / (0.100 * fs)).exp(),
             capture: false,
+            room,
+            spread,
+            compare: Compare::new(fs, channels),
+            lowest: 1.,
+            live: Live::default(),
         };
         rt.update();
         rt.update_fx_coeffs();
+        rt.shared.report.write(&rt.live);
         rt
+    }
+    /// What was done to the song before it came here: its level, its key in semitones, its speed, and the volume.
+    pub(crate) fn comes_with(&mut self, [level, shift, speed]: [f32; 3], volume: f32) {
+        (self.live.level, self.live.shift, self.live.speed, self.live.volume) = (level, shift, speed, volume)
+    }
+    fn report(&mut self) {
+        let db = |amp: f32| if amp == 1. { 0. } else { 20. * amp.max(1e-6).log10() };
+        self.live.bands = self.target.iter().filter(|g| **g != 0.).count() as u32;
+        self.live.preamp = db(self.target_amp);
+        self.live.effect = self.wanted_effect;
+        self.live.crossfeed = self.spread.kind;
+        self.live.distance = self.shared.place.distance();
+        self.live.sides = self.spread.wanted_sides;
+        self.live.limiter = db(std::mem::replace(&mut self.lowest, 1.));
+        self.shared.report.write(&self.live)
     }
     /// [`Self::begin_buffer`] for one whose first frame is heard `delay` after `now`.
     pub(crate) fn begin_buffer_at(&mut self, now: std::time::Instant, delay: Option<std::time::Duration>) {
@@ -428,6 +513,12 @@ impl EqRuntime {
     }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
+        self.room.go(self.shared.place.distance());
+        self.spread.follow(&self.shared.place);
+        self.compare.follow(&self.shared.ask);
+        if self.room.on_the_way() || (self.live.crossfeed, self.live.sides) != (self.spread.kind, self.spread.wanted_sides) {
+            self.compare.changed()
+        }
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
             // A concurrent UI edit can wait for the next buffer. Audio never waits.
@@ -446,8 +537,10 @@ impl EqRuntime {
                     EqEffect::None
                 };
                 self.version = ver;
+                self.compare.changed()
             }
         }
+        self.report()
     }
     fn update_fx_coeffs(&mut self) {
         let hi = self.fs * 0.45;
@@ -635,11 +728,20 @@ impl EqRuntime {
     #[inline]
     pub(crate) fn frame(&mut self, frame: &mut [f32], volume: f32) {
         let mut peak = 0f32;
+        let compares = self.compare.is_on();
+        if compares {
+            self.compare.keep(frame)
+        }
         for (c, x) in frame.iter_mut().enumerate() {
             *x = self.process(c, *x);
         }
         if self.capture {
             self.shared.tap.push(frame);
+        }
+        self.room.frame(frame);
+        self.spread.frame(frame);
+        if compares {
+            self.compare.frame(frame)
         }
         for x in frame.iter_mut() {
             *x *= volume;
@@ -661,6 +763,7 @@ impl EqRuntime {
             if peak * self.limit > 1. {
                 self.limit = 1. / peak;
             }
+            self.lowest = self.lowest.min(self.limit);
             if self.limit < 1. {
                 for s in frame.iter_mut() {
                     *s = (*s * self.limit).clamp(-1., 1.);
