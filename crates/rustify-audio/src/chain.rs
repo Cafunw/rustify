@@ -50,6 +50,8 @@ pub struct Live {
     pub bands: u32,
     pub preamp: f32,
     pub effect: EqEffect,
+    /// From 0, here, to 1, down the hall.
+    pub distance: f32,
     pub crossfeed: Crossfeed,
     /// What is left of each side.
     pub sides: [f32; 2],
@@ -66,6 +68,7 @@ impl Default for Live {
             bands: 0,
             preamp: 0.,
             effect: EqEffect::None,
+            distance: 0.,
             crossfeed: Crossfeed::Off,
             sides: [1.; 2],
             volume: 1.,
@@ -76,7 +79,7 @@ impl Default for Live {
 
 /// The audio thread writes it once for a buffer, and anybody may read it.
 #[derive(Debug)]
-pub(crate) struct Report([AtomicU32; 11]);
+pub(crate) struct Report([AtomicU32; 12]);
 impl Default for Report {
     fn default() -> Self {
         let out = Self(Default::default());
@@ -86,14 +89,14 @@ impl Default for Report {
 }
 impl Report {
     pub(crate) fn write(&self, l: &Live) {
-        let floats = [l.level, l.shift, l.speed, l.preamp, l.sides[0], l.sides[1], l.volume, l.limiter].map(f32::to_bits);
+        let floats = [l.level, l.shift, l.speed, l.preamp, l.sides[0], l.sides[1], l.volume, l.limiter, l.distance].map(f32::to_bits);
         let numbers = [l.bands, l.effect.index() as u32, l.crossfeed as u32];
         for (to, v) in self.0.iter().zip(floats.into_iter().chain(numbers)) {
             to.store(v, Ordering::Relaxed)
         }
     }
     pub(crate) fn read(&self) -> Live {
-        let v: [u32; 11] = std::array::from_fn(|i| self.0[i].load(Ordering::Relaxed));
+        let v: [u32; 12] = std::array::from_fn(|i| self.0[i].load(Ordering::Relaxed));
         let f = |i: usize| f32::from_bits(v[i]);
         Live {
             level: f(0),
@@ -103,9 +106,10 @@ impl Report {
             sides: [f(4), f(5)],
             volume: f(6),
             limiter: f(7),
-            bands: v[8],
-            effect: EqEffect::from_index(v[9] as usize),
-            crossfeed: Crossfeed::from_index(v[10] as usize),
+            distance: f(8),
+            bands: v[9],
+            effect: EqEffect::from_index(v[10] as usize),
+            crossfeed: Crossfeed::from_index(v[11] as usize),
         }
     }
 }

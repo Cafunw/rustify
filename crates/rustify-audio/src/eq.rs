@@ -1,5 +1,6 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
 use crate::chain::{Live, Report};
+use crate::room::Room;
 use crate::space::{Crossfeed, Place, Spread};
 use crate::spectrum::Tap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -204,6 +205,10 @@ impl EqShared {
     pub fn set_crossfeed(&self, kind: Crossfeed) {
         self.place.set_crossfeed(kind)
     }
+    /// How far away the music plays: here at 0, in the next room at 0.5, down the hall at 1.
+    pub fn set_distance(&self, distance: f32) {
+        self.place.set_distance(distance)
+    }
     /// From -1, only the left side, to 1, only the right one.
     pub fn set_balance(&self, balance: f32) {
         self.place.set_balance(balance)
@@ -233,6 +238,22 @@ impl Biquad {
             b2: (1. - alpha * a) * norm,
             a1: -2. * w.cos() * norm,
             a2: (1. - alpha / a) * norm,
+        }
+    }
+    /// Makes everything below `freq` louder by `db`.
+    pub(crate) fn low_shelf(fs: f32, freq: f32, db: f32) -> Self {
+        let fs = fs.max(1000.) as f64;
+        let (sin, cos) = (std::f64::consts::TAU * (freq as f64 / fs).clamp(0.0001, 0.45)).sin_cos();
+        let a = 10f64.powf(db as f64 / 40.);
+        let side = 2. * a.sqrt() * sin * std::f64::consts::FRAC_1_SQRT_2;
+        let (more, less) = (a + 1., a - 1.);
+        let norm = 1. / (more + less * cos + side);
+        Self {
+            b0: a * (more - less * cos + side) * norm,
+            b1: 2. * a * (less - more * cos) * norm,
+            b2: a * (more - less * cos - side) * norm,
+            a1: -2. * (less + more * cos) * norm,
+            a2: (more + less * cos - side) * norm,
         }
     }
     pub(crate) fn lowpass(fs: f32, freq: f32, q: f32) -> Self {
@@ -294,24 +315,24 @@ const WATER_Q1: f32 = 1.08;
 const WATER_Q2: f32 = 0.72;
 
 #[derive(Default)]
-struct DelayLine {
+pub(crate) struct DelayLine {
     buf: Vec<f32>,
     pos: usize,
 }
 impl DelayLine {
-    fn new(max: usize) -> Self {
+    pub(crate) fn new(max: usize) -> Self {
         Self {
             buf: vec![0.; max.max(4)],
             pos: 0,
         }
     }
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.buf.fill(0.);
         self.pos = 0;
     }
     /// Returns the sample written `delay` samples ago (1 = the last one).
     #[inline]
-    fn read(&self, delay: f32) -> f32 {
+    pub(crate) fn read(&self, delay: f32) -> f32 {
         let len = self.buf.len();
         let delay = delay.clamp(1., (len - 1) as f32);
         let mut p = self.pos as f32 - delay;
@@ -324,7 +345,7 @@ impl DelayLine {
         self.buf[i0] + (self.buf[i1] - self.buf[i0]) * frac
     }
     #[inline]
-    fn write(&mut self, x: f32) {
+    pub(crate) fn write(&mut self, x: f32) {
         self.buf[self.pos] = x;
         self.pos = (self.pos + 1) % self.buf.len();
     }
@@ -366,6 +387,7 @@ pub(crate) struct EqRuntime {
     limit: f32,
     release: f32,
     capture: bool,
+    room: Room,
     spread: Spread,
     /// The least the limiter let through since the last report.
     lowest: f32,
@@ -419,6 +441,8 @@ impl EqRuntime {
         let active_effect = wanted_effect;
         let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
         let spread = Spread::new(&shared.place, fs);
+        let mut room = Room::new(fs, channels);
+        room.begin_at(shared.place.distance());
         let mut rt = Self {
             shared,
             version,
@@ -446,6 +470,7 @@ impl EqRuntime {
             limit: 1.,
             release: 1. - (-1. / (0.100 * fs)).exp(),
             capture: false,
+            room,
             spread,
             lowest: 1.,
             live: Live::default(),
@@ -465,12 +490,14 @@ impl EqRuntime {
         self.live.preamp = db(self.target_amp);
         self.live.effect = self.wanted_effect;
         self.live.crossfeed = self.spread.kind;
+        self.live.distance = self.shared.place.distance();
         self.live.sides = self.spread.wanted_sides;
         self.live.limiter = db(std::mem::replace(&mut self.lowest, 1.));
         self.shared.report.write(&self.live)
     }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
+        self.room.go(self.shared.place.distance());
         self.spread.follow(&self.shared.place);
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
@@ -686,6 +713,7 @@ impl EqRuntime {
         if self.capture {
             self.shared.tap.push(frame);
         }
+        self.room.frame(frame);
         self.spread.frame(frame);
         for x in frame.iter_mut() {
             *x *= volume;

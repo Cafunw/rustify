@@ -44,7 +44,7 @@ pub const TOP: f32 = 53.;
 const BAR: (f32, f32) = (738., 53.);
 const BAR_LIFT: f32 = 20.;
 /// Width of the volume in the player when it is open, and its height.
-const LOUD: (f32, f32) = (150., 40.);
+const LOUD: (f32, f32) = (164., 40.);
 /// How much of the song in the player is seen behind the time.
 const TRACE: f32 = 0.36;
 /// The player keeps this much next to the sheet on the right, which ends above it otherwise.
@@ -977,6 +977,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.away_room(ctx);
         self.leave_mix(ctx)
     }
 
@@ -1940,8 +1941,8 @@ impl Desk {
         let was: bool = ui.ctx.get(id);
         let zone = Self::loud_zone(a, was);
         let held: bool = ui.ctx.get(id.with("held"));
-        let by_key = ["loud", "volume"].iter().any(|k| ui.ctx.shows_focus(ui.make_id(k)));
-        let open = was && (held || by_key || self.v.menu.is_none() && ui.ctx.input.pointer.is_some_and(|p| zone.contains(p)));
+        let by_key = ["loud", "volume", "loud-away"].iter().any(|k| ui.ctx.shows_focus(ui.make_id(k)));
+        let open = was && (held || by_key || self.away_from_button(ui.ctx) || self.v.menu.is_none() && ui.ctx.input.pointer.is_some_and(|p| zone.contains(p)));
         ui.ctx.set(id, open);
         ui.ctx.animate_bool(id, open, if open { Tuning::new(0.4, 1.) } else { Tuning::SNAP.paced(0.9) }).clamp(0., 1.)
     }
@@ -1966,7 +1967,13 @@ impl Desk {
         if t > 0.5 {
             let opacity = ui.opacity;
             ui.opacity = opacity * (t * 2. - 1.);
-            let line = rect(b.left() + 16., mid - 4., w - 58., 8.);
+            let away = if self.can_go_away() { 24. } else { 0. };
+            if away > 0. {
+                let on = self.away_place().is_some() || ui.ctx.popup_open(Self::away_popup());
+                let r = glyph(ui, "loud-away", vec2(b.left() + 21., mid), 17., Icon::Doorway, &self.away_label(), 0.8, on);
+                self.away_pressed(ui, r.rect, r.clicked())
+            }
+            let line = rect(b.left() + 16. + away, mid - 4., w - 58. - away, 8.);
             let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), self.audio.volume, tr("Volume"), |_| line);
             ui.opacity = opacity;
             let mut to = to;
@@ -1993,6 +2000,11 @@ impl Desk {
         let (r, h) = hit(ui, "loud", Rect::from_center_size(at, Vec2::splat(32.)), label);
         let d = press(ui, &r);
         ui.painter().icon(at, 18. * (1. - 0.1 * d), i, Color::white(lerp(0.92, 1., h)));
+        // Closed it still tells that the music is not here.
+        let away = ui.ctx.animate_bool(id.with("away"), self.away_place().is_some(), Tuning::SMOOTH).clamp(0., 1.) * (1. - t);
+        if away > 0.01 {
+            ui.painter().fill(Rect::from_center_size(at + vec2(0., 14.), Vec2::splat(4. * away)), Corner::Capsule, accent_color())
+        }
         if r.clicked() {
             if open {
                 self.mute()
@@ -2503,11 +2515,17 @@ impl Desk {
             }
 
             // Top-right Liquid Glass volume capsule (slider with thumb + speaker/mute icon).
-            let vol_w = 166.;
+            let away = if self.can_go_away() { 26. } else { 0. };
+            let vol_w = 166. + away;
             let vol_right = (a.right() - 14.).min(chrome::buttons(ui.ctx, self.v.whole_screen).left() - 8.);
             let vol_pill = rect(vol_right - vol_w, top_y - 16., vol_w, 32.);
             stage_glass(ui, "stage-vol-pill", vol_pill, glass_mat);
-            let track = rect(vol_pill.left() + 14., vol_pill.center().y - 2.5, vol_w - 50., 5.);
+            if away > 0. {
+                let on = self.away_place().is_some() || ui.ctx.popup_open(Self::away_popup());
+                let r = glyph(ui, "stage-away", vec2(vol_pill.left() + 19., vol_pill.center().y), 15., Icon::Doorway, &self.away_label(), 0.82, on);
+                self.away_pressed(ui, r.rect, r.clicked())
+            }
+            let track = rect(vol_pill.left() + 14. + away, vol_pill.center().y - 2.5, vol_w - 50. - away, 5.);
             let vol_hit = rect(track.left() - 6., vol_pill.top(), track.width() + 12., vol_pill.height());
             let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, self.audio.volume, tr("Volume"), |_| track);
             if let Some(v) = to {

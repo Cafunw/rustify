@@ -255,7 +255,13 @@ impl Desk {
         }
         self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
         let y = 220.;
-        self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));
+        let away = w >= 292. && self.can_go_away();
+        self.v.away.shown = away;
+        let loud = (w - if away { 162. } else { 128. }).min(170.);
+        self.volume(ui, sub(a, -6., y + 1., loud, 34.));
+        if away {
+            self.away_button(ui, sub(a, loud - 4., y + 1., 34., 34.))
+        }
         let words = self.v.stage.mode == 1;
         if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
             self.show_mode(if words { 0 } else { 1 })

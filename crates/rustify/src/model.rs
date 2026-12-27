@@ -1138,8 +1138,9 @@ pub struct View {
     /// The button the player menu grows from, and whether volume is in reach without it.
     pub more: Rect,
     pub more_has_volume: bool,
-    /// What the menu of the key grows out of, and whether that is the button for more controls.
     pub signal: signal::Shown,
+    pub away: distance::Away,
+    /// What the menu of the key grows out of, and whether that is the button for more controls.
     pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,
     pub key_from_more: bool,
     /// Where that menu begins from the left. It keeps to it.

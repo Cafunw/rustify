@@ -33,6 +33,7 @@ impl Crossfeed {
 pub(crate) struct Place {
     crossfeed: AtomicU8,
     balance: AtomicU32,
+    distance: AtomicU32,
 }
 impl Place {
     pub(crate) fn set_crossfeed(&self, c: Crossfeed) {
@@ -40,6 +41,12 @@ impl Place {
     }
     pub(crate) fn crossfeed(&self) -> Crossfeed {
         Crossfeed::from_index(self.crossfeed.load(Ordering::Relaxed) as usize)
+    }
+    pub(crate) fn set_distance(&self, d: f32) {
+        self.distance.store(if d.is_finite() { d.clamp(0., 1.) } else { 0. }.to_bits(), Ordering::Relaxed)
+    }
+    pub(crate) fn distance(&self) -> f32 {
+        f32::from_bits(self.distance.load(Ordering::Relaxed))
     }
     /// From -1, only the left side, to 1, only the right one.
     pub(crate) fn set_balance(&self, b: f32) {

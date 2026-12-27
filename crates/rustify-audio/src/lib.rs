@@ -12,6 +12,7 @@ mod pitch;
 pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
+mod room;
 mod space;
 mod spectrum;
 mod speech;

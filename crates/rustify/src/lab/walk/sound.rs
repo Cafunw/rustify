@@ -154,3 +154,79 @@ async fn signal_path() {
     w.wait().await;
     assert_eq!(w.desk().signal_light(), None);
 }
+
+/// The music goes into the next room and down the hall, and comes back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_next_room() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let small = size == SMALL;
+            let tag = if small { format!("{tag}-small") } else { tag.to_owned() };
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            play_sound(&mut w, "water").await;
+            w.wait().await;
+            w.save(&format!("sound-away-{tag}-bar"));
+            let here = "Music from the next room";
+            let open = |w: &mut Walk, label: &str| {
+                if skin == Skin::Apple && w.node(label).is_none() {
+                    w.click("Volume");
+                    w.frames(30)
+                }
+                if w.node(label).is_some() {
+                    let p = w.find(label).unwrap();
+                    w.at(p);
+                    w.click(label)
+                } else {
+                    w.click("More controls");
+                    w.frames(40);
+                    w.click("Distance")
+                }
+            };
+            open(&mut w, here);
+            w.wait().await;
+            let view = w.node("Distance: Here").expect("the view of the rooms").rect;
+            w.save(&format!("sound-away-{tag}-here"));
+            // The cover is pulled away by hand, and rests in the next room.
+            let cover = view.min + vec2(66., 88.);
+            let away = |w: &mut Walk| w.desk().player.equalizer().live().distance;
+            w.at(cover);
+            w.events(&[E::PointerDown]);
+            for n in 1..=9 {
+                w.at(cover + vec2(n as f32 * 8.5, 0.));
+                w.frames(1);
+                if n == 5 {
+                    w.save(&format!("sound-away-{tag}-drag"))
+                }
+            }
+            w.events(&[E::PointerUp]);
+            w.strip(&format!("sound-away-{tag}-rests"), view, 24, 2);
+            w.wait().await;
+            assert!(w.node("Distance: Next room").is_some());
+            assert_eq!(away(&mut w), 0.5);
+            w.save(&format!("sound-away-{tag}-next"));
+            // With the keyboard, and by its name.
+            w.tap(Key::Right);
+            w.wait().await;
+            assert_eq!(away(&mut w), 1.);
+            w.save(&format!("sound-away-{tag}-hall"));
+            w.click("Here");
+            w.strip(&format!("sound-away-{tag}-back"), view, 36, 3);
+            w.wait().await;
+            assert_eq!(away(&mut w), 0.);
+            w.click("Next room");
+            w.wait().await;
+            w.tap(Key::Escape);
+            w.at(vec2(4., 4.));
+            w.wait().await;
+            assert!(!w.host.ctx.popup_open(Desk::away_popup()));
+            w.save(&format!("sound-away-{tag}-closed"));
+            assert_eq!(w.desk().signal_light(), Some(crate::signal::Light::Enhanced));
+            // The big player has it as well.
+            w.desk().expand_player();
+            w.wait().await;
+            w.save(&format!("sound-away-{tag}-stage"));
+        }
+    }
+}

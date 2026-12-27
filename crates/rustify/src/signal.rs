@@ -58,6 +58,7 @@ enum Part {
     Level,
     Equalizer,
     Effect,
+    Distance,
     Crossfeed,
     Balance,
     Volume,
@@ -106,6 +107,7 @@ struct Names<'a> {
     curve: &'a str,
     output: &'a str,
     crossfeed: &'a str,
+    place: &'a str,
     balance: String,
 }
 fn decibels(amp: f32) -> String {
@@ -155,6 +157,9 @@ fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<Devic
     }
     if live.effect != EqEffect::None {
         add(Part::Effect, tr("Effect"), tr(live.effect.label()).to_owned(), Change::Chosen)
+    }
+    if live.distance > 0. {
+        add(Part::Distance, tr("Distance"), names.place.to_owned(), Change::Chosen)
     }
     if live.crossfeed != Crossfeed::Off && out.1 == 2 {
         add(Part::Crossfeed, tr("Crossfeed"), names.crossfeed.to_owned(), Change::Chosen)
@@ -229,8 +234,8 @@ impl Desk {
         Id::new("signal-path")
     }
     /// Those that open from the bar. While one is, a press beside it only closes it.
-    pub fn small_popups() -> [Id; 4] {
-        [Self::sort_id(), Self::more_id(), Self::key_menu_id(), Self::signal_id()]
+    pub fn small_popups() -> [Id; 5] {
+        [Self::sort_id(), Self::more_id(), Self::key_menu_id(), Self::signal_id(), Self::away_popup()]
     }
     fn signal(&self) -> Vec<Step> {
         // What plays elsewhere takes another way, and nobody tells which.
@@ -244,6 +249,7 @@ impl Desk {
             curve: self.extra.eq_name.as_deref().unwrap_or(preset),
             output: output.unwrap_or(if self.extra.output.is_some() { tr("Selected output") } else { tr("System default") }),
             crossfeed: ears::name(eq.live().crossfeed),
+            place: distance::name(eq.live().distance),
             balance: ears::side(self.extra.eq_balance),
         };
         steps(&self.audio, &eq.live(), (eq.sample_rate(), eq.channels()), self.v.signal.device, names)
@@ -485,7 +491,7 @@ mod tests {
         PlayerState { source: Some(source), stream_format: Some(if lossless { 22 } else { 2 }), ..Default::default() }
     }
     fn way(audio: &PlayerState, live: Live, out: (u32, u32), device: Option<DeviceFormat>) -> (Option<Light>, Vec<Step>) {
-        let names = Names { curve: "Flat", output: "Speakers", crossfeed: "Light", balance: "Left".into() };
+        let names = Names { curve: "Flat", output: "Speakers", crossfeed: "Light", place: "Next room", balance: "Left".into() };
         let steps = steps(audio, &live, out, device, names);
         (light(&steps), steps)
     }
@@ -516,10 +522,10 @@ mod tests {
     fn the_steps_come_in_the_order_of_the_sound() {
         let mut audio = song("FLAC", true, 16, 44_100);
         (audio.level, audio.mixing) = (Some(-3.), true);
-        let live = Live { level: 0.5, shift: 2., speed: 1.1, bands: 2, preamp: -3., effect: EqEffect::Echo, crossfeed: rustify_player::Crossfeed::Light, sides: [1., 0.5], volume: 0.5, limiter: -1.5 };
+        let live = Live { level: 0.5, shift: 2., speed: 1.1, bands: 2, preamp: -3., effect: EqEffect::Echo, distance: 0.5, crossfeed: rustify_player::Crossfeed::Light, sides: [1., 0.5], volume: 0.5, limiter: -1.5 };
         let (light, steps) = way(&audio, live, (48_000, 2), Some(DeviceFormat { rate: 48_000, bits: 24 }));
         use Part::*;
-        assert_eq!(steps.iter().map(|s| s.part).collect::<Vec<_>>(), [Source, Key, Speed, Rate, Level, Transition, Equalizer, Effect, Crossfeed, Balance, Volume, Limiter, Output]);
+        assert_eq!(steps.iter().map(|s| s.part).collect::<Vec<_>>(), [Source, Key, Speed, Rate, Level, Transition, Equalizer, Effect, Distance, Crossfeed, Balance, Volume, Limiter, Output]);
         let value = |part| steps.iter().find(|s| s.part == part).unwrap().value.as_str();
         assert_eq!((value(Source), value(Rate), value(Level), value(Volume)), ("FLAC, 16-bit, 44.1 kHz", "44.1 kHz to 48 kHz", "−6 dB", "50%"));
         assert_eq!((value(Output), value(Equalizer), value(Limiter)), ("48 kHz, 24-bit", "Flat, −3 dB", "−1.5 dB"));

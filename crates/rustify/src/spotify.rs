@@ -201,6 +201,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.away_room(ctx);
         self.leave_mix(ctx)
     }
     /// The color Spotify picked for a cover, or its average, dark enough for white text.
@@ -564,11 +565,20 @@ impl Desk {
         let dj = if self.dj_access == Some(true) { 42. } else { 0. };
         let room = (w - 146. - dj - (w + mid) * 0.5 - 8.).min(134.);
         let loud = room >= 90.;
+        // The way into the next room only where the slider is not cut for it.
+        let away = if (w - 146. - dj - (w + mid) * 0.5 - 8.) >= 126. && self.can_go_away() { 32. } else { 0. };
+        let room = (w - 146. - dj - (w + mid) * 0.5 - 8. - away).min(134.);
+        self.v.away.shown = away > 0.;
         let mut x = w - 44.;
         self.more_button(ui, sub(a, x, 23., 34., 34.), loud);
         if loud {
             x -= room;
-            self.volume(ui, sub(a, x, 23., room - 6., 34.))
+            self.volume(ui, sub(a, x, 23., room - 6., 34.));
+            self.away_words(ui, sub(a, x + 34., 57., room - 40., 14.));
+            if away > 0. {
+                x -= away;
+                self.away_button(ui, sub(a, x, 23., 34., 34.))
+            }
         }
         for (i, label, pane) in [(Icon::Connect, "Devices", Pane::Connect), (Icon::MusicQueue, "Queue", Pane::Queue), (Icon::Lyrics, "Lyrics", Pane::Lyrics)] {
             x -= 34.;
