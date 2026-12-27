@@ -575,7 +575,7 @@ mod tests {
         use Part::*;
         assert_eq!(steps.iter().map(|s| s.part).collect::<Vec<_>>(), [Source, Key, Voice, Speed, Rate, Level, Transition, Equalizer, Effect, Distance, Crossfeed, Balance, Headphones, Volume, Limiter, Output]);
         let value = |part| steps.iter().find(|s| s.part == part).unwrap().value.as_str();
-        assert_eq!((value(Source), value(Rate), value(Level), value(Volume)), ("FLAC, 16-bit, 44.1 kHz", "44.1 kHz to 48 kHz", "−6 dB", "50%"));
+        assert_eq!((value(Source), value(Rate), value(Level), value(Volume)), ("FLAC, 16-bit, 44.1 kHz", "44.1 kHz → 48 kHz", "−6 dB", "50%"));
         assert_eq!((value(Output), value(Equalizer), value(Limiter)), ("48 kHz, 24-bit", "Flat, −3 dB", "−1.5 dB"));
         let said = verdict(light.unwrap(), &steps);
         assert!(said.contains("Key, Voice, Speed, Sample rate") && !said.contains("Limiter") && said.ends_with("Volume.") && !said.contains("Speakers"), "{said}");

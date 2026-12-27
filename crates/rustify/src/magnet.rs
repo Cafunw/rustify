@@ -202,10 +202,10 @@ mod tests {
         assert_eq!(pull(&[of(&a, &near), of(&near, &far)]), 0.);
         assert_eq!(pull(&[None, None]), 0.);
         let text = |a: &Tempo, b: &Tempo| says(a, b, fit(a, b));
-        assert_eq!(text(&a, &near), "124 to 126 BPM, keys fit");
+        assert_eq!(text(&a, &near), "124 → 126 BPM, keys fit");
         assert_eq!(text(&a, &same), "124 BPM, same key");
-        assert_eq!(text(&a, &off), "124 to 125 BPM, keys clash");
-        assert_eq!(text(&a, &far), "124 to 98 BPM, tempos clash");
+        assert_eq!(text(&a, &off), "124 → 125 BPM, keys clash");
+        assert_eq!(text(&a, &far), "124 → 98 BPM, tempos clash");
         assert_eq!(text(&a, &t(124., "")), "124 BPM")
     }
 }
