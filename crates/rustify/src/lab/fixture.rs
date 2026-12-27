@@ -62,6 +62,19 @@ const LYRICS: &[&str] = &[
     "", "So leave the gate, I know the way", "I've walked it every night this year",
 ];
 
+/// The same in Spanish.
+const MEANING: &[&str] = &[
+    "Suena la tetera, brillan las ventanas", "Dejo atrás la luz del pasillo", "El camino es estrecho, la hora es tardía",
+    "Al río no le importa la espera", "", "Hay un largo camino hasta el agua", "Un largo camino hasta ti",
+    "Cuento los pasos, pierdo la cuenta", "Y vuelvo a empezar desde dos", "", "Tu abrigo aún cuelga tras la puerta",
+    "La sal ha dibujado un mapa en el suelo", "Lo doblo y me lo llevo conmigo", "Por si la marea se ha equivocado", "",
+    "Hay un largo camino hasta el agua", "Un largo camino hasta ti", "Y cada farol a lo largo del puerto", "Arde a media luz",
+    "", "Así que deja la verja, conozco el camino", "Lo he andado cada noche este año",
+];
+pub fn meaning(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|l| LYRICS.iter().position(|w| w == l).map_or(String::new(), |n| MEANING[n].into())).collect()
+}
+
 fn dir() -> Option<PathBuf> {
     std::env::var_os("RUSTIFY_FIXTURE").map(PathBuf::from)
 }

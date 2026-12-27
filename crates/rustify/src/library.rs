@@ -2458,6 +2458,7 @@ impl Desk {
             self.extra.lyric_latin ^= true;
             self.save()
         }
+        self.translation_settings(ui);
         if let Some(b) = self.setting(ui, tr("Timing adjustment")) {
             if icon(
                 ui,

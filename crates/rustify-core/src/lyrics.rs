@@ -10,6 +10,7 @@ use quick_xml::{Reader, XmlVersion};
 use rustify_proto::endpoints::SPCLIENT_BASE;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// LRCLIB asks clients to say who they are.
@@ -93,6 +94,17 @@ pub struct Lyrics {
     pub provider_display_name: Option<String>,
     pub language: Option<String>,
     pub is_rtl: bool,
+    /// What Spotify sent along with them.
+    pub translations: Vec<Translation>,
+}
+
+/// The lines of a song in another language.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Translation {
+    pub language: String,
+    /// One for each line of the song. It is empty where there is nothing to say.
+    pub lines: Vec<String>,
 }
 
 fn xml_name(name: &[u8]) -> &[u8] {
@@ -232,6 +244,7 @@ pub fn parse_lyrics(v: &Value) -> Option<Lyrics> {
     }
     Some(Lyrics {
         sync_type,
+        translations: parse_translations(l, &lines),
         lines,
         provider: l.get("provider").and_then(|x| x.as_str()).map(String::from),
         provider_display_name: l
@@ -244,6 +257,38 @@ pub fn parse_lyrics(v: &Value) -> Option<Lyrics> {
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
     })
+}
+
+/// Nobody has written down what is in here. One entry for each language is what its name says; whatever does
+/// not go with the lines one by one is left out.
+fn parse_translations(lyrics: &Value, lines: &[LyricLine]) -> Vec<Translation> {
+    let read = |v: &Value| {
+        let language = v["language"].as_str().filter(|l| !l.is_empty())?;
+        let words = |l: &Value| l.as_str().or_else(|| l["words"].as_str()).map(|w| w.trim().to_owned());
+        let all: Vec<String> = v["lines"].as_array()?.iter().map(words).collect::<Option<_>>()?;
+        let fits = all.len() == lines.len() && all.iter().any(|l| !l.is_empty());
+        let same = |(there, here): (&String, &LyricLine)| if *there == here.words.trim() { String::new() } else { there.clone() };
+        fits.then(|| Translation { language: language.to_owned(), lines: all.iter().zip(lines).map(same).collect() })
+    };
+    lyrics["alternatives"].as_array().into_iter().flatten().filter_map(read).collect()
+}
+
+/// Gives `best` the translations of `other`, which has the same words with other times. Lines go by what they
+/// say. Without most of them it is not the same text.
+fn hand_over(best: &mut Lyrics, other: &Lyrics) {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let sung = best.lines.iter().filter(|l| !plain(&l.words).is_empty()).count();
+    for t in &other.translations {
+        let known: HashMap<String, &String> = other.lines.iter().zip(&t.lines).map(|(l, t)| (plain(&l.words), t)).filter(|(l, _)| !l.is_empty()).collect();
+        let found: Vec<Option<&&String>> = best.lines.iter().map(|l| known.get(&plain(&l.words))).collect();
+        if sung > 0 && found.iter().flatten().count() * 4 >= sung * 3 {
+            let lines = found.into_iter().map(|t| t.map_or_else(String::new, |t| t.to_string())).collect();
+            best.translations.push(Translation { language: t.language.clone(), lines })
+        }
+    }
+    if best.language.is_none() {
+        best.language = other.language.clone()
+    }
 }
 
 fn parse_lrc_timestamp(s: &str) -> Option<u64> {
@@ -536,7 +581,8 @@ pub async fn load_lyrics(api: &ApiClient, track_uri: &str) -> Result<Lyrics, Spo
         None => tokio::time::timeout(LRCLIB_WAIT[spotify.is_err() as usize], lrclib).await.ok().flatten(),
     };
     let (mut best, records) = match (spotify, lrclib) {
-        (Ok(a), Some((b, mut records))) if precision(&b) > precision(&a) => {
+        (Ok(a), Some((mut b, mut records))) if precision(&b) > precision(&a) => {
+            hand_over(&mut b, &a);
             records.push(a);
             (b, records)
         }
@@ -749,6 +795,27 @@ mod tests {
         let l = parse_lrclib(&json!({"hasWordSync": false, "lyricsfile": file})).unwrap();
         assert_eq!(l.lines.len(), 2);
         assert_eq!((l.lines[0].start_ms, l.lines[0].end_ms, l.lines[1].start_ms, l.lines[1].end_ms), (1000, Some(3000), 4000, None));
+    }
+
+    #[test]
+    fn translations_come_with_the_lyrics_and_go_over_to_better_timed_ones() {
+        let lines = json!([{"startTimeMs": "1000", "words": "Hello, you"}, {"startTimeMs": "2000", "words": "♪"}, {"startTimeMs": "3000", "words": "La la"}]);
+        let with = |alternatives: Value| parse_lyrics(&json!({"lyrics": {"syncType": "LINE_SYNCED", "language": "en", "lines": lines, "alternatives": alternatives}})).unwrap();
+        let l = with(json!([{"language": "es", "lines": ["Hola, tú", "♪", "La la"], "isRtlLanguage": false}, {"language": "tr", "lines": [{"words": "Merhaba"}, {"words": ""}, {"words": "La la"}]}]));
+        let es = Translation { language: "es".into(), lines: vec!["Hola, tú".into(), String::new(), String::new()] };
+        assert_eq!((l.translations.len(), &l.translations[0], l.translations[1].lines[0].as_str()), (2, &es, "Merhaba"));
+        // Whatever else it may be, the lyrics are still there.
+        for odd in [json!(null), json!([]), json!({}), json!(["es"]), json!([{"language": "es"}]), json!([{"language": "es", "lines": ["One"]}]), json!([{"language": "", "lines": ["a", "b", "c"]}]), json!([{"language": "es", "lines": [1, 2, 3]}]), json!([{"language": "es", "lines": ["", "", ""]}])] {
+            let l = with(odd.clone());
+            assert!(l.translations.is_empty() && l.lines.len() == 3, "{odd}");
+        }
+        let mut best = parse_lrc(true, "[00:01.10]Hello you\n[00:01.90]\n[00:03.00]La la\n[00:04.00]hello, YOU".as_bytes()).unwrap();
+        hand_over(&mut best, &l);
+        assert_eq!(best.translations[0].lines, ["Hola, tú", "", "", "Hola, tú"]);
+        assert_eq!(best.language.as_deref(), Some("en"));
+        let mut other = parse_lrc(true, "[00:01.10]Something else\n[00:03.00]La la".as_bytes()).unwrap();
+        hand_over(&mut other, &l);
+        assert!(other.translations.is_empty(), "another song, or another text");
     }
 
     #[test]

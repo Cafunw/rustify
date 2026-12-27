@@ -91,6 +91,7 @@ mod stats;
 mod tables;
 mod themes;
 mod toolbar;
+mod translate;
 mod transpose;
 mod tray;
 mod ui_kit;
