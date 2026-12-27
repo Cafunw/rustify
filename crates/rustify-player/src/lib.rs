@@ -6,6 +6,7 @@ mod ab_repeat;
 mod fresh;
 mod level;
 mod loader;
+mod longer;
 mod on_beat;
 mod outputs;
 mod past;
@@ -16,6 +17,8 @@ mod taste;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use fresh::{Freshness, Heard};
+pub use longer::{FoundPlaces, Length, Longer};
+pub use rustify_audio::{Leap, Places, LONGEST_MS};
 pub use on_beat::{Joining, LONGEST_WAIT};
 pub use outputs::Gone;
 pub use past::{Jump, Past};
@@ -149,6 +152,8 @@ pub struct PlayerState {
     pub ab_repeat: AbRepeat,
     /// The current output supports the existing seek path.
     pub ab_repeat_available: bool,
+    /// The song that plays is made longer or shorter than it is.
+    pub longer: Option<Longer>,
     pub duration_ms: u64,
     pub volume: f32,
     /// The volume of every output that was in use, by its id.
@@ -221,6 +226,7 @@ impl Default for PlayerState {
             playback_generation: 0,
             ab_repeat: AbRepeat::Off,
             ab_repeat_available: false,
+            longer: None,
             duration_ms: 0,
             pace: 1.,
             volume: 0.8,
@@ -312,6 +318,12 @@ pub enum PlayerCommand {
     Previous,
     SeekMs(u64),
     SetAbRepeat { generation: u64, action: AbRepeatAction },
+    /// Looks for the places of a song that sound alike. `beats` are its beats, if they are known.
+    FindPlaces { uri: String, beats: Vec<(u32, bool)>, found: FoundPlaces },
+    /// Makes the song that plays longer or shorter with the places that were found, or gives it back its length.
+    SetLength { generation: u64, places: Arc<Places>, length: Option<Length>, without: Vec<Leap> },
+    /// Goes to a little before that jump, and takes it.
+    HearLeap { generation: u64, leap: Leap },
     SetVolume(f32),
     /// The volumes of the last session. Sent after `SetVolume`, which counts for the next output otherwise.
     SetVolumes(HashMap<String, f32>),
@@ -1356,6 +1368,7 @@ struct Engine {
     on_beat: on_beat::OnBeat,
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
+    lengthening: longer::Lengthening,
     preview: Option<preview::Preview>,
     clip: Option<preview::Clip>,
     taste: taste::Taste,
@@ -1408,6 +1421,7 @@ impl Engine {
             on_beat: Default::default(),
             coming: None,
             bypassed_from: None,
+            lengthening: Default::default(),
             preview: None,
             clip: None,
             taste: Default::default(),
@@ -1818,7 +1832,7 @@ impl Engine {
             return;
         }
         let wanted = self.state.now_playing.as_ref()
-            .filter(|_| self.state.ab_repeat == AbRepeat::Off)
+            .filter(|_| self.state.ab_repeat == AbRepeat::Off && !self.has_leaps_ahead())
             .and_then(|current| self.queue.next_blend(current))
             // At `leave_ms` itself the output is just about to begin.
             .filter(|(_, blend)| pos <= blend.leave_ms && blend.leave_ms - pos <= BLEND_FETCH_MS);
@@ -1938,6 +1952,7 @@ impl Engine {
             let full = if track.duration_ms == 0 { player.total_ms() } else { track.duration_ms };
             self.state.duration_ms = self.display_duration(&track, full);
             self.state.ab_repeat.clear();
+            self.end_length();
             self.state.ab_repeat_available = self.state.ab_output_available(self.state.duration_ms);
             self.state.format_label = format_label;
             self.state.stream_format = Some(format);
@@ -2203,8 +2218,11 @@ impl Engine {
             let _ = player.seek_ms(target);
             self.state.position_ms = target;
         }
-        self.publish();
         self.player = Some(player);
+        if self.state.longer.is_some() {
+            self.plan_length(None)
+        }
+        self.publish();
         self.run_active(duration_ms);
         self.end_blend();
     }
@@ -2216,6 +2234,10 @@ impl Engine {
         self.state.ab_repeat.clear();
         self.dj_levels.clear();
         self.state.dj_level = 0.;
+        // Another output or quality goes on with the same song where it was.
+        if self.pending_seek.is_none() || self.state.longer.as_ref().is_some_and(|l| l.uri != track.uri) {
+            self.end_length()
+        }
         self.state.now_playing = Some(track.clone());
         self.state.audio_loading = true;
         self.state.playing = false;
@@ -2601,6 +2623,9 @@ impl Engine {
                     self.publish();
                 }
             }
+            PlayerCommand::FindPlaces { uri, beats, found } => self.find_places(uri, beats, found),
+            PlayerCommand::SetLength { generation, places, length, without } => self.set_length(generation, places, length, without),
+            PlayerCommand::HearLeap { generation, leap } => self.hear_leap(generation, leap),
             PlayerCommand::WholeQueue(reply) => {
                 let now = self.state.now_playing.iter().chain(self.queue.to_come());
                 _ = reply.send(now.filter(|t| t.narration.is_none()).cloned().collect())
@@ -2618,6 +2643,7 @@ impl Engine {
                 self.stop_requested = true;
                 self.state.ab_repeat_available = false;
                 self.state.ab_repeat.clear();
+                self.end_length();
                 self.state.playing = false;
                 self.state.paused = false;
                 self.state.audio_loading = false;
@@ -2679,6 +2705,7 @@ impl Engine {
                 });
                 self.state.ab_repeat_available = false;
                 self.state.ab_repeat.clear();
+                self.end_length();
                 self.refresh_duration();
                 self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
                 self.pending_seek = (position_ms > 0).then_some(position_ms);
@@ -2754,6 +2781,10 @@ impl Engine {
                             if let Some(player) = self.player.as_ref() {
                                 let position = player.position_ms();
                                 if self.state.ab_repeat.apply(action, position, duration_ms) {
+                                    if self.state.longer.is_some() {
+                                        player.set_leaps(&[]);
+                                        self.state.longer = None
+                                    }
                                     // Apply B immediately, even while paused. Don't toggle playback.
                                     if let Some((start, _)) = self.state.ab_repeat.bounds() {
                                         if player.seek_ms(start).is_ok() {
@@ -2790,6 +2821,7 @@ impl Engine {
                             }
                         }
                         self.state.position_ms = target;
+                        self.length_after_seek(false);
                         self.publish();
                     }
                     PlayerCommand::Stop => {
@@ -2806,6 +2838,7 @@ impl Engine {
                         self.state.sample_rate = 0;
                         self.state.ab_repeat_available = false;
                         self.state.ab_repeat.clear();
+                        self.end_length();
                         self.publish();
                         self.fade_player();
                         self.release_load(None);
@@ -2853,6 +2886,7 @@ impl Engine {
                                 let _ = player.seek_ms(0);
                             }
                             self.state.position_ms = 0;
+                            self.length_after_seek(true);
                             self.publish();
                         } else if let Some(t) = self.queue.previous_track() {
                             self.sync_queue_state();
@@ -2867,6 +2901,7 @@ impl Engine {
                                 let _ = player.seek_ms(0);
                             }
                             self.state.position_ms = 0;
+                            self.length_after_seek(true);
                             self.publish();
                         }
                     }
@@ -2908,6 +2943,7 @@ impl Engine {
                 warmed = false;
                 pos = self.state.position_ms;
             }
+            self.follow_leaps();
             self.prepare_blend(pos);
             if self.pending.is_some() {
                 continue;
@@ -2981,6 +3017,7 @@ impl Engine {
                     self.state.playing = true;
                     self.state.paused = false;
                     self.state.finished_serial = self.state.finished_serial.wrapping_add(1);
+                    self.length_after_seek(true);
                     self.publish();
                     std::thread::sleep(Duration::from_millis(20));
                     continue;
@@ -3847,7 +3884,7 @@ mod blends {
             std::env::set_var("SPOTIFY_ACCESS_TOKEN", "none");
             std::env::set_var("RUSTIFY_FIXTURE", &dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let files: Vec<_> = ["a", "b", "c", "d"].map(|title| {
+            let mut files: Vec<_> = ["a", "b", "c", "d"].map(|title| {
                 let path = dir.join(format!("{title}.wav"));
                 let mut wav = b"RIFF\xa4\xbb\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
                 wav.extend([8000u32, 16_000].map(u32::to_le_bytes).concat());
@@ -3859,8 +3896,9 @@ mod blends {
                     artist: String::new(), album: String::new(), duration_ms: 3000, playable: true, disk: None,
                 }
             }).into();
+            files.push(longer::tests::song(&dir));
             rustify_core::local_files::save_registry(&files).unwrap();
-            files.iter().map(|f| f.as_track()).collect()
+            files.iter().take(4).map(|f| f.as_track()).collect()
         });
         let tracks = SONGS.clone();
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();

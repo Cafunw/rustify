@@ -88,6 +88,14 @@ impl Load {
         }
     }
 
+    /// What has arrived of it, and will.
+    pub(crate) fn audio(&self) -> Option<Arc<GrowingAudio>> {
+        match &*self.progress() {
+            Progress::Ready(_, audio) => Some(audio.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_done(&self) -> bool {
         match &*self.progress() {
             Progress::Waiting => false,

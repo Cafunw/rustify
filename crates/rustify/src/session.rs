@@ -2067,6 +2067,7 @@ impl Desk {
         };
         ctx.theme.reduce_motion = self.extra.reduce;
         self.feel(ctx);
+        self.stretch_tick(ctx);
         for _ in 0..10 {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
@@ -2462,6 +2463,7 @@ impl Desk {
                 Event::Backup(news) => self.backup_news(ctx, news),
                 Event::Care(news) => self.care_news(ctx, news),
                 Event::Journey(news) => self.journey_news(ctx, news),
+                Event::Places(uri, places) => self.places_found(ctx, uri, places),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }

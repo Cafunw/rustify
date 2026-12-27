@@ -157,6 +157,9 @@ impl Desk {
             self.mix_keys(ctx);
             return;
         }
+        if self.let_go_of_end(ctx) {
+            return;
+        }
         if ctx.input.take_key(Key::Escape) {
             self.escape(ctx);
             return;

@@ -247,6 +247,9 @@ impl Desk {
         if !ctx.input.keys.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(30))
         }
+        if self.let_go_of_end(ctx) {
+            return;
+        }
         if !ctx.input.take_key(Key::Escape) {
             return self.player_shortcuts(ctx);
         }

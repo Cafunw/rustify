@@ -95,6 +95,8 @@ pub enum Event {
     Backup(backup::News),
     Care(care::News),
     Journey(journey::News),
+    /// Which places of a song sound alike, if somebody could look through it.
+    Places(String, Option<Arc<rustify_player::Places>>),
 }
 #[derive(Clone)]
 pub struct Jobs {

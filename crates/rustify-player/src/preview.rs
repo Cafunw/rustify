@@ -125,6 +125,7 @@ impl Engine {
                 }
             }
             PlayerCommand::Prefetch(_)
+            | PlayerCommand::FindPlaces { .. }
             | PlayerCommand::GoOnFrom(_)
             | PlayerCommand::Watch(_)
             | PlayerCommand::SetGrids(_)

@@ -82,6 +82,8 @@ impl Engine {
         }
         self.state.position_ms = g.from_ms;
         self.state.again = Some(Again { from_ms: g.from_ms, until_ms: at });
+        // The output has forgotten where it was to jump.
+        self.length_after_seek(false);
         self.publish()
     }
     pub(super) fn rests_for(&self, time: Duration) -> bool {

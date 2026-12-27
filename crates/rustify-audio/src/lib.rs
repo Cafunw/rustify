@@ -1,5 +1,6 @@
 //! Ogg Vorbis decoding and audio playback for the Rust Spotify engine.
 
+mod alike;
 mod bands;
 pub mod chain;
 mod compare;
@@ -8,6 +9,7 @@ pub mod eq;
 mod exclusive;
 pub mod flac;
 pub mod growing;
+mod leap;
 pub mod local;
 pub mod loudness;
 mod mix;
@@ -27,6 +29,7 @@ mod voice;
 pub mod text;
 #[cfg(windows)]
 mod wasapi;
+pub use alike::{Leap, Places, LONGEST_MS};
 pub use bands::{Bands, BANDS};
 pub use compare::Listen;
 pub use correct::{Correction, Filter, Shape, Unusable};

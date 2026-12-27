@@ -402,14 +402,10 @@ impl Desk {
             Weight::Medium,
             MUTED,
         );
-        center(
-            ui,
-            sub(a, a.width() - pad, 0., pad, 32.),
-            &format_ms(duration),
-            12.,
-            Weight::Medium,
-            MUTED,
-        )
+        let line = Rect::from_center_size(b.center(), vec2(b.width(), 4.));
+        let seen = self.stretch_bar(ui, line);
+        let whole = self.length_label();
+        center(ui, sub(a, a.width() - pad, 0., pad, 32.), &whole, stretch::label_size(&whole, 12.), Weight::Medium, MUTED.fade(seen))
     }
     pub fn remote_volume_locked(&self) -> bool {
         self.remote_target().is_some_and(|id| {
@@ -976,7 +972,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual) = (false, false, false, false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length) = (false, false, false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
@@ -1017,6 +1013,9 @@ impl Desk {
                 let shown = if shift == 0 { String::new() } else { transpose::signed(shift) };
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
                     (close, key) = (true, true)
+                }
+                if self.can_stretch() && ui.add(MenuItem::new(tr("Song length")).icon(Icon::Journey).shortcut(&self.length_label())).clicked() {
+                    (close, length) = (true, true)
                 }
                 if ui.add(MenuItem::new(tr("Sing along")).icon(Icon::Mic).checked(self.sings()).shortcut(&sing)).clicked() {
                     self.toggle_voice()
@@ -1079,6 +1078,9 @@ impl Desk {
         if song {
             self.song_menu(ctx);
             self.v.menu_anchor = Some(self.v.more)
+        }
+        if length {
+            self.popup_from(ctx, Menu::Length, Some(self.v.more))
         }
         if signal {
             self.open_signal(ctx)

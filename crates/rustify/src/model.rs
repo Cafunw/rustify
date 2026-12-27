@@ -1239,6 +1239,7 @@ pub struct View {
     pub feel: beat::Feel,
     pub visual: visual::Visual,
     pub journey: journey::Journey,
+    pub stretch: stretch::Stretch,
     pub fresh: fresh::Record,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,

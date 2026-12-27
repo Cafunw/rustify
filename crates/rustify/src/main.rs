@@ -52,6 +52,7 @@ mod sheet;
 mod signal;
 mod sing;
 mod stage;
+mod stretch;
 mod sung;
 mod verse;
 use rust_glass::winit::window::{Fullscreen, Window};
