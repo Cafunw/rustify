@@ -114,9 +114,9 @@ pub struct State {
     pub find: String,
     find_on: Option<Route>,
     /// The field for that was asked for where only its symbol has room.
-    find_asked: bool,
+    pub find_asked: bool,
     /// The field gets the keyboard in this frame.
-    find_focus: bool,
+    pub find_focus: bool,
     /// How much of what the page says about itself is in its head, and not below that.
     about_up: f32,
     /// The button for sharing has no room at the top of the page, so the menu next to it has it.
@@ -165,8 +165,18 @@ struct SideEntry {
     route: Route,
     /// The entry of the library that its menu is about, and the list with it.
     item: Option<(Rc<Vec<LibraryItem>>, usize)>,
+    /// In how many folders it is that are open.
+    deep: u8,
 }
 impl SideEntry {
+    /// The entry `n` of these of the library, while the page `here` is open.
+    fn list(all: &Rc<Vec<LibraryItem>>, n: usize, here: &Route, deep: u8) -> Option<Self> {
+        let i = &all[n];
+        let route = library::item_route(i)?;
+        let icon = if i.kind == LibraryKind::Folder { Icon::Folder } else { Icon::NoteList };
+        let on = route.uri() == here.uri();
+        Some(SideEntry { key: i.uri.clone(), icon, face: None, label: item_title(&i.uri, &i.name).into(), list: Some(route.uri().to_string()), on, route, item: Some((all.clone(), n)), deep })
+    }
     fn menu(&self) -> Option<Menu> {
         self.item.as_ref().map(|(all, n)| Menu::library_item(&all[*n]))
     }
@@ -920,10 +930,11 @@ impl Desk {
         // A click on nothing takes the mark off the song that was picked. One that only closes a menu
         // does not.
         let closes = self.v.menu.is_some() || self.v.search_history_open || self.v.suggest_open || [Self::sort_id(), Self::more_id(), Self::key_menu_id()].iter().any(|id| ctx.popup_open(*id));
-        if ctx.input.pressed && !ctx.any_active() && !closes && !covered && ctx.input.pointer.is_some_and(|p| main.contains(p) && !self.v.floating.iter().any(|r| r.contains(p))) {
+        if ctx.input.pressed && !ctx.any_active() && !closes && !covered && ctx.input.pointer.is_some_and(|p| main.contains(p) && !self.floats(p)) {
             self.v.apple.line = None
         }
         let below = BAR.1 + BAR_LIFT + 24.;
+        let room_right = room.right();
         // The sheet would lie on the times of songs, so their pages get narrower with it, as in Music.
         // Shelves stay as they are below it, and grids move their covers to other lines, see `grid_cells`.
         // The sidebar above may just have opened another page than `content`. That one is drawn below, and
@@ -944,6 +955,7 @@ impl Desk {
         self.v.page_targets = self.v.right_targets.len();
         if !covered {
             self.tools_apple(ctx, main, free, 1.);
+            self.picked_bar(ctx, Rect { max: vec2(room_right, bar.top()), ..main }, seen);
             // The covers that scroll below it are bright at times, and its text is white.
             let glass = Material { dark_range: (0.07, 0.3), ..ctx.theme.thick };
             Panel::new("player", bar).padding(0.).corner(Corner::Capsule).material(glass).presence(1.).show(ctx, |ui| self.bar_apple(ui, bar));
@@ -1248,19 +1260,23 @@ impl Desk {
     /// for.
     #[allow(clippy::too_many_arguments)]
     fn side_line(&mut self, ui: &mut Ui, key: impl Hash, i: Icon, face: Option<&ImageSet>, label: &str, on: bool, list: Option<&str>, item: Option<&LibraryItem>) -> (Response, Rect) {
-        let a = row(ui, LINE);
+        let off = std::mem::take(&mut self.v.side_off);
+        let mut a = row(ui, LINE).translate(vec2(0., off.y));
+        a.min.x += off.x;
         let b = a.shrink2(vec2(10., 0.));
         // Only the page that is open has a mark, as in Music. The pointer leaves none.
         let (r, _) = hit(ui, key, b, label);
         let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
         ui.painter().fill(b, 8., Color::white(0.13 * t));
         // While it takes a song it is filled like a line that is picked, and white as well.
-        let takes = item.is_some_and(|i| self.song_target(ui, b, 8., i));
-        let negative = if takes { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
         let at = vec2(a.left() + 38., a.center().y);
+        let spot = Rect::from_center_size(at, Vec2::splat(22.));
+        let takes = item.is_some_and(|i| self.song_target(ui, b, 8., i, spot));
+        let negative = if takes { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
+        let spot = item.map_or(spot, |i| self.gulped(&i.uri, spot));
         match face {
-            Some(art) => self.cover(ui, Rect::from_center_size(at, Vec2::splat(22.)), art, true, i),
-            None => ui.painter().icon(at, side_icon(i), i, if takes { Color::WHITE } else { accent_color() }),
+            Some(art) => self.cover(ui, spot, art, true, i),
+            None => ui.painter().icon(at, side_icon(i) * spot.width() / 22., i, if takes { Color::WHITE } else { accent_color() }),
         }
         // A song that plays on its own comes from no list, and neither do the entries that are pages.
         let plays = list.is_some_and(|l| !l.is_empty() && self.audio.is_context_active(l));
@@ -1343,7 +1359,7 @@ impl Desk {
             let foot = a.bottom() - 58.;
             let list = Rect { min: vec2(a.left(), TOP - 1.), max: vec2(a.right(), foot) };
             ui.in_rect("places", list, |ui| {
-                ScrollArea::new().id("places").bars(false).height(list.height()).fade(0., 14.).insets(0., 10.).show(ui, |ui| {
+                ScrollArea::new().id("places").bars(false).height(list.height()).fade(0., 14.).insets(0., 10.).drag_scroll(playback::songs_held(ui.ctx)).show(ui, |ui| {
                     ui.spacing = 0.;
                     self.places_apple(ui)
                 })
@@ -1375,6 +1391,18 @@ impl Desk {
             let places: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(n, k)| (k.as_str(), n + 1)).collect();
             items.sort_by_key(|e| places.get(e.key.as_str()).copied().unwrap_or(if new_first { 0 } else { usize::MAX }))
         }
+        if group == "playlists" && self.folders_open(ui.ctx) {
+            let mut n = 0;
+            while n < items.len() {
+                let (key, deep) = (items[n].key.clone(), items[n].deep);
+                let more = self.inside(&key).filter(|_| items.iter().take(n).all(|e| e.key != key));
+                let route = self.route.clone();
+                let more = more.into_iter().flat_map(|all| (0..all.len()).filter_map(|n| SideEntry::list(&all, n, &route, deep + 1)).collect::<Vec<_>>());
+                let more: Vec<_> = more.filter(|e| items.iter().all(|o| o.key != e.key)).collect();
+                n += 1;
+                items.splice(n..n, more);
+            }
+        }
         // One that was dragged and put back is not clicked.
         let id = ui.make_id(("side-moved", group));
         let mut moved: bool = ui.ctx.get(id);
@@ -1382,17 +1410,42 @@ impl Desk {
             moved = false
         }
         let mut clicked = None;
+        let seat = |key: &str| Id::new(("side-seat", group, key));
+        let mut seats = self.v.side_seats.remove(group).unwrap_or_default();
+        seats.begin(ui.ctx, Id::new(group), glide::sign(items.iter().map(|e| &e.key)), || items.iter().map(|e| seat(&e.key)).collect());
+        let (top, layer) = (ui.next_pos().y, ui.layer);
+        // Where the entries are that those in an open folder come out between.
+        let deep: Vec<u8> = items.iter().map(|e| e.deep).collect();
+        let keys: Vec<Id> = items.iter().map(|e| seat(&e.key)).collect();
         let (changed, all) = ui.reorder_rows(("side-group", group), &mut items, |ui, e| {
             let next = ui.next_pos();
-            if !rect(next.x, next.y, SIDE, LINE).intersects(&ui.clip) {
+            // The copy in the hand is on a layer of its own.
+            let (off, shown) = if ui.layer == layer {
+                seats.seat(ui.ctx, seat(&e.key), vec2(0., next.y - top), LINE, |n| vec2(0., n as f32 * LINE))
+            } else {
+                (Vec2::ZERO, 1.)
+            };
+            if !rect(next.x, next.y + off.y, SIDE, LINE).intersects(&ui.clip) {
                 row(ui, LINE);
                 return;
             }
+            ui.opacity *= shown;
+            if e.deep > 0 && ui.layer == layer {
+                ui.opacity *= self.v.folders.shown;
+                let place = |m: usize| vec2(0., m as f32 * LINE);
+                let y = |m: usize| top + place(m).y + seats.way(ui.ctx, keys[m], place(m), LINE, place).y;
+                let (above, below) = folders::between(&deep, ((next.y - top) / LINE).round() as usize);
+                let (from, to) = (above.map_or(f32::MIN, |m| y(m) + LINE), below.map_or(f32::MAX, y));
+                ui.clip.min.y = ui.clip.top().max(from);
+                ui.clip.max.y = ui.clip.bottom().min(to).max(ui.clip.top())
+            }
+            self.v.side_off = vec2(e.deep as f32 * folders::INSIDE, off.y);
             let item = e.item.as_ref().and_then(|(all, at)| all.get(*at));
             if self.side_line(ui, (group, &e.key), e.icon, e.face.as_ref(), &e.label, e.on, e.list.as_deref(), item).0.clicked() {
                 clicked = Some(e.key.clone())
             }
         });
+        self.v.side_seats.insert(group, seats);
         moved |= changed || all.iter().any(|r| r.changed);
         ui.ctx.set(id, moved);
         if changed {
@@ -1421,7 +1474,14 @@ impl Desk {
     }
     /// The plus at the end of the title `head`, which shows what is hidden in that part.
     fn side_plus(&mut self, ui: &mut Ui, group: &'static str, head: Rect, label: &str) {
-        if glyph(ui, ("plus", group), vec2(head.right() - 26., head.top() + 23.), 13., Icon::Plus, label, 0.4, false).clicked() {
+        let at = vec2(head.right() - 26., head.top() + 23.);
+        let mut size = 13.;
+        if group == "playlists" {
+            let a = Rect::from_center_size(at, Vec2::splat(24.));
+            self.plus_target(ui, a, 6.);
+            size *= self.gulped("plus", a).width() / a.width()
+        }
+        if glyph(ui, ("plus", group), at, size, Icon::Plus, label, 0.4, false).clicked() {
             self.popup(ui.ctx, Menu::Hidden(group))
         }
     }
@@ -1440,7 +1500,7 @@ impl Desk {
         let place = Place::of(&here);
         let podcasts = self.facet(PODCASTS);
         let home = matches!(here, Route::Home(_)) && Some(&here) != podcasts.as_ref();
-        let entry = |icon: Icon, label: &str, route: Route, on: bool| SideEntry { key: label.into(), icon, face: None, label: tr(label).into(), list: Some(route.uri().to_string()), on, route, item: None };
+        let entry = |icon: Icon, label: &str, route: Route, on: bool| SideEntry { key: label.into(), icon, face: None, label: tr(label).into(), list: Some(route.uri().to_string()), on, route, item: None, deep: 0 };
         let at = |icon: Icon, label: &str, p: Place| entry(icon, label, p.route(), place == Some(p));
         let mut to = None;
         // Where a group begins, for the way that the page moves when another one is opened.
@@ -1471,6 +1531,7 @@ impl Desk {
         let mut mine = vec![
             SideEntry { item: loved.map(|i| (Rc::new(vec![i]), 0)), ..entry(Icon::HeartOutline, "Liked Songs", route, on) },
             at(Icon::Clock, "Recently added", Place::Added),
+            entry(Icon::Chart, "Listening stats", Route::Stats, here == Route::Stats),
             at(Icon::Lyrics, "Artists", Place::Artists),
             at(Icon::AlbumStack, "Albums", Place::Albums),
         ];
@@ -1497,13 +1558,7 @@ impl Desk {
                 }
             }
             let all = self.shelf_for(ui.ctx, "side-lists", &[LibraryKind::Playlist, LibraryKind::Folder], "", self.extra.library_sort, None);
-            let lists = all.iter().enumerate().filter_map(|(n, i)| {
-                let route = library::item_route(i)?;
-                let icon = if i.kind == LibraryKind::Folder { Icon::Folder } else { Icon::NoteList };
-                let on = route.uri() == here.uri();
-                Some(SideEntry { key: i.uri.clone(), icon, face: None, label: item_title(&i.uri, &i.name).into(), list: Some(route.uri().to_string()), on, route, item: Some((all.clone(), n)) })
-            });
-            let lists = lists.collect();
+            let lists = (0..all.len()).filter_map(|n| SideEntry::list(&all, n, &here, 0)).collect();
             open(21, self.side_group(ui, "playlists", lists, true))
         }
         let who = self.shelf_for(ui.ctx, "side-artists", &[LibraryKind::Artist], "", self.extra.library_sort, None);
@@ -1517,7 +1572,7 @@ impl Desk {
         if artists {
             let who = who.iter().enumerate().map(|(n, i)| {
                 let route = Route::item(&i.uri);
-                SideEntry { key: i.uri.clone(), icon: Icon::User, face: Some(i.art.clone()), label: i.name.clone(), list: Some(i.uri.clone()), on: route == here, route, item: Some((who.clone(), n)) }
+                SideEntry { key: i.uri.clone(), icon: Icon::User, face: Some(i.art.clone()), label: i.name.clone(), list: Some(i.uri.clone()), on: route == here, route, item: Some((who.clone(), n)), deep: 0 }
             });
             let who = who.collect();
             open(5000, self.side_group(ui, "artists", who, true))
@@ -1549,16 +1604,7 @@ impl Desk {
         let right = (free.right() - 10.).min(chrome::buttons(ctx, self.v.whole_screen).left() - 8.);
         let held = self.pages.get(&self.route).cloned();
         let (place, page) = (Place::of(&self.route), held.as_deref());
-        let hint = match (place, page) {
-            (Some(Place::Artists), _) => tr("Find in artists"),
-            (Some(Place::Albums), _) => tr("Find in albums"),
-            (Some(Place::Playlists), _) => tr("Find in playlists"),
-            (Some(Place::Songs), _) => tr("Find in songs"),
-            (_, Some(Page::Album(_))) => tr("Find in album"),
-            (_, Some(Page::List(_))) => tr("Find in playlist"),
-            (_, Some(Page::Show(s, _))) if s.show.is_podcast => tr("Find in podcast"),
-            _ => "",
-        };
+        let hint = self.find_hint();
         let what = self.sorted_here(place, page);
         let subject = match page {
             Some(Page::Album(a)) => Some((&a.uri, &a.title, &a.art)),
@@ -1590,7 +1636,7 @@ impl Desk {
         let own = Tools { field: 0., gap: 0., share: shares, previews: previews.is_some() }.wide();
         let least = 44. * (searches as u8 + what.is_some() as u8) as f32 + if subject.is_some() { own + 8. } else { 0. };
         let room = right - least - history.right() - 52.;
-        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files);
+        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files | Route::Stats);
         // While something is to be found on the page, the search of Spotify makes room for that.
         let gives = if searches && self.v.apple.find_asked { (room - 36.).clamp(0., FIELD - 36.) } else { 0. };
         let (least, fits) = (least + gives, room - gives >= LEAST);
@@ -1753,12 +1799,15 @@ impl Desk {
     /// The songs of a page that match its field, and are liked if only those are asked for, as an order
     /// for [`Rows`].
     pub fn found_in_page(&self, ctx: &mut Context, tracks: &[Track], order: Option<&[usize]>) -> Option<Vec<usize>> {
-        let q = self.v.apple.find.trim().to_lowercase();
-        let loved = self.v.apple.loved;
-        if q.is_empty() && !loved || !css::apple() {
+        self.sieved(ctx, &self.sieve(), tracks, order)
+    }
+    /// The same for something else that is looked for.
+    pub fn sieved(&self, ctx: &mut Context, by: &find::Sieve, tracks: &[Track], order: Option<&[usize]>) -> Option<Vec<usize>> {
+        if by.lets_all() {
             return None;
         }
-        let fits = |t: &Track| [&t.title, &t.artist_names].iter().any(|s| s.to_lowercase().contains(&q)) || t.album.as_ref().is_some_and(|a| a.name.to_lowercase().contains(&q));
+        let (q, loved) = (&by.word, by.loved);
+        let fits = |t: &Track| [&t.title, &t.artist_names].iter().any(|s| s.to_lowercase().contains(q)) || t.album.as_ref().is_some_and(|a| a.name.to_lowercase().contains(q));
         let find = || {
             let mut all = order.map_or_else(|| (0..tracks.len()).collect(), <[usize]>::to_vec);
             all.retain(|i| tracks.get(*i).is_some_and(|t| q.is_empty() || fits(t)));
@@ -1959,6 +2008,7 @@ impl Desk {
     }
     fn bar_apple(&mut self, ui: &mut Ui, a: Rect) {
         let (w, mid) = (a.width(), a.center().y);
+        self.player_target(ui, a, a.height() * 0.5);
         let (loose, fits) = transport_room(w);
         self.v.apple.transport_folded = !fits;
         // Shuffle and repeat come and go with a motion, as the sheet passes that width on its way.
@@ -1975,6 +2025,11 @@ impl Desk {
             let opacity = ui.opacity;
             ui.opacity = opacity * (1. - loud * 2.);
             for (n, z, i, label, pane) in [(139., 22., Icon::Quote, "Lyrics", Pane::Lyrics), (101., 21., Icon::ListBullet, "Queue", Pane::Queue), (63., 20., Icon::Speaker, "Connect", Pane::Connect)] {
+                let mut z = z;
+                if pane == Pane::Queue {
+                    self.v.queue_button = Rect::from_center_size(at(w - n), Vec2::splat(36.));
+                    z *= self.gulped("queue", self.v.queue_button).width() / 36.
+                }
                 if glyph(ui, label, at(w - n), z, i, tr(label), 0.92, self.v.pane == pane).clicked() {
                     self.flip(pane)
                 }
@@ -2241,7 +2296,8 @@ impl Desk {
                 let a = ui.available();
                 center(ui, a, Self::nothing_in(tab), 13., Weight::Regular, Color::white(0.45));
             }
-            ScrollArea::new().id(if tab == 1 { "continue-played" } else { "continue-next" }).fade(6., 28.).show(ui, |ui| d.queue_rows_apple(ui, tab))
+            let held = playback::songs_held(ui.ctx);
+            ScrollArea::new().id(if tab == 1 { "continue-played" } else { "continue-next" }).fade(6., 28.).drag_scroll(held).show(ui, |ui| d.queue_rows_apple(ui, tab))
         })
     }
     fn nothing_in(tab: u8) -> &'static str {
@@ -3221,10 +3277,8 @@ impl Desk {
         let w = ui.available_width();
         let ts = list.tracks;
         let len = list.order.map_or(ts.len(), |o| o.len().min(ts.len()));
-        let choosing = self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri;
-        if choosing {
-            self.track_selection_bar(ui, &list)
-        }
+        self.answer_rows(ui, &list);
+        let choosing = self.choosing(&list);
         if let Some((_, song)) = self.v.apple.mark.take_if(|m| m.0 == list.uri) {
             let at = |i: &usize| ts.get(list.order.map_or(*i, |o| o[*i])).is_some_and(|t| t.uri == song);
             self.v.apple.line = (0..len).find(at).map(|i| (list.uri.to_owned(), song, i))
@@ -3373,35 +3427,49 @@ impl Desk {
         let first = if even { ((ui.clip.top() - area.top()) / h).floor().max(0.) as usize } else { 0 };
         let last = if even { (((ui.clip.bottom() - area.top()) / h).ceil().max(0.) as usize).min(n) } else { n };
         let opacity = ui.opacity;
-        for i in first..last {
+        // Only albums have discs, and nothing is moved in those.
+        let on_way = self.row_places(ui, &list, area, h, n, first..last);
+        let slot = if even { self.row_slot(ui, &list, area, h, n) } else { None };
+        let (enabled, layer) = (ui.enabled, ui.layer);
+        for way in on_way {
+            let i = way.i;
+            ui.layer = layer;
             let src = place(i);
-            let Some(t) = ts.get(src) else { continue };
+            // One that leaves is not in the list any more, and only looks as it did there.
+            let live = way.gone.is_none();
+            let Some(t) = way.gone.as_ref().or_else(|| ts.get(src)) else { continue };
+            let id = ui.make_id((if live { "row" } else { "row-gone" }, list.limit, i, &t.uri));
+            ui.enabled = enabled && live;
+            let targets = self.v.right_targets.len();
             // Each disc counts its songs from one.
             let before = discs.partition_point(|at| *at <= i);
             let number = i + 1 - discs[..before].last().copied().unwrap_or(0);
-            let b = sub(area, 0., h * i as f32 + disc_room(before), w, h);
+            let aside = if live { self.row_aside(ui, id, i, slot) } else { 0. };
+            let b = sub(area, 0., way.y + disc_room(before) + aside, w, h);
             if !even && !b.intersects(&ui.clip) {
                 continue;
             }
+            self.lifted_row(ui, id.with("lifted"), b.shrink2(vec2(0., 1.)), 6., way.lift);
             let mid = b.center().y;
-            let id = ui.make_id(("row", list.limit, i, &t.uri));
-            let source = list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
+            let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             let short = matches!(list.uri, LIKED | LIKED_SONGS_URI);
             let pressed = if short { Menu::Short(Box::new(t.clone()), None) } else { Menu::track(t.clone(), source.clone()) };
             self.v.right_targets.push((b, pressed.clone()));
             let name = if t.title.is_empty() { tr("Untitled") } else { item_title(&t.uri, &t.title) };
             let (r, _) = hit(ui, id, b, name);
-            let carried = self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
-            ui.opacity = opacity * if carried { 0.5 } else { 1. };
+            let carried = live && self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
+            ui.opacity = opacity * way.opacity() * self.row_there(ui, r.id, carried);
             let menu = matches!(&self.v.menu, Some(Menu::Song(song, _) | Menu::Short(song, _)) if song.uri == t.uri);
-            let inside = ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu;
+            let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, b)) || menu);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);
             let on = self.current(&t.uri);
-            let pickable = offline::can_download(t);
+            let pickable = picking::pickable(&list, t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
+            let marked = ui.ctx.animate_bool(id.with("mark"), choosing && pickable, Tuning::SNAP).clamp(0., 1.);
+            let check = ui.ctx.animate_bool(id.with("picked"), picked, picking::mark_motion());
             // One line at a time is picked with a click, and is as blue as in the sidebar.
             let blue = !choosing && self.v.apple.line.as_ref().is_some_and(|l| l.2 == i && l.1 == t.uri && l.0 == list.uri);
-            let face = if blue { picked_color(self.v.apple.bright) } else { Color::white(0.07 * hover).lerp(accent_color().fade(0.3), picked as u8 as f32) };
+            let face = if blue { picked_color(self.v.apple.bright) } else { Color::white(0.07 * hover).lerp(accent_color().fade(0.3), check.clamp(0., 1.)) };
             let negative = if blue { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
             let muted = if blue { Color::white(0.8) } else { MUTED };
             ui.painter().fill(b.shrink2(vec2(0., 1.)), 6., face);
@@ -3423,12 +3491,10 @@ impl Desk {
                     })
                 }
             }
-            if choosing && pickable {
-                if picked {
-                    ui.painter().icon(spot.center(), 19., Icon::CheckCircle, accent_color())
-                } else {
-                    ui.painter().stroke(Rect::from_center_size(spot.center(), Vec2::splat(18.)), Corner::Capsule, 1.6, Color::white(0.4 + 0.35 * hover))
-                }
+            picking::mark(ui, spot.center(), marked, check, hover, Color::WHITE);
+            let (whole, there) = (ui.opacity, 1. - marked);
+            ui.opacity = whole * there;
+            if there < 0.01 {
             } else if hover > 0.5 && !list.art {
                 // An album has no covers to press, so the number becomes the button.
                 let i = if on && self.audio.is_on() { Icon::Pause } else { Icon::Play };
@@ -3438,6 +3504,7 @@ impl Desk {
             } else {
                 center(ui, spot, &number.to_string(), 13., Weight::Regular, muted)
             }
+            ui.opacity = whole;
             // A second line where nothing else tells who sings.
             let below = !t.artist_names.is_empty() && (list.art || shown < 0.5 && (!record || t.artist_names != usual));
             // Where the artist has a column the sign of a download stands there alone.
@@ -3519,6 +3586,10 @@ impl Desk {
             let button = if list.art { art } else { spot };
             let on_button = ui.ctx.input.pointer.is_some_and(|p| button.contains(p));
             let twice = r.double_clicked && !on_button && !choosing;
+            if !live {
+                self.v.right_targets.truncate(targets);
+                continue;
+            }
             if twice && on && self.audio.context_uri == list.uri {
                 if !self.audio.is_on() {
                     self.toggle()
@@ -3557,7 +3628,11 @@ impl Desk {
                 }
             }
         }
-        ui.opacity = opacity
+        ui.opacity = opacity;
+        (ui.enabled, ui.layer) = (enabled, layer);
+        if even {
+            self.row_line(ui, area, slot, |i| area.top() + h * i as f32)
+        }
     }
 
     // ----- home, radio and the library -----

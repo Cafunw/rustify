@@ -4111,7 +4111,7 @@ async fn apple_side_order() {
     w.wait().await;
     assert_eq!(order(&w, &mine), mine);
     let from = spot(&w, "Albums");
-    drag(&mut w, from, -80., "library");
+    drag(&mut w, from, -112., "library");
     w.wait().await;
     let wanted = ["Liked Songs", "Albums", "Recently added", "Artists"];
     assert_eq!(order(&w, &mine), wanted);
@@ -5156,7 +5156,12 @@ async fn a_card_is_dragged_to_the_library() {
             go(&mut w, card, card + vec2(90., 40.));
             w.save(&format!("67-card-{tag}-{fold}-drag"));
             w.events(&[E::PointerUp]);
+            w.frames(5);
+            w.save(&format!("67-card-{tag}-{fold}-back"));
+            let plate = w.desk().v.landing.as_ref().expect("it goes back to its card").plate.at;
+            assert!((plate.min + vec2(28., 28.) - card).length() < 260., "{tag}: {plate:?}");
             w.wait().await;
+            assert!(w.desk().v.landing.is_none(), "{tag}: it is there");
             assert!(!has(&mut w) && w.desk().route == Route::home(), "{tag}: {:?}", w.desk().route);
             // The row stays where it was: a drag moves the card and not what it lies in.
             assert_eq!(w.find("Daily Mix 2"), Some(card), "{tag}");
@@ -5167,6 +5172,7 @@ async fn a_card_is_dragged_to_the_library() {
             w.save(&format!("67-card-{tag}-{fold}-over"));
             w.events(&[E::PointerUp]);
             w.frames(6);
+            assert!(w.desk().v.landing.is_some(), "{tag}: it goes into the library");
             w.save(&format!("67-card-{tag}-{fold}-dropped"));
             // The made-up Spotify refuses it a moment later, and it goes again.
             assert!(has(&mut w) && w.desk().route == Route::home(), "{tag}: it is in the library");
@@ -5212,7 +5218,7 @@ async fn a_song_is_dragged_to_a_playlist_and_out_of_the_window() {
         }
         w.wait().await;
     }
-    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp"), (Skin::Apple, "am")] {
+    for (skin, tag) in skins() {
         for fold in [false, true] {
             if fold && skin == Skin::Apple {
                 continue;
@@ -5224,6 +5230,7 @@ async fn a_song_is_dragged_to_a_playlist_and_out_of_the_window() {
             w.go(list("m_road")).await;
             let kitchen = list("m_kitchen");
             w.go(kitchen.clone()).await;
+            strangers(&mut w, "m_road");
             let before = songs(&mut w);
             let row = w.top(&before[1]);
             let entry = w.top("Дорога домой");
@@ -5236,8 +5243,10 @@ async fn a_song_is_dragged_to_a_playlist_and_out_of_the_window() {
             w.at(row + vec2(8., 0.));
             w.frames(2);
             w.save(&shot("lift"));
+            // Above its songs, between which it would get another place.
+            let head = vec2(60., w.page().top() + 50. - row.y);
             for n in 1..=16 {
-                w.at(row + vec2(60., 90.) * (n as f32 / 16.));
+                w.at(row + head * (n as f32 / 16.));
             }
             w.frames(30);
             assert!(w.host.ctx.cursor == rust_glass::context::Cursor::Grabbing, "{tag}: a closed hand");
@@ -5323,6 +5332,933 @@ async fn a_song_is_dragged_to_a_playlist_and_out_of_the_window() {
             w.events(&[E::PointerUp]);
             assert!(message(&mut w).is_none() && songs(&mut w) == theirs, "{tag}: not the listener's");
         }
+    }
+    css::set_skin(Skin::Glass);
+}
+/// A window with the listener's playlist, whose edits are saved. Returns its songs too.
+async fn kitchen(skin: Skin, size: (u32, u32), playing: bool) -> (Walk, Vec<String>) {
+    let mut w = if playing { Walk::playing(size).await } else { Walk::new(size).await };
+    w.app.0.set_skin(&mut w.host.ctx, skin);
+    w.desk().v.edits_are_saved = true;
+    w.go(list("m_road")).await;
+    w.go(list("m_kitchen")).await;
+    w.wait().await;
+    strangers(&mut w, "m_road");
+    let songs = titles(&mut w, "m_kitchen");
+    (w, songs)
+}
+/// Takes the songs of the kitchen out of another playlist, so that they are added to it without a question.
+fn strangers(w: &mut Walk, name: &str) {
+    let ours: HashSet<String> = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+        Some(Page::List(l)) => l.tracks.iter().map(|t| t.uri.clone()).collect(),
+        _ => panic!("no list"),
+    };
+    match w.desk().pages.get_mut(&list(name)).map(Arc::make_mut) {
+        Some(Page::List(l)) => {
+            let mut stays = l.tracks.iter().map(|t| !ours.contains(&t.uri)).collect::<Vec<_>>().into_iter();
+            l.uids.retain(|_| stays.next().unwrap_or(true));
+            l.tracks.retain(|t| !ours.contains(&t.uri))
+        }
+        _ => panic!("no list {name}"),
+    }
+}
+fn titles(w: &mut Walk, name: &str) -> Vec<String> {
+    match w.desk().pages.get(&list(name)).map(AsRef::as_ref) {
+        Some(Page::List(l)) => l.tracks.iter().map(|t| t.title.clone()).collect(),
+        _ => panic!("no list"),
+    }
+}
+/// Takes what is at `from` to `to` and keeps it there.
+fn carry(w: &mut Walk, from: Vec2, to: Vec2) {
+    w.at(from);
+    w.events(&[E::PointerDown]);
+    for n in 1..=16 {
+        w.at(from + (to - from) * (n as f32 / 16.));
+    }
+    w.frames(30);
+}
+fn let_go(w: &mut Walk) {
+    w.events(&[E::PointerUp]);
+    w.frames(40);
+}
+/// The button of the message that is shown.
+fn undo_button(w: &Walk) -> Option<Vec2> {
+    w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Undo: ")).map(|n| n.rect.center())
+}
+/// The row of a song, from one edge of the table to the other.
+fn song_row(w: &Walk, title: &str) -> Rect {
+    let at = w.top(title);
+    w.host.ctx.access_nodes().iter().find(|x| x.rect.contains(at) && x.label == title && x.rect.width() > 300.).expect("a row").rect
+}
+/// All three versions, or the one that `LAB_SKIN` names, so that they can be walked at the same time.
+fn skins() -> Vec<(Skin, &'static str)> {
+    let one = std::env::var("LAB_SKIN").ok();
+    [(Skin::Glass, "glass"), (Skin::Spotify, "sp"), (Skin::Apple, "am")].into_iter().filter(|s| one.as_deref().is_none_or(|o| o == s.1)).collect()
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn edits_are_taken_back() {
+    for (skin, tag) in skins() {
+        let (mut w, before) = kitchen(skin, NORMAL, false).await;
+        let undo = |w: &mut Walk| {
+            w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() }), E::Key(Key::Char('z')), E::Modifiers(Modifiers::default())]);
+            w.frames(4)
+        };
+        // Nothing to take back.
+        undo(&mut w);
+        assert!(w.desk().pending.is_none() && titles(&mut w, "m_kitchen") == before, "{tag}");
+
+        // Added with the mouse, and taken back with the button of the message.
+        let road = titles(&mut w, "m_road");
+        let (row, entry) = (w.top(&before[1]), w.top("Дорога домой"));
+        carry(&mut w, row, entry);
+        let_go(&mut w);
+        assert_eq!(titles(&mut w, "m_road").len(), road.len() + 1, "{tag}: added");
+        let button = undo_button(&w).expect("a button");
+        w.save(&format!("70-undo-{tag}-message"));
+        // It waits for the pointer that is on it.
+        w.at(button);
+        w.frames(60 * 8);
+        w.save(&format!("70-undo-{tag}-over"));
+        assert_eq!(undo_button(&w).map(|p| (p - button).length() < 1.), Some(true), "{tag}: still there");
+        w.press(button);
+        w.frames(4);
+        assert_eq!(titles(&mut w, "m_road"), road, "{tag}: taken back");
+        assert!(undo_button(&w).is_none(), "{tag}: what takes back has no such button");
+        w.at(vec2(700., 500.));
+        w.frames(60 * 4);
+
+        // Several edits are taken back from the last one on, also when the messages are gone.
+        let after = |w: &mut Walk| titles(w, "m_kitchen");
+        for n in [0, 2] {
+            let row = w.top(&before[n]);
+            carry(&mut w, row, vec2(-60., 300.));
+            let_go(&mut w);
+        }
+        let mut left = before.clone();
+        left.remove(2);
+        let one = [&before[1..2], &before[2..]].concat();
+        left.remove(0);
+        assert_eq!(after(&mut w), left, "{tag}: both are gone");
+        w.frames(60 * 8);
+        assert!(undo_button(&w).is_none(), "{tag}: the message goes by itself");
+        undo(&mut w);
+        assert_eq!(after(&mut w), one, "{tag}: the last one is back");
+        undo(&mut w);
+        assert_eq!(after(&mut w), before, "{tag}: and the first");
+        undo(&mut w);
+        assert_eq!(after(&mut w), before, "{tag}: no more");
+
+        // While one is being saved, it is taken back right after that.
+        w.desk().v.edits_are_saved = false;
+        let (row, id) = (w.top(&before[0]), list("m_kitchen"));
+        carry(&mut w, row, vec2(-60., 300.));
+        w.events(&[E::PointerUp]);
+        assert!(w.desk().pending.is_some(), "{tag}");
+        let pending = w.desk().pending.take();
+        w.wait().await;
+        w.desk().pending = pending;
+        w.desk().v.edits_are_saved = true;
+        undo(&mut w);
+        assert!(w.desk().v.undo_waits.is_some(), "{tag}: it waits");
+        w.desk().jobs.send(Event::Changed(Ok(None)));
+        w.frames(6);
+        assert!(w.desk().v.undo_waits.is_none() && w.desk().route == id, "{tag}");
+        assert_eq!(after(&mut w), before, "{tag}: taken back after it was saved");
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_change_their_places() {
+    for (skin, tag) in skins() {
+        let (mut w, before) = kitchen(skin, NORMAL, false).await;
+        let after = |w: &mut Walk| titles(w, "m_kitchen");
+        // Away from the ends of the page, where it would scroll.
+        w.scroll_to(&before[0], 200.).await;
+        let (first, fourth) = (song_row(&w, &before[0]), song_row(&w, &before[3]));
+        let from = w.top(&before[0]);
+        // To the lower half of the fourth, so below it.
+        let to = vec2(from.x + 260., fourth.center().y + 10.);
+        carry(&mut w, from, to);
+        w.save(&format!("71-move-{tag}-held"));
+        let_go(&mut w);
+        let mut moved = before.clone();
+        let song = moved.remove(0);
+        moved.insert(3, song.clone());
+        assert_eq!(after(&mut w), moved, "{tag}: below the fourth");
+        w.save(&format!("71-move-{tag}-there"));
+        w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() }), E::Key(Key::Char('z')), E::Modifiers(Modifiers::default())]);
+        w.frames(40);
+        assert_eq!(after(&mut w), before, "{tag}: taken back");
+
+        // To the top from further down, and where it is already nothing happens.
+        let from = w.top(&before[3]);
+        carry(&mut w, from, vec2(from.x + 200., first.top() + 4.));
+        let_go(&mut w);
+        assert_eq!(after(&mut w)[0], before[3], "{tag}: first");
+        w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() }), E::Key(Key::Char('z')), E::Modifiers(Modifiers::default())]);
+        w.frames(40);
+        for dy in [-14., 14.] {
+            carry(&mut w, from, from + vec2(120., dy));
+            let_go(&mut w);
+            assert!(after(&mut w) == before && w.desk().audio.now_playing.is_none(), "{tag}: {dy}");
+        }
+
+        // Two that are selected go together.
+        for n in [0, 2] {
+            let row = song_row(&w, &before[n]);
+            w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() })]);
+            w.press(vec2(row.left() + 20., row.center().y));
+            w.events(&[E::Modifiers(Modifiers::default())]);
+            w.frames(20);
+        }
+        let (from, to) = (w.top(&before[0]), song_row(&w, &before[4]));
+        carry(&mut w, from, vec2(from.x + 260., to.center().y + 10.));
+        w.save(&format!("71-move-{tag}-two"));
+        let_go(&mut w);
+        let mut moved = before.clone();
+        let two = [moved.remove(2), moved.remove(0)];
+        moved.insert(3, two[0].clone());
+        moved.insert(3, two[1].clone());
+        assert_eq!(after(&mut w), moved, "{tag}: both");
+        assert!(!w.desk().v.selecting, "{tag}: no longer selected");
+        w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() }), E::Key(Key::Char('z')), E::Modifiers(Modifiers::default())]);
+        w.frames(40);
+
+        // In another order than its own there are no places.
+        w.desk().extra.playlist_sort.insert(list("m_kitchen").uri().to_owned(), PlaylistSortSetting::new(PlaylistSort::Title));
+        w.frames(60);
+        let mut rows: Vec<Rect> = w.host.ctx.access_nodes().iter().filter(|n| before.contains(&n.label) && n.rect.width() > 300.).map(|n| n.rect).collect();
+        rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        let from = vec2(w.top(&before[0]).x, rows[0].center().y);
+        carry(&mut w, from, vec2(from.x + 100., rows[3].bottom() - 8.));
+        w.save(&format!("71-move-{tag}-sorted"));
+        let_go(&mut w);
+        assert_eq!(after(&mut w), before, "{tag}: sorted by title");
+    }
+    css::set_skin(Skin::Glass);
+}
+/// Where the rows of `songs` are, those that are there.
+fn row_tops(w: &Walk, songs: &[String]) -> Vec<Option<f32>> {
+    let nodes = w.host.ctx.access_nodes();
+    songs.iter().map(|t| nodes.iter().find(|n| n.label == *t && n.rect.width() > 300. && !n.disabled).map(|n| n.rect.top())).collect()
+}
+fn control(w: &mut Walk, key: char) {
+    w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() }), E::Key(Key::Char(key)), E::Modifiers(Modifiers::default())]);
+}
+/// Looks at the rows while they go to their places: none of them may jump. Returns how many frames it took.
+fn glides(w: &mut Walk, songs: &[String], mut last: Vec<Option<f32>>, what: &str) -> usize {
+    let (mut still, mut frames) = (0, 0);
+    while still < 4 {
+        frames += 1;
+        assert!(frames < 120, "{what}: no end");
+        w.frames(1);
+        let now = row_tops(w, songs);
+        for ((a, b), song) in last.iter().zip(&now).zip(songs) {
+            if let (Some(a), Some(b)) = (a, b) {
+                assert!((a - b).abs() < 32., "{what}: {song} jumps from {a} to {b} in frame {frames}")
+            }
+        }
+        still = if now == last { still + 1 } else { 0 };
+        last = now;
+        if [2, 6, 11, 18].contains(&frames) {
+            w.save(&format!("{what}-{frames:02}"))
+        }
+    }
+    frames - 4
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn rows_go_to_their_new_places() {
+    for (skin, tag) in skins() {
+        let (mut w, before) = kitchen(skin, NORMAL, false).await;
+        w.scroll_to(&before[0], 200.).await;
+        let (first, fourth) = (song_row(&w, &before[0]), song_row(&w, &before[3]));
+        let from = w.top(&before[0]);
+        carry(&mut w, from, vec2(from.x + 260., fourth.center().y + 10.));
+        let mut rest = row_tops(&w, &before);
+        // The song itself is set down from the hand.
+        rest[0] = None;
+        w.events(&[E::PointerUp]);
+        let took = |frames: usize, what: &str| assert!((6..100).contains(&frames), "{tag}: {what} took {frames} frames");
+        took(glides(&mut w, &before, rest, &format!("74-glide-{tag}-drop")), "the drop");
+        // Taking it back is the same way the other way round, and here the song itself goes too.
+        w.at(vec2(from.x + 260., 20.));
+        w.frames(30);
+        let rest = row_tops(&w, &before);
+        control(&mut w, 'z');
+        took(glides(&mut w, &before, rest, &format!("74-glide-{tag}-undo")), "taking it back");
+        assert_eq!(titles(&mut w, "m_kitchen"), before);
+        assert!((song_row(&w, &before[0]).top() - first.top()).abs() < 1., "{tag}: where it was");
+
+        // One is taken out from its menu, and comes back.
+        let uid = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.uids[1].clone(),
+            _ => panic!(),
+        };
+        let rest = row_tops(&w, &before);
+        let uri = list("m_kitchen").uri().to_owned();
+        let app = &mut w.app.0;
+        app.change(&mut w.host.ctx, changes::Change::Remove(uri, vec![uid]));
+        took(glides(&mut w, &before, rest, &format!("74-glide-{tag}-remove")), "taking one out");
+        assert_eq!(titles(&mut w, "m_kitchen").len(), before.len() - 1);
+        let rest = row_tops(&w, &before);
+        control(&mut w, 'z');
+        took(glides(&mut w, &before, rest, &format!("74-glide-{tag}-back")), "putting it back");
+        assert_eq!(titles(&mut w, "m_kitchen"), before);
+
+        // One that fails goes back in the same way.
+        w.desk().v.edits_are_saved = false;
+        let from = w.top(&before[0]);
+        carry(&mut w, from, vec2(from.x + 260., fourth.center().y + 10.));
+        w.events(&[E::PointerUp]);
+        w.frames(60);
+        w.wait().await;
+        if w.desk().pending.is_some() {
+            let rest = row_tops(&w, &before);
+            w.desk().jobs.send(Event::Changed(Err("It failed")));
+            took(glides(&mut w, &before, rest, &format!("74-glide-{tag}-fails")), "the one that fails");
+        }
+        w.frames(60);
+        assert_eq!(titles(&mut w, "m_kitchen"), before, "{tag}: as before");
+    }
+    css::set_skin(Skin::Glass);
+}
+/// Marks the rows `n` of these songs, as with Ctrl and the mouse.
+fn choose(w: &mut Walk, songs: &[String], n: &[usize]) {
+    for n in n {
+        let row = song_row(w, &songs[*n]);
+        w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() })]);
+        w.press(vec2(row.left() + 20., row.center().y));
+        w.events(&[E::Modifiers(Modifiers::default())]);
+        w.frames(20);
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_that_is_there_already_is_asked_about() {
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("80-again-{tag}-{s}");
+        let asks = |w: &mut Walk| matches!(w.desk().v.menu, Some(menus::Menu::Again(_)));
+        let road = titles(&mut w, "m_road");
+        let new: Vec<usize> = (0..songs.len()).filter(|n| !road.contains(&songs[*n])).take(2).collect();
+        let (one, two) = (new[0], new[1]);
+        let to = w.top("Дорога домой");
+        let give = |w: &mut Walk, n: usize| {
+            let row = w.top(&songs[n]);
+            carry(w, row, to);
+            let_go(w);
+        };
+        give(&mut w, one);
+        assert_eq!(titles(&mut w, "m_road").len(), road.len() + 1, "{tag}: a new one is added at once");
+        assert!(!asks(&mut w), "{tag}");
+        give(&mut w, one);
+        assert!(asks(&mut w), "{tag}: the same one again");
+        assert_eq!(titles(&mut w, "m_road").len(), road.len() + 1, "{tag}: not yet");
+        w.save(&shot("one"));
+        assert!(w.find("Add only new ones").is_none(), "{tag}: there are none");
+        w.click("Cancel");
+        w.frames(40);
+        assert!(!asks(&mut w) && titles(&mut w, "m_road").len() == road.len() + 1, "{tag}: cancelled");
+        give(&mut w, one);
+        w.click("Add anyway");
+        w.frames(40);
+        assert!(!asks(&mut w) && titles(&mut w, "m_road").len() == road.len() + 2, "{tag}: twice now");
+
+        // Of two songs one is new.
+        choose(&mut w, &songs, &new);
+        give(&mut w, two);
+        assert!(asks(&mut w), "{tag}: one of the two");
+        w.save(&shot("two"));
+        w.click("Add only new ones");
+        w.frames(40);
+        let now = titles(&mut w, "m_road");
+        assert_eq!((now.len(), now.iter().filter(|t| **t == songs[two]).count()), (road.len() + 3, 1), "{tag}: only the new one");
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_are_chosen_with_the_keyboard() {
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, true).await;
+        let bar = |w: &mut Walk| w.desk().v.afloat[1];
+        // Nothing is chosen, so there is nothing to delete.
+        w.tap(Key::Delete);
+        w.frames(10);
+        assert_eq!(titles(&mut w, "m_kitchen"), songs, "{tag}");
+        control(&mut w, 'a');
+        for n in 1..=24 {
+            w.frames(1);
+            if [2, 5, 9, 14, 24].contains(&n) {
+                w.save(&format!("81-keys-{tag}-comes-{n:02}"))
+            }
+        }
+        assert_eq!(w.desk().v.selected_tracks.len(), songs.len(), "{tag}: all of them");
+        w.frames(40);
+        let there = bar(&mut w);
+        assert!(there.height() > 40. && there.bottom() < w.desk().v.floating[0].top() + 0.5, "{tag}: {there:?} above the player");
+        w.save(&format!("81-keys-{tag}-all"));
+        w.tap(Key::Escape);
+        w.frames(40);
+        assert!(!w.desk().v.selecting && bar(&mut w).height() < 1., "{tag}: Escape ends it");
+
+        choose(&mut w, &songs, &[1, 3]);
+        w.at(vec2(there.center().x, 120.));
+        w.frames(30);
+        w.save(&format!("81-keys-{tag}-two"));
+        let rest = row_tops(&w, &songs);
+        w.tap(Key::Delete);
+        glides(&mut w, &songs, rest, &format!("81-keys-{tag}-gone"));
+        let mut left = songs.clone();
+        left.remove(3);
+        left.remove(1);
+        assert_eq!(titles(&mut w, "m_kitchen"), left, "{tag}: both are gone");
+        assert!(!w.desk().v.selecting, "{tag}");
+        control(&mut w, 'z');
+        w.frames(60);
+        assert_eq!(titles(&mut w, "m_kitchen"), songs, "{tag}: and back");
+
+        // The same with the button of the bar.
+        choose(&mut w, &songs, &[0]);
+        w.frames(30);
+        w.click("Remove from playlist");
+        w.frames(60);
+        assert_eq!(titles(&mut w, "m_kitchen"), songs[1..], "{tag}: with the button");
+        control(&mut w, 'z');
+        w.frames(60);
+
+        // The songs of somebody else can be chosen and stay.
+        w.go(list("m_rain")).await;
+        let theirs = titles(&mut w, "m_rain");
+        control(&mut w, 'a');
+        w.frames(40);
+        assert!(w.desk().v.selecting && w.find("Remove from playlist").is_none(), "{tag}");
+        w.tap(Key::Delete);
+        w.frames(40);
+        assert_eq!(titles(&mut w, "m_rain"), theirs, "{tag}");
+        // Another page has nothing chosen.
+        w.go(Route::Home(String::new())).await;
+        assert!(bar(&mut w).height() < 1., "{tag}: the bar stays with its list");
+        // Songs that are liked are liked no longer.
+        w.go(Route::item(LIKED)).await;
+        let liked = |w: &mut Walk| match w.desk().pages.get(&Route::item(LIKED)).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>(),
+            _ => panic!("no liked songs"),
+        };
+        let before = liked(&mut w);
+        choose(&mut w, &before, &[0, 1]);
+        w.save(&format!("81-keys-{tag}-liked"));
+        w.tap(Key::Delete);
+        w.frames(60);
+        assert_eq!(liked(&mut w), before[2..], "{tag}: both");
+        control(&mut w, 'z');
+        w.frames(60);
+        assert_eq!(liked(&mut w), before, "{tag}: in their places again");
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_is_found_in_its_list() {
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, true).await;
+        let shown = |w: &Walk| row_tops(w, &songs).iter().flatten().count();
+        let all = shown(&w);
+        let word = songs[2].to_lowercase();
+        let hits = songs.iter().filter(|s| s.to_lowercase().contains(&word)).count();
+        control(&mut w, 'f');
+        for n in 1..=24 {
+            w.frames(1);
+            if [2, 5, 9, 14, 24].contains(&n) {
+                w.save(&format!("82-find-{tag}-comes-{n:02}"))
+            }
+        }
+        w.frames(30);
+        assert!(w.desk().v.editing && w.find("Find in playlist").is_some(), "{tag}: it has the keyboard");
+        let rest = row_tops(&w, &songs);
+        w.text(&word);
+        glides(&mut w, &songs, rest, &format!("82-find-{tag}-closes"));
+        assert_eq!(shown(&w), hits, "{tag}: only what was looked for");
+        // Ctrl+A belongs to the field, Escape closes it.
+        control(&mut w, 'a');
+        assert!(!w.desk().v.selecting, "{tag}");
+        let rest = row_tops(&w, &songs);
+        w.events(&[E::Key(Key::Escape)]);
+        glides(&mut w, &songs, rest, &format!("82-find-{tag}-opens"));
+        w.frames(30);
+        assert!(shown(&w) == all && w.desk().v.apple.find.is_empty() && !w.desk().v.apple.find_asked, "{tag}: all of them");
+        // From far down it goes to the beginning of the list, and back to where it was.
+        let last = &songs[songs.len() - 2];
+        w.scroll_to(last, 500.).await;
+        let there = song_row(&w, last);
+        control(&mut w, 'f');
+        w.frames(2);
+        w.text(&word);
+        w.frames(2);
+        w.save(&format!("82-find-{tag}-far-02"));
+        w.frames(60);
+        assert!(shown(&w) == hits, "{tag}: seen from far away");
+        w.save(&format!("82-find-{tag}-far-60"));
+        w.tap(Key::Escape);
+        w.frames(90);
+        assert!((song_row(&w, last).top() - there.top()).abs() < 2., "{tag}: {there:?} {:?}", song_row(&w, last));
+        // Nothing at all, and the next page begins without the word.
+        control(&mut w, 'f');
+        w.frames(2);
+        w.text("zzz");
+        w.frames(60);
+        w.save(&format!("82-find-{tag}-nothing"));
+        assert_eq!(shown(&w), 0, "{tag}");
+        w.go(list("m_road")).await;
+        assert!(w.desk().v.apple.find.is_empty(), "{tag}");
+        // Where there is no list it is the search.
+        w.go(Route::Home(String::new())).await;
+        control(&mut w, 'f');
+        w.frames(5);
+        assert!(!w.desk().v.apple.find_asked && w.desk().v.editing, "{tag}: the search has the keyboard");
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn what_was_listened_to_has_a_page() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, NORMAL, false).await;
+        let shot = |s: &str| format!("83-stats-{tag}-{s}");
+        let there = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == label);
+        let file = std::env::temp_dir().join(format!("listening-{tag}-{}.jsonl", std::process::id()));
+        _ = std::fs::remove_file(&file);
+        w.desk().v.meter.file = Some(file.clone());
+        w.go(Route::Stats).await;
+        w.save(&shot("empty"));
+        assert!(w.find("Clear").is_none(), "{tag}: nothing to clear");
+
+        // What plays now is counted.
+        w.play("water", 1, 10_000, false).await;
+        for _ in 0..30 {
+            w.frames(2);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        w.desk().v.meter.write();
+        let line = std::fs::read_to_string(&file).expect("a line of what was heard");
+        assert!(line.contains("spotify:track:water1") && line.ends_with('\n'), "{tag}: {line}");
+
+        // Some weeks of songs. The first ones are heard more often.
+        w.app.0.player.send(PlayerCommand::SetPaused(true));
+        let tracks = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => l.tracks.clone(),
+            _ => panic!("no list"),
+        };
+        let now = session::now_ms() / 1000;
+        let mut lines = String::new();
+        for back in 0..100u64 {
+            for n in 0..(back * 7 + 3) % 11 {
+                let t = &tracks[((back * 5 + n * n) % 23 * ((n + 1) % 3)) as usize % tracks.len()];
+                let (at, by) = (now - back * 86_400, t.artists.iter().map(|a| (a.uri.clone(), a.name.clone())).collect::<Vec<_>>());
+                let piece = serde_json::json!({"at": at, "day": at / 86_400, "ms": t.duration_ms, "play": true, "uri": t.uri, "title": t.title, "by": by, "art": t.art.pick(200), "len": t.duration_ms});
+                lines += &format!("{piece}\n")
+            }
+        }
+        std::fs::write(&file, lines).expect("a file");
+        w.go(Route::home()).await;
+        assert!(!there(&w, "Top songs"), "{tag}");
+        // There is a way to it in the sidebar, or above the page.
+        w.click("Listening stats");
+        let mut seen = 0;
+        for n in 0..90 {
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(4)).await;
+            if there(&w, "Top songs") {
+                seen += 1;
+                if [2, 6, 11, 18, 30].contains(&seen) {
+                    w.save(&shot(&format!("comes-{seen:02}")))
+                }
+            }
+            assert!(n < 60 || seen > 0, "{tag}: nothing comes")
+        }
+        w.wait().await;
+        w.save(&shot("week"));
+        assert_eq!(w.desk().route, Route::Stats);
+        for (label, name) in [("Last 30 days", "month"), ("All time", "all")] {
+            w.click(label);
+            w.frames(8);
+            w.save(&shot(&format!("{name}-08")));
+            w.frames(80);
+            w.save(&shot(name));
+        }
+        // A bar says what it stands for.
+        w.click("Last 7 days");
+        w.frames(80);
+        let title = w.top("Last 7 days");
+        for (n, x) in [330., 420., 520.].into_iter().enumerate() {
+            w.at(vec2(title.x + x, title.y + 230.));
+            w.frames(if n == 0 { 30 } else { 6 });
+            w.save(&shot(&format!("bar-{n}")))
+        }
+        w.at(Vec2::ZERO);
+        w.scroll_to("Top songs", 150.).await;
+        w.save(&shot("lists"));
+
+        // A song plays from there, and an artist opens.
+        let top = tracks.iter().filter(|t| there(&w, &t.title)).min_by(|a, b| w.top(&a.title).y.total_cmp(&w.top(&b.title).y)).expect("a song").title.clone();
+        w.click(&top);
+        w.wait().await;
+        assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.title.clone()), Some(top), "{tag}");
+        w.app.0.player.send(PlayerCommand::SetPaused(true));
+
+        // All of it can be deleted.
+        w.desk().v.menu = None;
+        w.scroll_to("Clear", 500.).await;
+        w.click("Clear");
+        w.frames(30);
+        w.save(&shot("clear"));
+        assert!(matches!(w.desk().v.menu, Some(menus::Menu::ClearStats)), "{tag}");
+        assert!(file.exists());
+        w.click("Clear");
+        w.wait().await;
+        assert!(!file.exists() && !there(&w, "Top songs"), "{tag}: gone");
+        w.go(Route::Recents(0)).await;
+        w.save(&shot("recents"));
+        assert!(w.find("Listening stats").is_some(), "{tag}");
+        _ = std::fs::remove_file(&file);
+    }
+    css::set_skin(Skin::Glass);
+}
+/// Lets go of what is dragged and looks at its plate until it is gone.
+fn lands(w: &mut Walk, what: &str, let_go: impl FnOnce(&mut Walk)) {
+    let last = w.desk().v.plate.as_ref().expect("a plate").at;
+    let_go(w);
+    let from = w.desk().v.landing.as_ref().unwrap_or_else(|| panic!("{what}: it vanishes")).plate.at;
+    assert!((from.min - last.min).length() < 30., "{what}: from {last:?} to {from:?}");
+    let mut frames = 1;
+    while w.desk().v.landing.is_some() || w.desk().v.gulp.is_some() {
+        if [1, 5, 9, 14, 20].contains(&frames) {
+            w.save(&format!("{what}-{frames:02}"))
+        }
+        w.frames(1);
+        frames += 1;
+        assert!(frames < 150, "{what}: no end")
+    }
+    assert!(frames > 8, "{what}: {frames} frames");
+    w.frames(30)
+}
+fn up(w: &mut Walk) {
+    w.events(&[E::PointerUp])
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn what_is_dragged_lands_where_it_is_let_go() {
+    for (skin, tag) in skins() {
+        let (mut w, before) = kitchen(skin, NORMAL, true).await;
+        w.scroll_to(&before[0], 260.).await;
+        // Into the cover of a playlist.
+        let road = titles(&mut w, "m_road").len();
+        let (from, entry) = (w.top(&before[1]), w.top("Дорога домой"));
+        carry(&mut w, from, entry);
+        lands(&mut w, &format!("75-land-{tag}-list"), up);
+        assert_eq!(titles(&mut w, "m_road").len(), road + 1, "{tag}");
+        // Nothing takes it here, so it goes back to its row, and so it does with Escape.
+        carry(&mut w, from, from + vec2(200., 170.));
+        if css::skin() == Skin::Glass {
+            // Another song is no place while the list is sorted.
+            w.desk().extra.playlist_sort.insert(list("m_kitchen").uri().to_owned(), PlaylistSortSetting::new(PlaylistSort::Title));
+        }
+        lands(&mut w, &format!("75-land-{tag}-escape"), |w| w.events(&[E::Key(Key::Escape)]));
+        w.events(&[E::PointerUp]);
+        w.desk().extra.playlist_sort.clear();
+        w.frames(60);
+        assert_eq!(titles(&mut w, "m_kitchen"), before, "{tag}");
+        // Down between two rows.
+        let fourth = song_row(&w, &before[3]);
+        let from = w.top(&before[0]);
+        carry(&mut w, from, vec2(from.x + 260., fourth.center().y + 10.));
+        lands(&mut w, &format!("75-land-{tag}-row"), up);
+        assert_eq!(titles(&mut w, "m_kitchen")[3], before[0], "{tag}");
+        control(&mut w, 'z');
+        w.frames(60);
+        // Out of the window it is gone.
+        let from = w.top(&before[2]);
+        carry(&mut w, from, vec2(-60., 300.));
+        lands(&mut w, &format!("75-land-{tag}-out"), up);
+        assert_eq!(titles(&mut w, "m_kitchen").len(), before.len() - 1, "{tag}");
+        control(&mut w, 'z');
+        w.frames(60);
+        // On the player it goes into the cover there.
+        let bar = w.desk().v.player_bar;
+        let from = w.top(&before[2]);
+        carry(&mut w, from, vec2(bar.left() + bar.width() * 0.3, bar.center().y));
+        lands(&mut w, &format!("75-land-{tag}-player"), up);
+        // The plus makes a new playlist of it.
+        let plus = ["Create", "Create playlist or folder"].iter().find_map(|l| w.host.ctx.access_nodes().iter().find(|n| n.label == *l).map(|n| n.rect.center())).expect("a plus");
+        let from = w.top(&before[2]);
+        carry(&mut w, from, plus);
+        w.save(&format!("75-land-{tag}-plus-held"));
+        assert!(w.desk().v.song_drop.is_some_and(|d| d.0 == "Create playlist"), "{tag}");
+        lands(&mut w, &format!("75-land-{tag}-plus"), up);
+        w.save(&format!("75-land-{tag}-plus-name"));
+        assert!(matches!(&w.desk().v.menu, Some(menus::Menu::Edit { uri, folder: false, .. }) if uri.is_empty()), "{tag}: the name is asked for");
+        let songs = w.desk().v.create_add_track.clone().expect("the song");
+        assert_eq!(songs.iter().map(|t| t.title.clone()).collect::<Vec<_>>(), [before[2].clone()], "{tag}");
+        w.events(&[E::Key(Key::Escape)]);
+        w.frames(60);
+        assert!(w.desk().v.create_add_track.is_none(), "{tag}: given up");
+    }
+    css::set_skin(Skin::Glass);
+}
+/// Where the entries of the library are that have these names.
+fn entries(w: &Walk, names: &[String]) -> HashMap<String, Vec2> {
+    w.host.ctx.access_nodes().iter().filter(|n| names.contains(&n.label) && n.rect.center().x < 330. && n.rect.width() > 40.).map(|n| (n.label.clone(), n.rect.min)).collect()
+}
+/// Looks at the library for a while. No entry of it may jump. Returns the number of the last frame with motion.
+fn library_glides(w: &mut Walk, names: &[String], what: &str) -> usize {
+    let (mut old, mut last) = (entries(w, names), 0);
+    for n in 1..=70 {
+        w.frames(1);
+        let now = entries(w, names);
+        for (name, at) in &now {
+            if let Some(from) = old.get(name) {
+                let d = (*at - *from).length();
+                assert!(d < 40., "{what}: {name} jumps {d} in frame {n}");
+                if d > 0.3 {
+                    last = n
+                }
+            }
+        }
+        if [3, 7, 12, 20].contains(&n) {
+            w.save(&format!("{what}-{n:02}"))
+        }
+        old = now
+    }
+    last
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn folders_open_and_the_library_scrolls_for_dragged_songs() {
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, true).await;
+        let folder = Route::Library("spotify:user:mira:folder:trips".into());
+        let new = |road: &LibraryItem, n: usize| LibraryItem { uri: format!("spotify:playlist:trip{n}"), name: format!("Trip {n}"), pinned: false, ..road.clone() };
+        let mut road = None;
+        if let Some(Page::Library(l)) = w.desk().pages.get_mut(&Route::library()).map(Arc::make_mut) {
+            let r = l.items.iter().find(|i| i.uri.ends_with("m_road")).unwrap().clone();
+            let at = l.items.iter().position(|i| i.kind == LibraryKind::Folder).unwrap();
+            let mut f = l.items.remove(at);
+            f.pinned = true;
+            l.items.insert(0, f);
+            l.items.extend((10..50).map(|n| new(&r, n)));
+            road = Some(r)
+        }
+        let road = road.unwrap();
+        for n in 1..4 {
+            let page = w.desk().pages[&list("m_road")].clone();
+            w.desk().pages.insert(list(&format!("trip{n}")), page);
+        }
+        w.desk().pages.insert(folder.clone(), Arc::new(Page::Library(LibraryV3 { items: (1..4).map(|n| new(&road, n)).collect(), total_count: 3 })));
+        w.frames(60);
+        let names: Vec<String> = w.desk().library().iter().map(|i| i.name.clone()).chain((1..4).map(|n| format!("Trip {n}"))).collect();
+        w.scroll_to(&songs[0], 260.).await;
+        // It opens when a song is held over it, and not before.
+        let from = w.top(&songs[1]);
+        let at = w.top("Поездки");
+        w.at(from);
+        w.events(&[E::PointerDown]);
+        for n in 1..=16 {
+            w.at(from + (at - from) * (n as f32 / 16.))
+        }
+        w.frames(12);
+        assert!(!entries(&w, &names).contains_key("Trip 1"), "{tag}: too early");
+        w.save(&format!("76-folder-{tag}-waits"));
+        let mut n = 0;
+        while !entries(&w, &names).contains_key("Trip 1") {
+            w.frames(1);
+            n += 1;
+            assert!(n < 60, "{tag}: it stays closed")
+        }
+        let last = library_glides(&mut w, &names, &format!("76-folder-{tag}-opens"));
+        assert!(last > 5, "{tag}: without motion");
+        let inside = entries(&w, &names);
+        assert!(inside["Trip 1"].x > inside["Дорога домой"].x + 5. || skin != Skin::Glass, "{tag}: {inside:?}");
+        assert!(w.top("Поездки").y < w.top("Trip 1").y && w.top("Trip 3").y < w.top("Дорога домой").y, "{tag}: {inside:?}");
+        // The song goes into a list in it, and then the folder folds back.
+        let to = w.top("Trip 2");
+        for n in 1..=8 {
+            w.at(at + (to - at) * (n as f32 / 8.))
+        }
+        w.frames(30);
+        assert_eq!(w.desk().v.song_drop.map(|d| d.0), Some("Add to playlist"), "{tag}");
+        w.save(&format!("76-folder-{tag}-over"));
+        w.events(&[E::PointerUp]);
+        assert!(w.desk().v.landing.is_some(), "{tag}: it lands");
+        let mut n = 0;
+        while entries(&w, &names).contains_key("Trip 1") {
+            w.frames(1);
+            n += 1;
+            assert!(n < 240, "{tag}: it stays open")
+        }
+        assert!(n > 15, "{tag}: folded while the song lands");
+        assert!(library_glides(&mut w, &names, &format!("76-folder-{tag}-folds")) > 3, "{tag}: without motion");
+        // On the folder itself it is let go for nothing.
+        let from = w.top(&songs[2]);
+        carry(&mut w, from, at);
+        w.events(&[E::PointerUp]);
+        w.frames(120);
+        assert!(!entries(&w, &names).contains_key("Trip 1") && w.desk().route == list("m_kitchen"), "{tag}");
+        // At its lower edge the library scrolls to its end, and at the upper one back.
+        let low = match skin {
+            Skin::Glass => w.top("Settings").y - 48.,
+            Skin::Spotify => w.desk().v.player_bar.top() - 24.,
+            Skin::Apple => 780.,
+        };
+        let from = w.top(&songs[2]);
+        let x = w.top("Дорога домой").x;
+        carry(&mut w, from, vec2(x, low));
+        w.frames(60 * 6);
+        w.save(&format!("76-folder-{tag}-end"));
+        assert!(!w.host.ctx.access_nodes().iter().any(|n| n.label == "Поездки" && n.rect.center().y > 100.), "{tag}: it has not scrolled");
+        w.events(&[E::Key(Key::Escape)]);
+        w.events(&[E::PointerUp]);
+        w.frames(60);
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_long_list_scrolls_while_a_song_is_dragged() {
+    for (skin, tag) in skins() {
+        let top = match skin {
+            Skin::Glass => 96.,
+            Skin::Spotify => 104.,
+            Skin::Apple => 66.,
+        };
+        let (mut w, _) = kitchen(skin, SMALL, false).await;
+        let id = list("m_kitchen");
+        if let Some(Page::List(l)) = w.desk().pages.get_mut(&id).map(Arc::make_mut) {
+            let songs = l.tracks.clone();
+            for n in 0..60 {
+                let t = &songs[n % songs.len()];
+                l.tracks.push(Track { title: format!("Song {n}"), uri: format!("{}{n}", t.uri), ..t.clone() });
+                l.uids.push(format!("long-{n}"))
+            }
+        }
+        w.frames(30);
+        let before = titles(&mut w, "m_kitchen");
+        w.scroll_to(&before[0], 200.).await;
+        let from = w.top(&before[0]);
+        let low = w.desk().v.floating[0];
+        let bottom = low.top();
+        carry(&mut w, from, vec2(from.x + 100., bottom - 12.));
+        w.frames(60 * 5);
+        w.save(&format!("72-scroll-{tag}-end"));
+        let seen = |w: &Walk, title: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == title && n.rect.center().y > 0. && n.rect.bottom() < bottom + 40.);
+        assert!(!seen(&w, &before[0]) && seen(&w, before.last().unwrap()), "{tag}: at the end");
+        let_go(&mut w);
+        let at = titles(&mut w, "m_kitchen").iter().position(|t| *t == before[0]).unwrap();
+        assert!(at > 50, "{tag}: {at}");
+        // And up again.
+        let first = titles(&mut w, "m_kitchen")[0].clone();
+        let now_first = |t: &str| t == first;
+        let last = titles(&mut w, "m_kitchen").last().unwrap().clone();
+        w.at(vec2(from.x, bottom - 200.));
+        let from = w.host.ctx.access_nodes().iter().filter(|n| n.label.starts_with("Song ") && n.rect.width() > 200. && n.rect.bottom() < bottom - 90.).map(|n| (n.label.clone(), n.rect.center())).last().unwrap();
+        carry(&mut w, from.1, vec2(from.1.x + 100., top));
+        w.frames(60 * 6);
+        w.save(&format!("72-scroll-{tag}-top"));
+        // The page is back at its beginning, so what is above the songs is there, and where they are it is quiet.
+        let place = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| now_first(&n.label) && n.rect.width() > 200.).map(|n| n.rect.top()).fold(f32::MAX, f32::min);
+        // The big title of Spotify leaves no room for songs in a window this small, so a little down again.
+        w.at(vec2(from.1.x + 100., bottom - 12.));
+        for _ in 0..600 {
+            if place(&w) < bottom - 90. {
+                break;
+            }
+            w.frames(1)
+        }
+        let songs = place(&w);
+        assert!(songs > top && songs < bottom, "{tag}: the first song is at {songs}");
+        w.at(vec2(from.1.x + 100., songs + 4.));
+        w.frames(2);
+        let_go(&mut w);
+        let now = titles(&mut w, "m_kitchen");
+        assert!(now.iter().position(|t| *t == from.0).unwrap() < 6 && now.last() == Some(&last), "{tag}: {} is at the top", from.0);
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_are_dropped_into_the_queue_and_on_the_player() {
+    /// What comes, and what plays.
+    fn coming(w: &mut Walk) -> Vec<String> {
+        w.desk().audio.upcoming.iter().map(|u| u.track.title.clone()).collect()
+    }
+    async fn settled(w: &mut Walk, what: &str, done: impl Fn(&mut Walk) -> bool) {
+        let start = Instant::now();
+        while !done(w) {
+            assert!(start.elapsed().as_secs() < 15, "{what}: {:?}", coming(w));
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, true).await;
+        w.desk().v.pane = Pane::Queue;
+        w.frames(60);
+        w.wait().await;
+        let before = coming(&mut w);
+        assert!(before.len() > 3, "{tag}: {before:?}");
+        // Between the second and the third of those that come.
+        let row = |w: &mut Walk, title: &str| {
+            let n = coming(w).iter().position(|t| t == title).unwrap();
+            w.desk().v.queue_rows.iter().find(|r| r.0 == n).expect("in the queue").1
+        };
+        let from = w.top(&songs[1]);
+        let to = row(&mut w, &before[1]);
+        carry(&mut w, from, vec2(to.center().x, to.bottom() - 4.));
+        w.save(&format!("73-queue-{tag}-held"));
+        assert!(w.desk().v.song_drop.is_some(), "{tag}: the queue takes it");
+        let_go(&mut w);
+        let mut wanted = before.clone();
+        wanted.insert(2, songs[1].clone());
+        settled(&mut w, tag, |w| coming(w).len() > before.len()).await;
+        assert_eq!(coming(&mut w)[..4], wanted[..4], "{tag}: in its place");
+        w.frames(60);
+        w.save(&format!("73-queue-{tag}-there"));
+
+        // On top of all of them it is what the listener added.
+        let to = row(&mut w, &before[0]);
+        carry(&mut w, from, vec2(to.center().x, to.top() - 6.));
+        let_go(&mut w);
+        settled(&mut w, tag, |w| coming(w).len() > before.len() + 1).await;
+        assert_eq!(coming(&mut w)[0], songs[1], "{tag}: next");
+        assert!(matches!(w.desk().audio.upcoming[0].source, rustify_player::UpcomingSource::UserQueue(0)), "{tag}");
+
+        // The button of the queue opens it, and takes songs itself.
+        w.desk().v.pane = Pane::None;
+        w.frames(90);
+        let button = w.desk().v.queue_button;
+        assert!(button.is_positive(), "{tag}: a button");
+        carry(&mut w, from, button.center());
+        w.save(&format!("73-queue-{tag}-button"));
+        w.frames(30);
+        assert!(w.desk().v.pane == Pane::Queue, "{tag}: open");
+        let button = w.desk().v.queue_button;
+        w.at(button.center());
+        w.frames(3);
+        let many = coming(&mut w).len();
+        let_go(&mut w);
+        settled(&mut w, tag, |w| coming(w).len() > many).await;
+
+        // Next to it, the player plays the song in its list.
+        let bar = w.desk().v.floating[0];
+        let from = w.top(&songs[2]);
+        carry(&mut w, from, vec2(bar.left() + bar.width() * 0.3, bar.center().y));
+        w.save(&format!("73-queue-{tag}-player"));
+        let_go(&mut w);
+        settled(&mut w, tag, |w| w.desk().audio.now_playing.as_ref().map(|t| t.title.clone()) == Some(songs[2].clone())).await;
+        assert_eq!(w.desk().audio.context_uri, list("m_kitchen").uri(), "{tag}: from its list");
+        assert_eq!(coming(&mut w)[0], songs[3], "{tag}: and goes on there");
     }
     css::set_skin(Skin::Glass);
 }
@@ -5559,7 +6495,11 @@ async fn the_library_resizes() {
         w.frames(2);
         assert_eq!((w.desk().extra.compact, w.desk().extra.library_width), (compact, width), "{key:?}");
     }
-    // With a side panel the page still keeps its share.
+}
+/// With a side panel the page still keeps its share.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_library_resizes_beside_a_panel() {
     let mut w = Walk::playing((1100, 700)).await;
     w.desk().v.pane = Pane::Queue;
     w.desk().extra.library_width = 420.;
@@ -5567,7 +6507,11 @@ async fn the_library_resizes() {
     w.pull(200.).await;
     assert!(w.page().width() >= 420., "{:?}", w.page());
     w.save("66-library-and-queue");
-    // A small window folds it by itself. It opens there too, but that is not what a wide one remembers.
+}
+/// A small window folds it by itself. It opens there too, but that is not what a wide one remembers.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_library_resizes_in_a_small_window() {
     let mut w = Walk::playing(SMALL).await;
     w.desk().extra.library_width = 450.;
     assert!(w.desk().v.rail);
@@ -6931,11 +7875,11 @@ async fn glass_layout() {
     }
 
     let mut w = Walk::playing(NORMAL).await;
-    for (n, name) in ["Home", "Library", "Liked Songs", "Recents", "Local files"].into_iter().enumerate() {
+    for (n, name) in ["Home", "Library", "Liked Songs", "Recents", "Listening stats", "Local files"].into_iter().enumerate() {
         let p = w.top(name);
         w.press(p);
         w.wait().await;
-        assert_eq!(model::sidebar_index(&w.desk().route), Some([0, 6, 2, 3, 4][n]), "{name}");
+        assert_eq!(model::sidebar_index(&w.desk().route), Some([0, 7, 2, 3, 4, 5][n]), "{name}");
         w.save(&format!("86-place-{n}"));
     }
     let p = w.top("Search");
@@ -7191,7 +8135,7 @@ async fn covers_and_lyrics_move_to_their_places() {
 async fn keys_of_the_listener() {
     let mut w = Walk::playing(NORMAL).await;
     w.go(Route::Settings).await;
-    w.scroll_to("Play or pause, Space", 260.).await;
+    w.scroll_to("Queue, Q", 360.).await;
     w.save("93-keys");
     let (muted, route) = (w.desk().audio.volume, w.desk().route.clone());
     w.click("Queue, Q");
@@ -9151,7 +10095,7 @@ async fn apple_right_click() {
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
     w.go(list("m_road")).await;
     w.wait().await;
-    for (n, p) in [vec2(600., 400.), vec2(1300., 650.), vec2(600., 810.), vec2(600., 740.), vec2(80., 520.), vec2(80., 776.)].into_iter().enumerate() {
+    for (n, p) in [vec2(600., 400.), vec2(1300., 650.), vec2(600., 810.), vec2(600., 740.), vec2(80., 520.), vec2(80., 806.)].into_iter().enumerate() {
         w.right_press(p);
         // The lines go by below a hand that is not quite still.
         for d in 0..24 {

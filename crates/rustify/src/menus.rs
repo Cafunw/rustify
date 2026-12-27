@@ -22,8 +22,12 @@ pub enum Menu {
     Delete(String, String),
     /// Whether to block a listener: the name at Spotify, and the one to show.
     Block(String, String),
+    /// Whether to add songs to a playlist that has some of them already.
+    Again(Box<repeats::Adding>),
     Logout,
     Clear,
+    /// Everything that was counted for the page with the numbers.
+    ClearStats,
     Song(Box<Track>, Option<(String, String)>),
     /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
     /// Spotify has. On the page of an artist it has a bit more, and does not lead there.
@@ -115,9 +119,11 @@ impl Menu {
             Edit { uri, folder, .. } => format!("edit:{uri}:{folder}"),
             Delete(u, _) => format!("delete:{u}"),
             Block(u, _) => format!("block:{u}"),
+            Again(a) => format!("again:{}", a.uri),
             Move(u) => format!("move:{u}"),
             Logout => "logout".into(),
             Clear => "clear".into(),
+            ClearStats => "clear-stats".into(),
             Whole { item, .. } => format!("whole:{}", item.uri),
             Sorting(_) => "sorting".into(),
             Columns { album, .. } => format!("columns:{album}"),
@@ -133,7 +139,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Block(..) | Clear | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | Logout | ProfileEdit { .. })
     }
 }
 
@@ -482,6 +488,12 @@ enum PickAction {
 }
 
 impl Desk {
+    /// Asks for the name of a new playlist, which begins with these songs.
+    pub fn new_list_of(&mut self, ctx: &mut Context, tracks: Arc<[Track]>) {
+        self.v.create_add_track = Some(tracks);
+        ctx.set_focus(None);
+        self.popup(ctx, Menu::Edit { uri: String::new(), name: String::new(), desc: String::new(), folder: false })
+    }
     pub fn popup(&mut self, ctx: &mut Context, menu: Menu) {
         if matches!(&menu, Menu::Song(t, _) | Menu::Short(t, _) if t.narration.is_some()) {
             self.open_dj();
@@ -898,7 +910,7 @@ impl Desk {
                             self.pages.get(&Route::item(u)).map(AsRef::as_ref)
                         {
                             if let Some(i) = p.uids.iter().position(|v| v == id) {
-                                let mv = |pos| Do::Change(Change::Move(u.clone(), id.clone(), pos));
+                                let mv = |pos| Do::Change(Change::Move(u.clone(), vec![id.clone()], pos));
                                 let mut added = false;
                                 let mut add = |entry: Entry| {
                                     if !added {
@@ -1385,9 +1397,13 @@ impl Desk {
     }
 
     fn menu_dims(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Clear | ProfileEdit { .. });
+        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Again(_) | Clear | ClearStats | ProfileEdit { .. });
         let w = if matches!(m, ProfileEdit { .. }) {
             448.
+        } else if let Again(a) = m {
+            // Wide enough for its buttons to be in one line.
+            let ends = again_places(ctx, a, 460.);
+            (ends.iter().map(|p| p.1 + p.2).fold(0., f32::max) - ends.iter().map(|p| p.1).fold(460., f32::min) + 45.).clamp(428., 504.)
         } else if dialog {
             428.
         } else {
@@ -1414,7 +1430,12 @@ impl Desk {
             Edit { uri, folder, .. } if !uri.is_empty() && !*folder => 300.,
             Edit { .. } => 200.,
             ProfileEdit { .. } => 330.,
-            Delete(..) | Block(..) | Clear => 206.,
+            Delete(..) | Block(..) | Clear | ClearStats => 206.,
+            Again(a) => {
+                let words = ctx.layout_text(&a.told(), &TextStyle::new(14.).wrap(w - 2. * pad)).size.y;
+                let lines = again_places(ctx, a, w - 2. * pad).last().map_or(1, |b| b.3 + 1);
+                118. + words + lines as f32 * 47.
+            }
             // One that is empty says so.
             _ => (content + pad * 2. + 2.).clamp(if css::apple() && !entries.is_empty() { 0. } else { 62. }, (ctx.screen.height() - 24.).max(62.)),
         };
@@ -1548,7 +1569,7 @@ impl Desk {
         if ctx.input.secondary_clicked && ctx.time > self.v.menu_time && self.v.menu_exit.is_none()
         {
             let pointer = ctx.input.pointer.unwrap_or(self.v.menu_pos);
-            let covered = self.v.floating.iter().any(|f| f.contains(pointer));
+            let covered = self.floats(pointer);
             let target = self.v.right_targets[if covered { self.v.page_targets } else { 0 }..]
                 .iter()
                 .rev()
@@ -1741,7 +1762,7 @@ impl Desk {
                             }))
                         }
                     }
-                    Delete(..) | Block(..) | Clear => {
+                    Delete(..) | Block(..) | Clear | ClearStats => {
                         let (label, body, ok) = match &m {
                             Delete(u, n) => (
                                 tr("Remove from library?"),
@@ -1760,6 +1781,11 @@ impl Desk {
                                 tf("{name} will no longer be able to see your profile, follow you, or see your listening activity.", &[("name", &ellipsize(n, 30))]),
                                 tr("Block"),
                             ),
+                            ClearStats => (
+                                tr("Clear listening stats?"),
+                                tr("Everything counted so far on this computer will be deleted.").into(),
+                                tr("Clear"),
+                            ),
                             _ => (
                                 tr("Clear audio cache?"),
                                 tr("Downloaded audio will be fetched again as needed. Local files are kept.")
@@ -1775,8 +1801,29 @@ impl Desk {
                                     selected = Some(Do::Change(Change::Delete(u.clone())))
                                 }
                                 Block(u, n) => selected = Some(Do::Person(u.clone(), n.clone(), PersonChange::Block(true))),
+                                ClearStats => _ = self.v.meter.clear(),
                                 _ => self.jobs.cache(true),
                             }
+                            close = true
+                        }
+                    }
+                    Again(what) => {
+                        heading(ui, tr("Already in this playlist"));
+                        para(ui, &what.told());
+                        let places = again_places(ui.ctx, what, a.width());
+                        let lines = places.last().map_or(1, |b| b.3 + 1) as f32;
+                        for (label, x, w, line, pick) in places {
+                            let b = rect(a.left() + x, a.bottom() - (lines - line as f32) * 47. + 8., w, 39.);
+                            let main = pick == if what.new.is_empty() { AgainPick::All } else { AgainPick::New };
+                            if !if main { button(ui, label, b, label, None, 14., Tone::Main, true) } else { pill(ui, label, b, label, None, false) } {
+                                continue;
+                            }
+                            let tracks = match pick {
+                                AgainPick::None => None,
+                                AgainPick::All => Some(what.tracks.clone()),
+                                AgainPick::New => Some(what.new.clone()),
+                            };
+                            selected = tracks.map(|ts| Do::Change(Change::Add(what.uri.clone(), ts)));
                             close = true
                         }
                     }
@@ -2075,7 +2122,7 @@ impl Desk {
                 PickAction::Add(item, tracks) => {
                     self.dismiss_menu(ctx, m, shown, false);
                     if item.kind != LibraryKind::LikedSongs {
-                        self.change(ctx, Change::Add(item.uri, tracks));
+                        self.add_songs(ctx, &item.uri, &item.name, tracks);
                     } else if let Some(track) = tracks.first() {
                         if !self.saved(&track.uri) {
                             self.like(ctx, track);
@@ -2085,18 +2132,8 @@ impl Desk {
                     }
                 }
                 PickAction::Create(tracks) => {
-                    self.v.create_add_track = Some(tracks);
                     self.v.submenu = None;
-                    ctx.set_focus(None);
-                    self.popup(
-                        ctx,
-                        Edit {
-                            uri: String::new(),
-                            name: String::new(),
-                            desc: String::new(),
-                            folder: false,
-                        },
-                    );
+                    self.new_list_of(ctx, tracks)
                 }
             }
         } else if let Some(Do::Column(album, n)) = selected {
@@ -2679,6 +2716,25 @@ fn sign_out_dialog(
         })
 }
 
+/// What is done with songs that a playlist has already.
+#[derive(Clone, Copy, PartialEq)]
+enum AgainPick {
+    None,
+    All,
+    New,
+}
+/// The buttons of the question about them, at the right end of as many lines as they need in `room`: the label,
+/// where it begins, how wide it is, and its line.
+fn again_places(ctx: &mut Context, a: &repeats::Adding, room: f32) -> Vec<(&'static str, f32, f32, usize, AgainPick)> {
+    let mut all = vec![(tr("Cancel"), AgainPick::None), (tr("Add anyway"), AgainPick::All)];
+    if !a.new.is_empty() {
+        all.push((tr("Add only new ones"), AgainPick::New))
+    }
+    let widths: Vec<f32> = all.iter().map(|(l, _)| (ctx.measure(l, 14., Weight::Semibold).x + 32.).max(100.).min(room).ceil()).collect();
+    let at = flow(&widths, 12., room);
+    let end = |line: usize| at.iter().zip(&widths).filter(|(p, _)| p.1 == line).map(|(p, w)| p.0 + w).fold(0., f32::max);
+    all.iter().enumerate().map(|(n, (l, pick))| (*l, at[n].0 + room - end(at[n].1), widths[n], at[n].1, *pick)).collect()
+}
 fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);

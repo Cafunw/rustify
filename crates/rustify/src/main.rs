@@ -16,7 +16,10 @@ mod devices;
 mod dj;
 mod equalizer;
 mod feed;
+mod find;
+mod folders;
 mod glass;
+mod glide;
 mod hotkeys;
 mod i18n;
 mod icons;
@@ -35,6 +38,7 @@ use rust_glass::winit::window::{Fullscreen, Window};
 #[cfg(any(not(windows), test))]
 mod canvas_codec;
 mod changes;
+mod landing;
 mod library;
 mod memory;
 mod menus;
@@ -43,8 +47,10 @@ mod native;
 mod offline;
 mod pace;
 mod pages;
+mod picking;
 mod playback;
 mod proxy;
+mod repeats;
 mod session;
 mod shows;
 #[cfg(windows)]
@@ -57,6 +63,7 @@ mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+mod stats;
 mod themes;
 mod toolbar;
 mod transpose;
@@ -213,6 +220,7 @@ impl Rustify {
     fn shutdown(&mut self) {
         if let Some(d) = self.desk.as_mut() {
             d.save();
+            d.v.meter.write();
             d.player.stop();
             if let Some(r) = &d.presence {
                 r.clear()
@@ -521,6 +529,7 @@ impl App for Rustify {
                 d.audio = a;
             }
             d.sleep_poll(None);
+            d.count_listening();
             d.sync_discord();
             d.sync_tray();
             d.drop_pictures()
@@ -578,6 +587,7 @@ impl App for Rustify {
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
             d.local = d.player.snapshot();
+            d.count_listening();
             d.mix_tick()
         }
     }

@@ -619,6 +619,7 @@ impl Desk {
         // Signing out stops playback but keeps the listening position for the
         // same account, just like closing and reopening the app.
         self.save();
+        self.v.meter.write();
         self.connect.close();
         self.player.stop();
         // It would go on with the old login and the old proxy, and nobody would save its result.
@@ -637,7 +638,7 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
-        if matches!(r, Route::Themes | Route::Theme(_)) {
+        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats) {
             return;
         }
         if r == Route::Settings {
@@ -712,6 +713,7 @@ impl Desk {
         self.v.selected_tracks.clear();
         self.v.selection_uri.clear();
         self.v.selection_anchor = None;
+        self.forget_find();
         self.v.apple.line = None;
         self.v.apple.mark = None;
         (self.v.list_look, self.v.list_old) = (None, None);
@@ -1924,6 +1926,9 @@ impl Desk {
     }
     pub fn tick(&mut self, ctx: &mut Context) {
         self.art.away = false;
+        if let Some(edit) = ctx.take_toast_action() {
+            self.undo(ctx, Some(edit))
+        }
         self.themes_tick(ctx);
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
@@ -1969,8 +1974,10 @@ impl Desk {
         self.touch_library();
         self.remember_played();
         self.remember_heard();
+        self.count_listening();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
+        self.add_when_known(ctx);
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
         } else {

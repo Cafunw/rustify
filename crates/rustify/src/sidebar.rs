@@ -285,7 +285,7 @@ impl Desk {
     }
     fn up_next(&mut self, ui: &mut Ui) {
         let w = ui.available_width() - 2. * ROW_PAD;
-        ScrollArea::new().id("next").content_width(w).fade(4., 12.).show(ui, |ui| {
+        ScrollArea::new().id("next").content_width(w).fade(4., 12.).drag_scroll(playback::songs_held(ui.ctx)).show(ui, |ui| {
             ui.spacing = 0.;
             if let Some(song) = self.audio.now_playing.clone() {
                 side_title(ui, tr("Now playing"), 42.);

@@ -129,6 +129,9 @@ thread_local! {
     /// That line as the last frame has drawn it, for the hit test of Windows, which comes between frames.
     /// Nothing in the other versions and in the mini player.
     static LINE: RefCell<Option<Line>> = const { RefCell::new(None) };
+    /// The buttons of messages, which reach into that line in every version, and how many pixels a point has.
+    #[cfg(windows)]
+    static TOASTS: RefCell<(Vec<Rect>, f32)> = const { RefCell::new((Vec::new(), 1.)) };
 }
 
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
@@ -770,6 +773,10 @@ unsafe extern "system" fn test_frame(
             // By the page itself: a window that fills the screen reaches beyond it.
             let mut at = POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
             let _ = ScreenToClient(hwnd, &mut at);
+            let button = TOASTS.with_borrow(|(all, k)| all.iter().any(|r| r.contains(vec2(at.x as f32, at.y as f32) / *k)));
+            if button {
+                return DefSubclassProc(hwnd, msg, wp, lp);
+            }
             let part = LINE.with_borrow(|l| l.as_ref().map(|l| l.part(vec2(at.x as f32, at.y as f32) / l.pixels_per_point)));
             match part {
                 Some(Part::Caption) => return LRESULT(HTCAPTION as isize),
@@ -852,7 +859,9 @@ fn frame(ui: &mut Ui, maximized: bool, bar: Rect) -> Option<Action> {
     let a = ui.ctx.screen;
     let size = vec2(a.width(), a.height());
     let id = ui.make_id("caption");
-    let bar = ui.interact(id, bar, Sense::Drag);
+    // A button in a message there is pressed like any other.
+    let button = ui.ctx.input.pointer.is_some_and(|p| ui.ctx.toast_buttons().any(|b| b.contains(p)));
+    let bar = ui.interact(id, if button && !ui.ctx.is_active(id) { Rect::default() } else { bar }, Sense::Drag);
     if bar.secondary_clicked {
         return bar.pointer.map(Action::Menu);
     }
@@ -1075,6 +1084,8 @@ pub fn no_controls() {
 pub fn controls(ctx: &mut Context, w: &Window) {
     let zoom = ctx.pixels_per_point / w.scale_factor() as f32;
     ZOOM.store((zoom * 100.).round() as u32, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(windows)]
+    TOASTS.set((ctx.toast_buttons().collect(), ctx.pixels_per_point));
     #[cfg(target_os = "macos")]
     if !ctx.input.down {
         // Below the title bar the window cannot be dragged anyway, and macOS fills the screen only with

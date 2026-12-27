@@ -1322,17 +1322,20 @@ pub fn lower(ui: &mut Ui) {
     ui.space((h * 0.16 / 4.).round() * 4.)
 }
 
-pub fn page_title(ui: &mut Ui, s: &str) {
+/// The title of a page. Returns its line, which has room at the end.
+pub fn page_title(ui: &mut Ui, s: &str) -> Rect {
     if css::apple() {
         ui.space(15.);
         let a = row(ui, 40.);
         text(ui, a, s, 32., Weight::Bold, WHITE);
-        return ui.space(10.);
+        ui.space(10.);
+        return a;
     }
     let a = row(ui, 40.);
     mark_heading(ui, a, s);
     let size = if css::spotify() { 27. } else { 30. };
-    text(ui, a, s, size, Weight::Bold, WHITE)
+    text(ui, a, s, size, Weight::Bold, WHITE);
+    a
 }
 
 /// Text size of a section title.

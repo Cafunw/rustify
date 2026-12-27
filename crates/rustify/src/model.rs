@@ -11,6 +11,8 @@ pub enum Route {
     Library(String),
     Item(String, u64),
     Recents(u64),
+    /// What was listened to on this computer.
+    Stats,
     Files,
     Themes,
     /// One theme, by the name of its file. Without a name it is the usual colors.
@@ -46,7 +48,7 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes | Self::Theme(_))
+        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats)
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -1044,7 +1046,27 @@ pub struct View {
     pub library_edge: Rect,
     pub library_drop_over: bool,
     /// What happens to dragged songs that are let go now, when an entry of the library takes them.
-    pub song_drop: Option<&'static str>,
+    pub song_drop: Option<(&'static str, Icon)>,
+    /// Whether they are over a place that is small itself, so that what they are carried on has to be small too.
+    pub drag_over_small: bool,
+    /// Where the player has its button for the queue, and since when songs are held over it.
+    pub queue_button: Rect,
+    pub queue_since: Option<f64>,
+    /// The songs of the queue as they are drawn, by their place among all that come.
+    pub queue_rows: Vec<(usize, Rect)>,
+    pub queue_top: f32,
+    /// When rows were last apart for something that is dragged between them.
+    pub rows_part: f64,
+    /// The plate with what is dragged as it was drawn last, and what that would lie on where it was taken from.
+    pub plate: Option<landing::Plate>,
+    pub drag_home: Option<(u64, Rect)>,
+    /// Where it goes now that it was let go, how far it is, and what took it and gives for a moment.
+    pub goal: Option<landing::Goal>,
+    pub landing: Option<landing::Landing>,
+    pub gulp: Option<(String, rust_glass::animation::Spring)>,
+    /// Where the player is, and the cover in it.
+    pub player_bar: Rect,
+    pub player_art: Rect,
     /// Whether the pointer is over the library while something is dragged, and since when it is.
     pub drag_in_library: bool,
     pub drag_since: Option<f64>,
@@ -1068,6 +1090,8 @@ pub struct View {
     /// Glass that floats over the page: the player, the parts of the line above the page, and the
     /// editor of a transition.
     pub floating: [Rect; 5],
+    /// The field that finds something in the page, and the bar for selected songs, which float over it too.
+    pub afloat: [Rect; 2],
     /// How far the page is scrolled.
     pub page_scroll: f32,
     /// The queue as it is after a song was dragged, until the player says so too, and how long to wait.
@@ -1114,6 +1138,10 @@ pub struct View {
     /// Where that menu begins from the left. It keeps to it.
     pub key_at: Option<f32>,
     pub local_filter: String,
+    pub meter: stats::Meter,
+    pub stats: stats::Board,
+    /// The field for it gets the keyboard in this frame.
+    pub local_focus: bool,
     /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.
     pub files_tab: u8,
     pub pane: Pane,
@@ -1145,6 +1173,27 @@ pub struct View {
     /// How many of them belong to the page, and so lie under the player.
     pub page_targets: usize,
     pub create_add_track: Option<Arc<[Track]>>,
+    /// What takes the last edits back, each with a number of its own.
+    pub undos: Vec<(u64, changes::Change)>,
+    /// The rows of the open list that are on their way to new places.
+    pub glide: glide::Glide,
+    /// The same for the queue and the library, and for each part of the sidebar of Music.
+    pub queue_seats: glide::Seats,
+    pub library_seats: glide::Seats,
+    /// Those of its covers, by how wide they are meant to be.
+    pub cover_seats: HashMap<u32, glide::Seats>,
+    pub side_seats: HashMap<&'static str, glide::Seats>,
+    /// How far the next line of that is from its place.
+    pub side_off: Vec2,
+    /// Songs that wait for the page of the playlist they go to, which tells whether it has them.
+    pub adding: Option<repeats::Adding>,
+    /// The folders of the library that opened for songs that are dragged.
+    pub folders: folders::Folders,
+    pub undo_number: u64,
+    #[cfg(feature = "lab")]
+    pub edits_are_saved: bool,
+    /// To be taken back once the edit that is being saved is there.
+    pub undo_waits: Option<Option<u64>>,
     pub sleep: Option<SleepTimer>,
     pub credits: Option<credits::Modal>,
     pub cover_view: Option<cover_view::CoverView>,
@@ -1280,6 +1329,21 @@ pub struct View {
     pub selection_uri: String,
     pub selected_tracks: HashSet<String>,
     pub selection_anchor: Option<usize>,
+    /// What the list on the page was asked to do, and in which frame.
+    pub rows_act: Option<(picking::RowsAct, u64)>,
+    /// The edit that comes of it, for when the page is drawn: until then its rows are the ones from before.
+    pub rows_change: Option<changes::Change>,
+    /// The selected songs as the list said last, in the frame `picked_at`, and how much of their bar there is.
+    pub picked: picking::Picked,
+    pub picked_at: u64,
+    pub picked_shown: f32,
+    /// What the songs of the page were filtered by in the last frame, and which page that was.
+    pub sieve: find::Sieve,
+    pub sieve_on: Option<Route>,
+    /// How far the page was scrolled before something was looked for in it.
+    pub find_from: Option<f32>,
+    /// Where the rows of the page began in the last frame.
+    pub rows_top: f32,
 }
 /// An endless list on the search page.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1419,7 +1483,7 @@ fn parse_iso_seconds(s: &str) -> Option<i64> {
     Some(days_from_civil(y, m, d) * 86_400 + hh * 3_600 + mm * 60 + ss)
 }
 
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = y - i64::from(m <= 2);
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -1428,7 +1492,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -1491,9 +1555,10 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
         Route::Search(_) | Route::Genre(_) => Some(1),
         Route::Item(u, _) if u == LIKED => Some(2),
         Route::Recents(_) => Some(3),
-        Route::Files => Some(4),
-        Route::Themes | Route::Theme(_) => Some(5),
-        Route::Library(_) => Some(6),
+        Route::Stats => Some(4),
+        Route::Files => Some(5),
+        Route::Themes | Route::Theme(_) => Some(6),
+        Route::Library(_) => Some(7),
         _ => None,
     }
 }

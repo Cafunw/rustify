@@ -101,6 +101,10 @@ impl Desk {
         } else if self.stop_renaming(ctx) {
         } else if self.v.library_typing {
             self.search_library(ctx, false)
+        } else if self.v.apple.find_asked && !self.v.expanded {
+            self.stop_finding(ctx)
+        } else if self.v.selecting && !self.v.expanded && !self.v.editing {
+            self.clear_track_selection()
         } else if self.v.searching || !self.v.query.is_empty() && !self.v.expanded {
             self.leave_search(ctx)
         } else if self.v.editing {
@@ -199,6 +203,7 @@ impl Desk {
         self.v.library_drop_over = false;
         self.v.song_drop = None;
         self.v.drag_in_library = false;
+        self.v.drag_over_small = false;
         let show_news = self.news.as_ref().is_some_and(|news| {
             news.visible()
                 || (matches!(self.route, Route::Home(_))
@@ -384,6 +389,9 @@ impl Desk {
             let body = Rect { min: vec2(page.left(), top + TOOLBAR), max: page.max };
             let insets = (16., bar_h + gap + 20.);
             self.content(ctx, body, chrome, insets, insets, (28., 72.), lang_alpha, lang_slide);
+            let over = Rect { min: vec2(area.left(), body.top()), max: vec2(area.right(), bar.top()) };
+            self.find_field(ctx, over, chrome);
+            self.picked_bar(ctx, over, chrome)
         }
         self.v.page_targets = self.v.right_targets.len();
         self.dj.anchor = dj::NOWHERE;

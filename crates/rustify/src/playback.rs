@@ -7,6 +7,10 @@ use std::hash::{Hash, Hasher};
 pub fn queue_cover(b: Rect) -> Rect {
     sub(b, 4., 5., 38., 38.)
 }
+/// Whether songs are dragged that a list can take.
+pub fn songs_held(ctx: &Context) -> bool {
+    ctx.dragged::<library::Carried>().is_some()
+}
 struct QueueEntry {
     snapshot: usize,
     key: String,
@@ -536,6 +540,12 @@ impl Desk {
     }
     /// Cover of the current track. The next one turns up from behind the old one.
     pub fn now_cover(&mut self, ui: &mut Ui, a: Rect) {
+        let a = if self.v.player_bar.contains(a.center()) {
+            self.v.player_art = a;
+            self.gulped("player", a)
+        } else {
+            a
+        };
         let Some(t) = self.audio.now_playing.clone() else {
             return self.cover(ui, a, &ImageSet::default(), false, Icon::Heart);
         };
@@ -775,6 +785,7 @@ impl Desk {
     /// The player under the page. `small` puts the seek line on a row of its own.
     pub fn player_bar(&mut self, ui: &mut Ui, a: Rect, small: bool) {
         let w = a.width();
+        self.player_target(ui, a, self.look.radius);
         let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
         if speaking {
             self.v.seek = None;
@@ -831,7 +842,11 @@ impl Desk {
         for tool in Tool::FROM_THE_RIGHT.into_iter().filter(|t| tools.contains(t)) {
             let size = tool.width() + if tool == Tool::Volume { spare.min(50.) } else { 0. };
             x -= size;
-            let b = sub(a, x, 24., 36., 36.);
+            let mut b = sub(a, x, 24., 36., 36.);
+            if tool == Tool::Queue {
+                self.v.queue_button = b;
+                b = self.gulped("queue", b)
+            }
             let pane = |ui: &mut Ui, desk: &mut Self, i: Icon, label: &'static str, pane: Pane| {
                 if icon(ui, label, b, i, tr(label), desk.v.pane == pane) {
                     desk.flip(pane)
@@ -1146,8 +1161,17 @@ impl Desk {
         let old_keys: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
         // The names of artists in the lines, which lie below what drags a line.
         let mut names: Vec<(String, Rect, ArtistRef)> = Vec::new();
+        let (layer, top) = (ui.layer, self.v.queue_top);
         let (changed, responses) = ui.reorder_with_responses(id, entries, |ui, entry| {
             let b = row(ui, if flat { sidebar::ROW_HEIGHT } else { 48. });
+            // The copy in the hand is on a layer of its own.
+            let b = if ui.layer == layer {
+                let (off, shown) = self.v.queue_seats.seat(ui.ctx, Id::new(("queue-seat", &entry.key)), vec2(0., b.top() - top), b.height(), |_| vec2(0., b.top() - top));
+                ui.opacity *= shown;
+                b.translate(off)
+            } else {
+                b
+            };
             if !b.intersects(&ui.clip) {
                 return;
             }
@@ -1222,6 +1246,7 @@ impl Desk {
             }
             return;
         }
+        self.v.queue_rows.extend(entries.iter().zip(&responses).map(|(e, r)| (e.snapshot, r.rect)));
         // One that was dragged and put back is not clicked.
         let still = ui.ctx.input.pointer.is_none_or(|p| (p - ui.ctx.input.press_origin).length() <= 6.);
         for (entry, r) in entries.iter().zip(responses.iter()) {
@@ -1255,10 +1280,13 @@ impl Desk {
     /// What comes next. The current track stays out, the player already shows it.
     pub fn queue(&mut self, ui: &mut Ui) {
         if self.audio.upcoming.is_empty() {
+            let from = ui.next_pos().y;
             state(ui, Icon::Queue, tr("Nothing up next"), tr("Right-click a song to queue it"), None);
+            self.v.queue_rows.clear();
+            self.queue_target(ui, from);
             return;
         }
-        ScrollArea::new().id("next").fade(6., 28.).show(ui, |ui| {
+        ScrollArea::new().id("next").fade(6., 28.).drag_scroll(songs_held(ui.ctx)).show(ui, |ui| {
             ui.spacing = 2.;
             self.queue_groups(ui)
         })
@@ -1276,8 +1304,48 @@ impl Desk {
         }
         real
     }
+    /// Takes songs that are held over the list of those that come, which begins at `from`, and puts them where the
+    /// line is once they are let go.
+    fn queue_target(&mut self, ui: &mut Ui, from: f32) {
+        let rows = self.v.queue_rows.clone();
+        // The song that plays is above it, and part of the same list for the listener.
+        let seen = Rect { min: vec2(ui.clip.left(), (from - 100.).max(ui.clip.top())), ..ui.clip };
+        let id = ui.make_id("queue-target");
+        let over = ui.ctx.drag_over::<library::Carried>(seen) && self.v.queue_tab == 0;
+        let mut spot: (usize, f32) = ui.ctx.get(id);
+        if let Some(p) = ui.ctx.input.pointer.filter(|_| over) {
+            // Another device only takes them at the end of what was added.
+            let own = self.audio.upcoming.iter().take_while(|u| matches!(u.source, UpcomingSource::UserQueue(_))).count();
+            let far = self.remote_target().is_some();
+            // Below every song, and above the first of all. A place between two groups belongs to the upper one.
+            let top = rows.first().map(|(n, r)| (*n, r.top() - 1.));
+            let places = top.into_iter().chain(rows.iter().map(|(n, r)| (n + 1, r.bottom() + 1.)));
+            let near = places.filter(|(n, _)| !far || *n == own).min_by(|a, b| (a.1 - p.y).abs().total_cmp(&(b.1 - p.y).abs()));
+            spot = near.unwrap_or((0, from + 1.));
+            ui.ctx.set(id, spot);
+            self.v.song_drop = Some((tr("Add to queue"), Icon::Queue));
+            self.v.drag_over_small = true
+        }
+        let t = ui.ctx.animate_bool(id.with("shown"), over, Tuning::SNAP).clamp(0., 1.);
+        let a = rows.first().map_or_else(|| ui.available(), |r| r.1);
+        library::slot_line(ui, id.with("line"), rect(a.left() + 4., spot.1 - 8., a.width() - 8., 16.), t);
+        if over {
+            if let Some(songs) = ui.ctx.take_drop::<library::Carried>(seen) {
+                let cover = queue_cover(rect(a.left(), spot.1, a.width(), if css::spotify() { sidebar::ROW_HEIGHT } else { 48. }));
+                self.lands_in(cover, "queue-row");
+                self.queue_carried(ui.ctx, &songs, Some(spot.0))
+            }
+        }
+    }
     /// The coming songs by where they come from.
     pub fn queue_groups(&mut self, ui: &mut Ui) {
+        let from = ui.next_pos().y;
+        self.v.queue_rows.clear();
+        self.v.queue_top = from;
+        self.queue_lists(ui);
+        self.queue_target(ui, from)
+    }
+    fn queue_lists(&mut self, ui: &mut Ui) {
         let audio = self.audio.clone();
         let mut counts: HashMap<String, usize> = HashMap::new();
         let upcoming = self.queue_shown(ui.ctx);
@@ -1292,6 +1360,8 @@ impl Desk {
                 item: item.clone(),
             });
         }
+        let keys = || entries.iter().map(|e| Id::new(("queue-seat", &e.key))).collect();
+        self.v.queue_seats.begin(ui.ctx, Id::new("queue"), glide::sign(entries.iter().map(|e| &e.key)), keys);
         let mut user = Vec::new();
         let mut context = Vec::new();
         let mut autoplay = Vec::new();

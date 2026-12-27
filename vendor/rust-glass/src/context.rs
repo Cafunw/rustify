@@ -332,6 +332,7 @@ pub struct Context {
     tilt: Vec2,
     scroll_energy: f32,
     toasts: Vec<crate::widgets::toast::ToastState>,
+    pub(crate) toast_pressed: Option<u64>,
     open_popups: HashMap<Id, bool>,
     /// The popup that the press going on now has closed.
     dismissed: Option<Id>,
@@ -419,6 +420,7 @@ impl Context {
             tilt: Vec2::ZERO,
             scroll_energy: 0.0,
             toasts: Vec::new(),
+            toast_pressed: None,
             open_popups: HashMap::new(),
             dismissed: None,
             access: Access::default(),
@@ -1493,7 +1495,34 @@ impl Context {
 
     /// Shows a short message at the top of the window for a few seconds.
     pub fn toast(&mut self, icon: Option<crate::icon::Icon>, text: impl Into<String>) {
-        self.toasts.push(crate::widgets::toast::ToastState::new(icon, text.into()));
+        self.toasts.push(crate::widgets::toast::ToastState::new(icon, text.into(), None));
+    }
+    /// Like [`Self::toast`] with a button. The message stays longer, and
+    /// [`Self::take_toast_action`] returns `action` once the button is pressed.
+    pub fn toast_action(
+        &mut self,
+        icon: Option<crate::icon::Icon>,
+        text: impl Into<String>,
+        label: impl Into<String>,
+        action: u64,
+    ) {
+        let button = Some((label.into(), action));
+        self.toasts.push(crate::widgets::toast::ToastState::new(icon, text.into(), button));
+    }
+    /// Returns what the pressed button of a toast stands for, once.
+    pub fn take_toast_action(&mut self) -> Option<u64> {
+        self.toast_pressed.take()
+    }
+    /// Sends the toast with this action away, because what its button does is done or no longer possible.
+    pub fn close_toast(&mut self, action: u64) {
+        for t in self.toasts.iter_mut().filter(|t| t.action() == Some(action)) {
+            t.close();
+            self.repaint = true;
+        }
+    }
+    /// Where the last frame has buttons in its toasts, for a window that is moved by the same line.
+    pub fn toast_buttons(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.toasts.iter().filter_map(|t| t.place)
     }
     pub(crate) fn take_toasts(&mut self) -> Vec<crate::widgets::toast::ToastState> {
         std::mem::take(&mut self.toasts)

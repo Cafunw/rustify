@@ -28,6 +28,10 @@ pub enum Action {
     Larger,
     Smaller,
     UsualSize,
+    Undo,
+    Find,
+    SelectAll,
+    Remove,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -39,7 +43,7 @@ pub enum Action {
     GlobalSeekAhead,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 28] = [
+const ACTIONS: [(Action, &str, &str); 32] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -60,6 +64,10 @@ const ACTIONS: [(Action, &str, &str); 28] = [
     (Action::Larger, "Zoom in", "Ctrl++"),
     (Action::Smaller, "Zoom out", "Ctrl+-"),
     (Action::UsualSize, "Default size", "Ctrl+0"),
+    (Action::Undo, "Undo", "Ctrl+Z"),
+    (Action::Find, "Find in playlist", "Ctrl+F"),
+    (Action::SelectAll, "Select all songs", "Ctrl+A"),
+    (Action::Remove, "Remove from playlist", "Delete"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -100,7 +108,7 @@ impl Action {
     }
     /// Works in a text field too.
     fn while_typing(self) -> bool {
-        matches!(self, Self::Search | Self::FullScreen | Self::Larger | Self::Smaller | Self::UsualSize)
+        matches!(self, Self::Search | Self::Find | Self::FullScreen | Self::Larger | Self::Smaller | Self::UsualSize)
     }
 }
 
@@ -226,8 +234,7 @@ impl Shortcuts {
         self.caps(action).join("+")
     }
     fn action(&self, s: Shortcut) -> Option<Action> {
-        // Every other app searches with this one.
-        self.owner(s, false).or_else(|| (Shortcut::parse("Ctrl+F") == Some(s)).then_some(Action::Search))
+        self.owner(s, false)
     }
     fn owner(&self, s: Shortcut, global: bool) -> Option<Action> {
         // A later version may bring an action whose usual keys the listener gave to another.
@@ -348,6 +355,13 @@ impl Desk {
             Action::Larger => self.rescale(ctx, 1),
             Action::Smaller => self.rescale(ctx, -1),
             Action::UsualSize => self.rescale(ctx, 0),
+            Action::Undo => self.undo(ctx, None),
+            // Where there is no list it is the search, as in every other app.
+            Action::Find if self.v.expanded || !self.find_here(ctx) => self.act(ctx, Action::Search),
+            Action::Find => (),
+            Action::SelectAll | Action::Remove if self.v.expanded || self.v.menu.is_some() => (),
+            Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
+            Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.
@@ -599,7 +613,11 @@ mod tests {
         for (key, m) in [('+', CTRL), ('+', shift), ('=', CTRL)] {
             assert_eq!(pressed(Key::Char(key), m), Some(Action::Larger));
         }
-        assert_eq!(pressed(Key::Char('f'), CTRL), Some(Action::Search));
+        assert_eq!(pressed(Key::Char('f'), CTRL), Some(Action::Find));
+        assert_eq!(pressed(Key::Delete, NONE), Some(Action::Remove));
+        let typing = |key, m| keys.take(&mut input(&[(key, m)]), true, |_| true);
+        assert_eq!((typing(Key::Char('a'), CTRL), typing(Key::Delete, NONE)), (None, None), "a text field has them itself");
+        assert_eq!(typing(Key::Char('f'), CTRL), Some(Action::Find));
         assert_eq!(pressed(Key::Char('m'), NONE), Some(Action::Mute));
         assert_eq!(pressed(Key::Char('m'), shift), Some(Action::MiniPlayer));
         assert_eq!(pressed(Key::Char('m'), CTRL), None);

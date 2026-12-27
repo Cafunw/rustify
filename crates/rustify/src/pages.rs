@@ -273,6 +273,7 @@ impl Desk {
             (Route::Settings, _) => self.settings(ui),
             (Route::Themes, _) => self.themes_page(ui),
             (Route::Theme(id), _) => self.theme_page(ui, id),
+            (Route::Stats, _) => self.stats_page(ui),
             (Route::Home(id), _) => self.home(ui, route, id, p),
             (_, None) => self.pending(ui, route),
             (Route::Recents(from), Some(Page::Recent(r))) => self.recents(ui, *from, r),
@@ -432,13 +433,19 @@ impl Desk {
                 self.v.search_list = None;
             }
             self.keep_grids(ui, "page", route);
+            self.follow_find(ui, area.top() + insets.0);
             let mut scroll = ScrollArea::new()
                 .id("page")
                 .height(ui.available_height())
                 .fade(fade.0, fade.1)
-                .insets(insets.0, insets.1);
+                .insets(insets.0, insets.1 + self.picked_room());
             if column > 0. {
                 scroll = scroll.content_width(column);
+            }
+            // Rows of this playlist can be taken to where only scrolling shows it.
+            let sorts = ui.ctx.dragged::<library::Carried>().is_some_and(|s| s.rows_of(&route.uri()));
+            if sorts && ui.ctx.input.pointer.is_some_and(|p| !self.floats(p)) {
+                scroll = scroll.drag_scroll(true)
             }
             if css::apple() {
                 // At the edge of the window, not on the covers.
@@ -604,13 +611,15 @@ impl Desk {
                         order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
                     }
                 }
-                let order = self.found_in_page(ui.ctx, &l.tracks, order.as_deref()).or(order);
-                self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
+                let found = self.found_in_page(ui.ctx, &l.tracks, order.as_deref());
+                self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
+                self.nothing_found(ui, found.as_deref())
             }
             _ => {
                 let art = h.rows.art && ui.available_width() >= TIGHT;
-                let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref()).or(order);
-                self.rows(ui, Rows { art, order: found.as_deref(), ..h.rows });
+                let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref());
+                self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
+                self.nothing_found(ui, found.as_deref());
                 if let Page::Album(a) = p {
                     ui.space(16.);
                     para(ui, &a.copyright);
@@ -648,6 +657,13 @@ impl Desk {
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
         let combo = self.order_place(ui, 38., labels[idx]);
+        // In front of it in Spotify, whose list of orders is at the end of the line. Elsewhere behind it, and
+        // behind the direction where there is one.
+        let to = if css::spotify() { -40. } else { combo.width() + if current.key == PlaylistSort::Custom { 6. } else { 42. } };
+        let x = ui.ctx.animate(ui.make_id("find-at"), to, Tuning::SNAP);
+        if !css::spotify() || combo.left() - 40. >= self.v.head_actions.left() {
+            self.find_button(ui, sub(combo, x, 1., 32., 32.))
+        }
         if css::spotify() && self.mixes(uri) {
             let r = ui.interact(ui.make_id(("mixed-sort", uri)), combo, Sense::Hover);
             text(ui, sub(combo, 12., 0., combo.width() - 36., combo.height()), tr("Custom order"), 14., Weight::Medium, MUTED);
@@ -1007,7 +1023,7 @@ impl Desk {
         if s.episodes.is_empty() {
             state(ui, Icon::Mic, tr("Nothing here yet"), tr("New episodes show up on this page"), None);
         }
-        let find = if css::apple() { self.v.apple.find.trim().to_lowercase() } else { String::new() };
+        let find = self.sieve().word;
         let fits = |e: &podcast::Episode| e.name.to_lowercase().contains(&find);
         if !find.is_empty() && !s.episodes.iter().any(fits) {
             state(ui, Icon::Search, tr("No results"), "", None);
@@ -1417,7 +1433,14 @@ impl Desk {
     /// What was played, day by day.
     fn recents(&mut self, ui: &mut Ui, from: u64, r: &RecentsPage) {
         ui.spacing = 0.;
-        page_title(ui, tr("Recents"));
+        let a = page_title(ui, tr("Recents"));
+        if !self.v.rendering_old {
+            let label = tr("Listening stats");
+            let w = button_width(ui, label, 14., 51., 126.);
+            if a.width() >= w + 180. && pill(ui, "to-stats", sub(a, a.width() - w, 0., w, 36.), label, Some(Icon::Chart), false) {
+                self.go(Route::Stats)
+            }
+        }
         if r.items.is_empty() && from == 0 {
             state(ui, Icon::Clock, tr("Nothing played yet"), tr("What you play shows up here"), None);
             return;
@@ -2071,17 +2094,21 @@ impl Desk {
         if r.held && ui.ctx.dragged_id().is_none() && !matches!(self.route, Route::Library(_)) {
             if let Some(p) = r.pointer.filter(|p| (*p - ui.ctx.input.press_origin).length() > 6.0) {
                 if let Some(item) = card_library_item(c) {
+                    self.row_taken(ui.ctx, r.id);
                     ui.ctx.start_drag(r.id, Box::new(item), p - b.min, b.size());
                 }
             }
         }
         let dragging = ui.ctx.dragged_id() == Some(r.id);
+        if dragging {
+            // The cover in the hand goes back into the middle of that of the card.
+            let c = art.0.center();
+            self.drag_home(ui.ctx, landing::on_row(c.x - 28., c.y + 2.))
+        }
         let inside = !dragging && (r.held || r.hovered || self.over(ui, b));
         let h = ui.ctx.animate_bool(r.id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);
         let old = ui.opacity;
-        if dragging {
-            ui.opacity *= 0.5;
-        }
+        ui.opacity *= self.row_there(ui, r.id, dragging);
         let played = draw(self, ui, &r, h);
         ui.opacity = old;
         if played {
@@ -2508,7 +2535,7 @@ impl Desk {
                 || [Self::sort_id(), Self::more_id(), Self::key_menu_id()].iter().any(|id| ui.ctx.popup_open(*id))
                 || self.v.search_history_open
                 || self.v.suggest_open
-                || self.v.floating.iter().any(|r| r.contains(p))
+                || self.floats(p)
                 || self.dj.open && self.dj.bounds.contains(p)
         };
         inside(ui, a) && !ui.ctx.input.pointer.is_some_and(above)

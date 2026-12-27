@@ -31,12 +31,20 @@ pub struct ScrollArea {
     bars: bool,
     follow: Option<(f32, bool)>,
     speed: f32,
+    drag: bool,
     id: &'static str,
 }
 
 /// How fast content pulled past an end returns, as the rate of its decay per
 /// second.
 const RETURN: f32 = 47.0;
+/// How close to an end something that is dragged scrolls, in points.
+const DRAG_EDGE: f32 = 64.0;
+/// How fast that is at most, in points per second: at first, and more with every second it is held there, for this
+/// many seconds. That way it stops at a row close by and still gets through a long list.
+const DRAG_SPEED: f32 = 120.0;
+const DRAG_FASTER: f32 = 700.0;
+const DRAG_RAMP: f32 = 5.0;
 
 #[derive(Clone, Copy, Default)]
 struct Axis {
@@ -55,12 +63,28 @@ struct State {
     view_height: f32,
     /// The offset was set for a layout that is yet to be measured.
     restored: bool,
+    /// For how long something that is dragged is at an end.
+    drag_edge: f32,
 }
 
 impl Default for ScrollArea {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// How much something dragged at `y` scrolls an area whose content is seen from `low` to `high`: from -1 for up
+/// to 1 for down, faster towards the end.
+fn drag_pull(y: f32, low: f32, high: f32) -> f32 {
+    let near = DRAG_EDGE.min((high - low) * 0.25).max(1.0);
+    let deep = if y < low + near {
+        (y - low - near) / near
+    } else if y > high - near {
+        (y - high + near) / near
+    } else {
+        0.0
+    };
+    deep.clamp(-1.0, 1.0) * deep.abs().min(1.0)
 }
 
 impl ScrollArea {
@@ -79,6 +103,7 @@ impl ScrollArea {
             bars: true,
             follow: None,
             speed: 1.0,
+            drag: false,
             id: "scroll",
         }
     }
@@ -133,6 +158,12 @@ impl ScrollArea {
     /// How many times as fast as usual it goes to where it was scrolled.
     pub fn speed(mut self, speed: f32) -> Self {
         self.speed = speed;
+        self
+    }
+    /// Scrolls up and down while something is dragged close to the top or the bottom. Whether what is
+    /// dragged belongs here is up to the app.
+    pub fn drag_scroll(mut self, on: bool) -> Self {
+        self.drag = on;
         self
     }
     /// Whether the area has scroll bars at all.
@@ -233,6 +264,23 @@ impl ScrollArea {
         });
         let wheel = ui.scroll_wheel(id, view, self.x, self.y);
         let wheel = [wheel.x, wheel.y];
+        let pull = match ui.ctx.input.pointer {
+            Some(p) if self.drag && self.y && ui.ctx.dragged_id().is_some() && view.contains(p) => {
+                let (low, high) = (view.min.y + self.inset_top, view.max.y - self.inset_bottom);
+                drag_pull(p.y, low, high)
+            }
+            _ => 0.0,
+        };
+        s.drag_edge = if pull == 0.0 { 0.0 } else { (s.drag_edge + dt).min(DRAG_RAMP) };
+        if pull != 0.0 {
+            let ax = &mut s.axes[1];
+            let to = (ax.target + pull * (DRAG_SPEED + DRAG_FASTER * s.drag_edge) * dt).clamp(0.0, max[1]);
+            if to != ax.target {
+                ax.target = to;
+                s.last_move = ui.ctx.time;
+                ui.ctx.request_repaint();
+            }
+        }
         let limit = if ui.ctx.theme.reduce_motion { 0.5 } else { 46.0 };
         let mut shown = [0.0; 2];
         for a in 0..2 {
@@ -465,6 +513,16 @@ pub fn scroll_to(ui: &mut Ui, id: &'static str, offset: Vec2) {
     ui.ctx.request_repaint();
 }
 
+/// Like [`scroll_to`], for an offset that may lie past the end of the content as
+/// it was last laid out. Use it when the content is about to change its length.
+pub fn scroll_on(ui: &mut Ui, id: &'static str, offset: Vec2) {
+    scroll_to(ui, id, offset);
+    let id = ui.make_id(id);
+    let mut s: State = ui.ctx.get(id);
+    s.restored = true;
+    ui.ctx.set(id, s);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,6 +589,27 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_is_scrolled_to_in_content_that_gets_longer() {
+        let mut ctx = Context::new();
+        let (mut top, mut seen) = (0.0, Vec::new());
+        for t in 0..90 {
+            let length = if t < 4 { 320.0 } else { 2000.0 };
+            ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / 60.0, &[]);
+            region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                if t == 4 {
+                    scroll_on(ui, "scroll", vec2(0.0, 900.0));
+                }
+                let content = ScrollArea::new().id("scroll").insets(0.0, 0.0).show(ui, |ui| ui.allocate(vec2(400.0, length)));
+                top = content.top();
+            });
+            ctx.end_frame();
+            seen.push(-top);
+        }
+        assert!(seen[5] > 0.0 && seen[5] < 800.0, "on its way: {}", seen[5]);
+        assert!((seen[89] - 900.0).abs() < 1.0, "{}", seen[89]);
+    }
+
+    #[test]
     fn a_restored_offset_is_kept_for_content_of_a_new_length() {
         let mut ctx = Context::new();
         let (mut top, mut offset) = (0.0, 0.0);
@@ -551,6 +630,43 @@ mod tests {
             ctx.end_frame();
             assert_eq!((top, offset), (-wanted, wanted), "frame {t}");
         }
+    }
+
+    #[test]
+    fn what_is_dragged_to_an_end_scrolls_there() {
+        // Held at `y` in an area from 0 to 300 for a second, after it was scrolled by 500.
+        let held = |y: f32, on: bool, dragging: bool, seconds: usize| {
+            let mut ctx = Context::new();
+            let mut offset = 0.0;
+            for t in 0..60 * (seconds + 1) {
+                let events: &[Event] = match t {
+                    2 => &[Event::PointerMoved(vec2(50.0, 150.0)), Event::Scroll(vec2(0.0, -500.0))],
+                    59 => &[Event::PointerMoved(vec2(50.0, y)), Event::PointerDown],
+                    _ => &[],
+                };
+                ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / 60.0, events);
+                if t == 60 && dragging {
+                    ctx.start_drag(Id::new("song"), Box::new(1), Vec2::ZERO, vec2(20.0, 20.0));
+                }
+                region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                    ScrollArea::new().drag_scroll(on).show(ui, |ui| ui.space(3000.0));
+                    offset = scroll_offset(ui, "scroll").y;
+                });
+                ctx.end_frame();
+            }
+            offset
+        };
+        let rest = held(150.0, true, true, 1);
+        assert!((rest - 500.0).abs() < 1.0, "in the middle it stays: {rest}");
+        assert_eq!(held(296.0, false, true, 1), rest, "not asked for");
+        assert_eq!(held(296.0, true, false, 1), rest, "nothing is dragged");
+        let (down, up) = (held(296.0, true, true, 1), held(4.0, true, true, 1));
+        assert!(down > rest + 100.0 && up < rest - 100.0, "{up} {down}");
+        assert!(held(250.0, true, true, 1) < down - 50.0, "slower further from the end");
+        assert!(held(296.0, true, true, 2) - down > (down - rest) * 1.5, "and faster the longer it is held");
+        // It ends where the content does.
+        assert_eq!(held(299.0, true, true, 6), 2700.0);
+        assert_eq!(held(1.0, true, true, 6), 0.0);
     }
 
     #[test]

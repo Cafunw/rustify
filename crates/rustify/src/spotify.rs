@@ -24,7 +24,7 @@ const PLACE: f32 = 48.;
 const APART: f32 = 10.;
 const PICTURE: f32 = 24.;
 const LEAD: f32 = (PLACE + PICTURE) * 0.5 + 8.;
-const PLACES: [(Icon, &str, Route); 3] = [(Icon::Palette, "Themes", Route::Themes), (Icon::Clock, "Recents", Route::Recents(0)), (Icon::Folder, "Local files", Route::Files)];
+const PLACES: [(Icon, &str, Route); 4] = [(Icon::Palette, "Themes", Route::Themes), (Icon::Clock, "Recents", Route::Recents(0)), (Icon::Folder, "Local files", Route::Files), (Icon::Chart, "Listening stats", Route::Stats)];
 
 /// Color of the panels.
 pub fn panel_color() -> Color {
@@ -138,6 +138,9 @@ impl Desk {
                 Some(song) => self.lyrics_page(ctx, main, song, 1. - expand),
                 None => self.content(ctx, body, (1. - expand * 2.).max(0.), (SIDE, 32.), (SIDE, 32.), (0., 0.), 1., 0.),
             }
+            let shown = if lyrics_mode { 0. } else { (1. - expand * 2.).max(0.) };
+            self.find_field(ctx, main, shown);
+            self.picked_bar(ctx, main, shown);
             // After the page, whose scroll position it follows. It lies in the background all the same.
             self.page_panel(ctx, main, 1. - expand);
             self.profile_sticky(ctx, main, 1. - expand);
@@ -312,7 +315,7 @@ impl Desk {
             self.history_buttons(ui, sub(a, 12., 16., 72., 32.));
             let field = (w * 0.36).clamp(220., 474.).round();
             // In the middle, unless that leaves no room for the names on its other side.
-            let names = [0, 1, 2].map(|n| n as f32 * (PLACE + APART) + Self::named_place(ui, n)).into_iter().fold(0., f32::max);
+            let names = [0, 1, 2, 3].map(|n| n as f32 * (PLACE + APART) + Self::named_place(ui, n)).into_iter().fold(0., f32::max);
             let x = ((w - field - 56.) * 0.5).min(w - 52. - names - 8. - field - 56.).max(96.).round();
             let b = sub(a, x, 8., 48., 48.);
             let (r, h) = hit(ui, "Home", b, tr("Home"));
@@ -496,10 +499,12 @@ impl Desk {
         let t = ui.ctx.animate_bool(r.id.with("open"), open, Tuning::SNAP);
         let b = a.shrink(press(ui, &r));
         ui.painter().fill(b, button_corner(b.height()), card_color().lerp(WHITE, 0.06 * h.max(t)));
+        self.plus_target(ui, b, css::active().button_radius.unwrap_or(f32::MAX).min(b.height() * 0.5));
         let mid = if words { vec2(b.left() + 19., b.center().y) } else { b.center() };
+        let arm = self.gulped("plus", Rect::from_center_size(mid, Vec2::splat(12.4))).width() * 0.5;
         let color = if words { text_color() } else { muted_color().lerp(text_color(), h.max(t)) };
         let (sin, cos) = (t * std::f32::consts::FRAC_PI_4).sin_cos();
-        for arm in [vec2(cos, sin) * 6.2, vec2(-sin, cos) * 6.2] {
+        for arm in [vec2(cos, sin) * arm, vec2(-sin, cos) * arm] {
             ui.painter().line(mid - arm, mid + arm, 1.6, color)
         }
         if words {
@@ -524,6 +529,7 @@ impl Desk {
     }
     fn spotify_bar(&mut self, ui: &mut Ui, a: Rect) {
         let w = a.width();
+        self.player_target(ui, a.shrink2(vec2(4., 2.)), corner());
         let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
         if speaking {
             self.v.seek = None;
@@ -565,7 +571,12 @@ impl Desk {
         }
         for (i, label, pane) in [(Icon::Connect, "Devices", Pane::Connect), (Icon::MusicQueue, "Queue", Pane::Queue), (Icon::Lyrics, "Lyrics", Pane::Lyrics)] {
             x -= 34.;
-            if icon(ui, label, sub(a, x, 23., 34., 34.), i, tr(label), self.v.pane == pane) {
+            let mut b = sub(a, x, 23., 34., 34.);
+            if pane == Pane::Queue {
+                self.v.queue_button = b;
+                b = self.gulped("queue", b)
+            }
+            if icon(ui, label, b, i, tr(label), self.v.pane == pane) {
                 self.flip(pane)
             }
         }

@@ -273,6 +273,8 @@ pub enum PlayerCommand {
     PlayUpcoming(usize),
     /// Moves a track within the user queue, context order or autoplay tail.
     MoveUpcoming { from: usize, to: usize },
+    /// Puts tracks in front of the item at this index of the `upcoming` snapshot.
+    InsertUpcoming { at: usize, tracks: Vec<Track> },
     AppendDj { revision: u64, tracks: Vec<Track> },
     SkipDjSpeech(bool),
     /// How fast podcasts are played.
@@ -440,6 +442,10 @@ impl Player {
 
     pub fn move_upcoming(&self, from: usize, to: usize) {
         self.send(PlayerCommand::MoveUpcoming { from, to });
+    }
+
+    pub fn insert_upcoming(&self, at: usize, tracks: Vec<Track>) {
+        self.send(PlayerCommand::InsertUpcoming { at, tracks });
     }
 
     pub fn stop(&self) {
@@ -1050,6 +1056,46 @@ impl QueueModel {
             }
             _ => false,
         }
+    }
+
+    /// Puts tracks in front of the item at `at` in the current upcoming snapshot. They go where the item
+    /// before them comes from: the user queue, the context or the autoplay tail. In front of all of them
+    /// that is the user queue.
+    pub fn insert_upcoming(&mut self, at: usize, tracks: Vec<Track>) -> bool {
+        if tracks.is_empty() {
+            return false;
+        }
+        let items = self.upcoming(usize::MAX);
+        let before = at.min(items.len()).checked_sub(1).map(|i| items[i].source);
+        let many = tracks.len();
+        match before {
+            None => {
+                self.up_next.splice(0..0, tracks);
+            }
+            Some(UpcomingSource::UserQueue(i)) => {
+                self.up_next.splice(i + 1..i + 1, tracks);
+            }
+            Some(UpcomingSource::Context(i)) if self.shuffle && self.shuffle_order.len() == self.context_tracks.len() => {
+                let Some(place) = self.shuffle_order.iter().position(|x| *x == i) else { return false };
+                let from = self.context_tracks.len();
+                self.context_tracks.extend(tracks);
+                self.shuffle_order.splice(place + 1..place + 1, from..from + many);
+                // One of a context that starts over.
+                if place < self.shuffle_pos {
+                    self.shuffle_pos += many
+                }
+            }
+            Some(UpcomingSource::Context(i)) => {
+                self.context_tracks.splice(i + 1..i + 1, tracks);
+                if i < self.context_index {
+                    self.context_index += many
+                }
+            }
+            Some(UpcomingSource::Autoplay(i)) => {
+                self.autoplay_tracks.splice(i + 1..i + 1, tracks);
+            }
+        }
+        true
     }
 
     /// Selects an item from the current upcoming snapshot by index.
@@ -2279,6 +2325,12 @@ impl Engine {
                     self.publish();
                 }
             }
+            PlayerCommand::InsertUpcoming { at, tracks } => {
+                if self.queue.insert_upcoming(at, tracks) {
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
             PlayerCommand::Stop => {
                 self.pending = None;
                 self.pending_seek = None;
@@ -3013,6 +3065,49 @@ mod tests {
         assert_eq!(up[0].track.uri, "spotify:track:2");
         assert_eq!(up[1].track.uri, "spotify:track:0");
         assert_eq!(up[2].track.uri, "spotify:track:1");
+    }
+
+    #[test]
+    fn tracks_are_put_between_what_comes() {
+        let names = |q: &QueueModel| q.upcoming(20).iter().map(|u| u.track.uri[14..].to_string()).collect::<Vec<_>>().join(" ");
+        let new = || vec![track("x"), track("y")];
+        let queue = || {
+            let mut q = QueueModel::new();
+            q.set_context("ctx".into(), "c".into(), ["a", "b", "c", "d"].map(track).into(), 1);
+            q.add_to_queue(track("q"));
+            q.autoplay_tracks = vec![track("r"), track("s")];
+            q
+        };
+        let mut q = queue();
+        assert_eq!(names(&q), "q c d r s");
+        for (at, wanted) in [(0, "x y q c d r s"), (1, "q x y c d r s"), (2, "q c x y d r s"), (3, "q c d x y r s"), (4, "q c d r x y s"), (99, "q c d r s x y")] {
+            let mut q = queue();
+            assert!(q.insert_upcoming(at, new()));
+            assert_eq!(names(&q), wanted, "{at}");
+            // The song that plays stays the same, and so does what was before it.
+            assert_eq!(q.context_tracks[q.context_index].uri, "spotify:track:b");
+            let played: Vec<_> = std::iter::from_fn(|| q.next_track(true)).map(|t| t.uri[14..].to_string()).collect();
+            assert_eq!(played.join(" "), wanted);
+        }
+        assert!(!q.insert_upcoming(0, Vec::new()));
+        // Shuffled, the order of the songs is another one than that of the list.
+        q.shuffle = true;
+        q.shuffle_order = vec![2, 1, 3, 0];
+        q.shuffle_pos = 1;
+        assert_eq!(names(&q), "q d a r s");
+        assert!(q.insert_upcoming(2, new()));
+        assert_eq!(names(&q), "q d x y a r s");
+        assert_eq!(q.context_tracks[q.shuffle_order[q.shuffle_pos]].uri, "spotify:track:b");
+        // Over and over, songs that were there already come again.
+        q.repeat = RepeatMode::Context;
+        assert_eq!(names(&q), "q d x y a c b d x y a");
+        assert!(q.insert_upcoming(6, vec![track("z")]));
+        assert_eq!(names(&q), "q d x y a c z b d x y a");
+        assert_eq!(q.context_tracks[q.shuffle_order[q.shuffle_pos]].uri, "spotify:track:b");
+        // Without anything they are what plays next.
+        let mut q = QueueModel::new();
+        assert!(q.insert_upcoming(3, new()));
+        assert_eq!(names(&q), "x y");
     }
 
     #[test]

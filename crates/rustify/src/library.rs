@@ -88,8 +88,10 @@ pub struct Rows<'a> {
 /// How far outside of the window songs have to be let go to leave their list. The library is at the edge of
 /// it, and one that is only just missed there is not meant to take them away.
 const OUTSIDE: f32 = 16.;
+/// How long songs are held over a button until it opens what it is for, in seconds.
+const OPENS: f64 = 0.45;
 /// Size of the plate with what is dragged, and how far its cover and its text are from its left end.
-const PLATE: Vec2 = vec2(236., 56.);
+pub const PLATE: Vec2 = vec2(236., 56.);
 pub const PLATE_ART: f32 = 9.;
 pub const PLATE_TEXT: f32 = 56.;
 /// The middle of its cover, where it is held when it comes from a card, and its corner, where it is held while
@@ -112,8 +114,26 @@ pub struct Carried {
     rows: Vec<String>,
     /// Where on the plate the pointer holds them, as if the plate had been lifted off their row.
     hold: Vec2,
+    /// How far the left end of the plate was from that of the row.
+    lead: f32,
+    from: Arc<Origin>,
+}
+/// What a click on the row of a song plays: a list with this name, in the order it is shown in, from `at` on.
+struct Origin {
+    name: String,
+    uri: String,
+    tracks: Vec<Track>,
+    at: usize,
 }
 impl Carried {
+    #[cfg(test)]
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+    /// Whether they are rows of the listener's own playlist `uri`.
+    pub fn rows_of(&self, uri: &str) -> bool {
+        !self.rows.is_empty() && self.list == canonical_uri(uri)
+    }
     fn liked(&self) -> bool {
         matches!(self.list.as_str(), LIKED | LIKED_SONGS_URI)
     }
@@ -140,7 +160,7 @@ impl Carried {
 }
 /// What letting go of something that is dragged does where it is held.
 #[derive(Clone, Copy, PartialEq)]
-enum Held {
+pub enum Held {
     Rests,
     Joins,
     Leaves,
@@ -191,6 +211,55 @@ fn drop_mark(ui: &mut Ui, id: Id, a: Rect, round: f32, t: f32) {
             ui.painter().fill(a, round, color.fade(t))
         }
     }
+}
+/// The line between two rows where what is dragged goes, `t` of it: a drop of glass that is drawn long in the
+/// version of that, the thin line of Spotify, and in Music the one of macOS, which begins with a ring.
+pub fn slot_line(ui: &mut Ui, id: Id, a: Rect, t: f32) {
+    if t < 0.005 {
+        return;
+    }
+    let accent = accent_color();
+    let line = |tall: f32| Rect::from_center_size(a.center(), vec2(a.width() * lerp(0.86, 1., t), tall));
+    match css::skin() {
+        Skin::Glass => {
+            ui.painter().fill(line(12.), Corner::Capsule, accent.fade(0.14 * t));
+            let m = Material { tint: Some(accent.fade(0.8)), shadow: 0.1, ..ui.ctx.theme.regular };
+            let mut g = Glass::new(line(5.), Corner::Capsule, m).presence(t);
+            ui.ctx.prepare_glass(id, &mut g, false);
+            ui.painter().glass(&g);
+            ui.painter().stroke(line(5.), Corner::Capsule, 1., accent.lerp(Color::WHITE, 0.35).fade(0.9 * t))
+        }
+        Skin::Spotify => ui.painter().fill(line(2.), 1., accent.fade(t)),
+        Skin::Apple => {
+            let ring = Rect::from_center_size(vec2(a.left() + 4., a.center().y), Vec2::splat(8.));
+            ui.painter().fill(Rect { min: vec2(ring.right(), a.center().y - 1.), max: vec2(a.right(), a.center().y + 1.) }, 1., accent.fade(t));
+            ui.painter().stroke(ring.shrink(1.), Corner::Capsule, 2., accent.fade(t))
+        }
+    }
+}
+/// Where the rows `moving` go when they are let go in front of row `slot` of a list with these ids. Nothing
+/// when they are there already.
+fn place_between(uids: &[String], moving: &HashSet<&str>, slot: usize) -> Option<changes::Position> {
+    use changes::Position::*;
+    let moves = |i: &usize| moving.contains(uids[*i].as_str());
+    let mut at = (0..uids.len()).filter(moves);
+    let first = at.next()?;
+    let (last, more) = at.fold((first, 1), |(_, n), i| (i, n + 1));
+    if last + 1 - first == more && (first..=last + 1).contains(&slot) {
+        return None;
+    }
+    let rests = |i: &usize| !moves(i);
+    let slot = slot.min(uids.len());
+    let Some(above) = (0..slot).rev().find(rests) else { return Some(Top) };
+    // A row that was only just added has no id yet.
+    if !uids[above].is_empty() {
+        return Some(AfterUid(uids[above].clone()));
+    }
+    (slot..uids.len()).find(rests).filter(|i| !uids[*i].is_empty()).map(|i| BeforeUid(uids[i].clone()))
+}
+/// How far the row `i` gives way to what is held in front of row `slot`.
+fn gives_way(i: usize, slot: Option<usize>) -> f32 {
+    slot.map_or(0., |s| if i < s { -3. } else { 3. })
 }
 pub fn item_route(i: &LibraryItem) -> Option<Route> {
     match i.kind {
@@ -410,12 +479,13 @@ impl Desk {
         Some(items)
     }
     /// Where [`sidebar_index`] says they are. Home is above the page, next to the search.
-    fn places(&self) -> [(Icon, &'static str, Route); 7] {
+    fn places(&self) -> [(Icon, &'static str, Route); 8] {
         [
             (Icon::Home, "Home", Route::home()),
             (Icon::Search, "Search", Route::Search(String::new())),
             (Icon::Heart, "Liked Songs", Route::item(LIKED)),
             (Icon::Clock, "Recents", Route::Recents(0)),
+            (Icon::Chart, "Listening stats", Route::Stats),
             (Icon::Folder, "Local files", Route::Files),
             (Icon::Palette, "Themes", Route::Themes),
             (Icon::Books, "Library", Route::library()),
@@ -464,6 +534,10 @@ impl Desk {
         }
         if let Some(item) = ctx.take_drop::<LibraryItem>(shelf) {
             self.v.library_drop_over = false;
+            // To where the covers of its entries are, at the height it is let go at.
+            let y = ctx.input.pointer.map_or(shelf.center().y, |p| p.y);
+            let x = shelf.left() + (shelf.width() * 0.5).min(38.);
+            self.lands_in(Rect::from_center_size(vec2(x, y), Vec2::splat(36.)), &item.uri);
             if self.saved(&item.uri) {
                 ctx.toast(
                     Some(Icon::Check),
@@ -494,37 +568,67 @@ impl Desk {
                 None => (0..list.tracks.len()).filter(selected).collect(),
             };
             let row = |n: &usize| list.own?.uids.get(*n).filter(|x| !x.is_empty()).cloned();
+            let shown = |o: &[usize]| o.iter().filter_map(|n| list.tracks.get(*n).cloned()).collect();
+            let origin = Origin {
+                name: list.name.into(),
+                uri: list.uri.into(),
+                tracks: list.order.map_or_else(|| list.tracks.to_vec(), shown),
+                at: list.order.and_then(|o| o.iter().position(|n| *n == src)).unwrap_or(src),
+            };
             let songs = Carried {
+                from: Arc::new(origin),
                 tracks: picked.iter().filter_map(|n| list.tracks.get(*n).cloned()).collect(),
                 list: canonical_uri(list.uri),
                 // One that was only just added has no id yet.
                 rows: picked.iter().map(row).collect::<Option<_>>().unwrap_or_default(),
-                hold: ui.ctx.input.press_origin - vec2(r.rect.left() + from, r.rect.center().y - PLATE.y * 0.5),
+                hold: ui.ctx.input.press_origin - landing::on_row(r.rect.left() + from, r.rect.center().y).min,
+                lead: from,
             };
-            if songs.addable() || songs.leaves().is_some() {
+            if !songs.tracks.is_empty() {
+                // The row does not go pale all at once.
+                self.row_taken(ui.ctx, r.id);
                 ui.ctx.start_drag(r.id, Box::new(songs), p - r.rect.min, r.rect.size())
             }
         }
-        ui.ctx.dragged_id() == Some(r.id)
+        let carried = ui.ctx.dragged_id() == Some(r.id);
+        if carried {
+            self.drag_home(ui.ctx, landing::on_row(r.rect.left() + from, r.rect.center().y))
+        }
+        carried
     }
     /// Marks the entry `i` of the library at `a` while it can take the songs that are held over it, and
     /// adds them once they are let go there. It is called before the entry is drawn, which lies on the mark.
-    /// Returns whether it takes them.
-    pub fn song_target(&mut self, ui: &mut Ui, a: Rect, round: f32, i: &LibraryItem) -> bool {
+    /// They go into its cover at `art`. Returns whether it takes them.
+    pub fn song_target(&mut self, ui: &mut Ui, a: Rect, round: f32, i: &LibraryItem, art: Rect) -> bool {
         let seen = a.intersect(ui.clip);
         let songs = if ui.ctx.drag_over::<Carried>(seen) { ui.ctx.dragged::<Carried>() } else { None };
-        let takes = songs.and_then(|songs| Some((songs.joins(i)?, songs)));
         let id = ui.make_id(("song-target", &i.uri));
+        // A folder takes none itself. It opens for them.
+        if i.kind == LibraryKind::Folder {
+            let waits = songs.is_some_and(|s| s.addable());
+            let t = ui.ctx.animate_bool(id, waits, Tuning::SNAP).clamp(0., 1.);
+            drop_mark(ui, id, a, round, t * 0.6);
+            if waits {
+                self.hold_over_folder(ui.ctx, &i.uri)
+            }
+            return false;
+        }
+        let takes = songs.and_then(|songs| Some((songs.joins(i)?, songs)));
         let t = ui.ctx.animate_bool(id, takes.is_some(), Tuning::SNAP).clamp(0., 1.);
         drop_mark(ui, id, a, round, t);
         let Some((what, songs)) = takes else { return false };
-        self.v.song_drop = Some(what);
+        self.v.song_drop = Some((what, Icon::Plus));
         if ui.ctx.take_drop::<Carried>(seen).is_none() {
             return true;
         }
-        if i.kind == LibraryKind::Playlist {
+        // Songs that it has already go back to where they were, until the listener has decided.
+        let list = i.kind == LibraryKind::Playlist;
+        if self.pending.is_none() && !(list && self.has_songs(&i.uri, &songs.tracks)) {
+            self.lands_in(art, &i.uri)
+        }
+        if list {
             self.drop_selection(&songs);
-            self.change(ui.ctx, changes::Change::Add(i.uri.clone(), songs.tracks))
+            self.add_songs(ui.ctx, &i.uri, &i.name, songs.tracks)
         } else if self.saved(&songs.tracks[0].uri) {
             ui.ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"))
         } else {
@@ -532,10 +636,155 @@ impl Desk {
         }
         true
     }
+    /// The plus at `a` makes a new playlist of the songs that are let go over it. To be called before its sign is
+    /// drawn, which lies on the mark.
+    pub fn plus_target(&mut self, ui: &mut Ui, a: Rect, round: f32) {
+        let seen = a.expand(4.).intersect(ui.clip);
+        let songs = if ui.ctx.drag_over::<Carried>(seen) { ui.ctx.dragged::<Carried>().filter(Carried::addable) } else { None };
+        let id = ui.make_id("plus-target");
+        let t = ui.ctx.animate_bool(id, songs.is_some(), Tuning::SNAP).clamp(0., 1.);
+        drop_mark(ui, id.with("mark"), a, round, t);
+        let Some(songs) = songs else { return };
+        self.v.song_drop = Some((tr("Create playlist"), Icon::Plus));
+        self.v.drag_over_small = true;
+        if ui.ctx.take_drop::<Carried>(seen).is_some() {
+            self.lands_in(a, "plus");
+            self.drop_selection(&songs);
+            self.new_list_of(ui.ctx, songs.tracks)
+        }
+    }
     /// Songs that were dragged together are not selected any more, unless they have to wait for another edit.
     fn drop_selection(&mut self, songs: &Carried) {
         if self.pending.is_none() && songs.tracks.iter().all(|t| self.v.selected_tracks.contains(&t.uri)) {
             self.clear_track_selection()
+        }
+    }
+    /// Whether the songs that are held over the playlist `list` can be put between its rows: it is the one they
+    /// are from, and it is shown in its own order.
+    fn sorts_here(&self, songs: &Carried, list: &Rows) -> bool {
+        let whole = |o: &[usize]| o.len() == list.tracks.len() && o.iter().enumerate().all(|(i, n)| i == *n);
+        songs.rows_of(list.uri)
+            && list.own.is_some_and(|l| l.uids.len() == list.tracks.len())
+            && self.playlist_sort_for(list.uri, false).key == PlaylistSort::Custom
+            && list.order.is_none_or(whole)
+    }
+    /// In front of which row of `list` the songs go that are held over its rows in `area`, `n` of them and each
+    /// `step` tall. Lets go of there, they are moved.
+    pub fn row_slot(&mut self, ui: &mut Ui, list: &Rows, area: Rect, step: f32, n: usize) -> Option<usize> {
+        let seen = area.expand2(vec2(0., step * 0.5)).intersect(ui.clip);
+        if !ui.ctx.drag_over::<Carried>(seen) || !self.over(ui, seen) {
+            return None;
+        }
+        let (p, songs) = (ui.ctx.input.pointer?, ui.ctx.dragged::<Carried>()?);
+        if !self.sorts_here(&songs, list) {
+            return None;
+        }
+        let slot = (((p.y - area.top()) / step).round().max(0.) as usize).min(n);
+        let moving = songs.rows.iter().map(String::as_str).collect();
+        let place = place_between(&list.own?.uids, &moving, slot)?;
+        if ui.ctx.take_drop::<Carried>(seen).is_some() {
+            if self.pending.is_none() {
+                let above = list.own?.uids[..slot].iter().filter(|u| songs.rows.contains(u)).count();
+                self.lands_on(landing::on_row(area.left() + songs.lead, area.top() + step * ((slot - above) as f32 + 0.5)))
+            }
+            self.drop_selection(&songs);
+            self.v.glide.by_hand = true;
+            self.change(ui.ctx, changes::Change::Move(list.uri.into(), songs.rows, place));
+            return None;
+        }
+        Some(slot)
+    }
+    /// The line in front of row `slot`, which comes and goes with a motion. `y` is where it is.
+    pub fn row_line(&mut self, ui: &mut Ui, area: Rect, slot: Option<usize>, y: impl Fn(usize) -> f32) {
+        let id = ui.make_id("row-line");
+        let mut at: usize = ui.ctx.get(id);
+        let t = ui.ctx.animate_bool(id.with("shown"), slot.is_some(), Tuning::SNAP).clamp(0., 1.);
+        if let Some(slot) = slot {
+            at = slot;
+            ui.ctx.set(id, at)
+        }
+        let y = y(at);
+        slot_line(ui, id.with("line"), rect(area.left() + 4., y - 8., area.width() - 8., 16.), t)
+    }
+    /// How far a row is out of the way of what is held in front of row `slot`. Those of Spotify stay.
+    pub fn row_aside(&mut self, ui: &mut Ui, id: Id, i: usize, slot: Option<usize>) -> f32 {
+        if slot.is_some() {
+            self.v.rows_part = ui.ctx.time
+        }
+        if css::spotify() || ui.ctx.time - self.v.rows_part > 1. || self.v.rows_part == 0. {
+            return 0.;
+        }
+        ui.ctx.animate(id.with("aside"), gives_way(i, slot), Tuning::SNAP)
+    }
+    /// Plays what is carried, as a click on its row does. Several songs are played one after the other.
+    pub fn play_carried(&mut self, ctx: &mut Context, songs: &Carried) {
+        let (t, from) = (&songs.tracks[0], &songs.from);
+        if songs.tracks.iter().all(|t| self.track_blocked(t)) {
+            return ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
+        }
+        if let Route::Search(q) = &self.route {
+            let q = q.clone();
+            self.extra.remember(&q);
+            self.remember_history(recent_item_from_track(t))
+        }
+        if songs.tracks.len() > 1 {
+            self.start(&from.name, &from.uri, &songs.tracks, 0);
+            self.clear_track_selection()
+        } else if from.uri.is_empty() {
+            self.single(t)
+        } else {
+            self.start(&from.name, &from.uri, &from.tracks, from.at)
+        }
+    }
+    /// Puts what is carried in front of the song `at` of those that come, or at the end of the queue.
+    pub fn queue_carried(&mut self, ctx: &mut Context, songs: &Carried, at: Option<usize>) {
+        let tracks: Vec<Track> = songs.tracks.iter().filter(|t| !self.track_blocked(t)).cloned().collect();
+        if tracks.is_empty() {
+            return ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
+        }
+        match at.filter(|_| self.remote_target().is_none()) {
+            Some(at) => self.player.insert_upcoming(at, tracks),
+            None => tracks.iter().for_each(|t| self.queue_track_active(t, false)),
+        }
+        if songs.tracks.len() > 1 {
+            self.clear_track_selection()
+        }
+        ctx.toast(Some(Icon::Queue), tr("Added to queue"))
+    }
+    /// The player at `a` plays the songs that are let go over it. Its button for the queue opens the panel after
+    /// a moment, where they can be put in their place, and takes them as well. `round` is the corner of the
+    /// player. To be called before its content, which lies on the mark.
+    pub fn player_target(&mut self, ui: &mut Ui, a: Rect, round: f32) {
+        let button = std::mem::take(&mut self.v.queue_button);
+        // Without a song there is no cover yet. It comes at that end of the player.
+        let art = Some(std::mem::take(&mut self.v.player_art)).filter(|r| r.is_positive()).unwrap_or_else(|| sub(a, 14., a.height() * 0.5 - 20., 40., 40.));
+        self.v.player_bar = a;
+        let held = ui.ctx.drag_over::<Carried>(a);
+        let queue = held && ui.ctx.input.pointer.is_some_and(|p| button.contains(p));
+        let id = ui.make_id("player-target");
+        let t = ui.ctx.animate_bool(id, held && !queue, Tuning::SNAP).clamp(0., 1.);
+        drop_mark(ui, id.with("mark"), a, round, t);
+        let t = ui.ctx.animate_bool(id.with("queue"), queue, Tuning::SNAP).clamp(0., 1.);
+        if button.is_positive() {
+            drop_mark(ui, id.with("queue-mark"), button, button.height() * 0.5, t)
+        }
+        if !queue {
+            self.v.queue_since = None
+        }
+        if !held {
+            return;
+        }
+        self.v.song_drop = Some(if queue { (tr("Add to queue"), Icon::Queue) } else { (tr("Play"), Icon::Play) });
+        self.v.drag_over_small = true;
+        if let Some(songs) = ui.ctx.take_drop::<Carried>(a) {
+            if queue { self.lands_in(button, "queue") } else { self.lands_in(art, "player") }
+            if queue { self.queue_carried(ui.ctx, &songs, None) } else { self.play_carried(ui.ctx, &songs) }
+        } else if queue && self.v.pane != Pane::Queue {
+            let since = *self.v.queue_since.get_or_insert(ui.ctx.time);
+            if ui.ctx.time - since > OPENS {
+                self.v.queue_tab = 0;
+                self.flip(Pane::Queue)
+            }
         }
     }
     /// The preview of dragged songs. Let go of outside of the window, they leave their list.
@@ -543,13 +792,17 @@ impl Desk {
         let Some(p) = ctx.input.pointer else { return };
         let leaves = songs.leaves().filter(|_| !ctx.screen.expand(OUTSIDE).contains(p));
         if leaves.is_some() && ctx.input.released && !ctx.input.canceled {
+            if self.pending.is_none() {
+                self.v.drag_home = None
+            }
             if !songs.liked() {
                 self.drop_selection(&songs);
+                self.v.glide.by_hand = true;
                 self.change(ctx, changes::Change::Remove(songs.list, songs.rows))
             } else if self.saved(&songs.tracks[0].uri) {
                 self.like(ctx, &songs.tracks[0])
             }
-            return;
+            return self.land(ctx);
         }
         let t = &songs.tracks[0];
         let name = match songs.tracks.len() {
@@ -559,23 +812,28 @@ impl Desk {
         };
         let (held, status, sign) = match (leaves, self.v.song_drop) {
             (Some(s), _) => (Held::Leaves, s, Icon::Trash),
-            (_, Some(s)) => (Held::Joins, s, Icon::Plus),
+            (_, Some((s, sign))) => (Held::Joins, s, sign),
             _ => (Held::Rests, if songs.tracks.len() == 1 { t.artist_names.as_str() } else { "" }, Icon::Music),
         };
-        // Over the library it is small, so that the names there can be read.
-        let small = self.v.drag_in_library;
+        // Over the library and the queue it is small, so that the names there can be read.
+        let small = self.v.drag_in_library || self.v.drag_over_small;
         self.drag_plate(ctx, (p, songs.hold, small), held, (&t.art, false, Icon::Music), &name, (status, sign, false))
     }
     /// Floating preview that follows the pointer while a saveable card or a song is dragged.
     pub fn drag_preview(&mut self, ctx: &mut Context) {
-        if let Some(songs) = ctx.dragged::<Carried>() {
+        let songs = ctx.dragged::<Carried>();
+        let item = ctx.dragged::<LibraryItem>();
+        let outside = |p: Vec2| !ctx.screen.expand(OUTSIDE).contains(p);
+        // Nothing has taken it if it is still there in the frame it is let go in.
+        let left = ctx.input.released && !(songs.is_some() && ctx.input.pointer.is_some_and(outside));
+        if songs.is_none() && item.is_none() || left {
+            self.v.drag_since = None;
+            return self.land(ctx);
+        }
+        if let Some(songs) = songs {
             return self.song_preview(ctx, songs);
         }
-        let Some(item) = ctx.dragged::<LibraryItem>() else {
-            self.v.drag_since = None;
-            return;
-        };
-        let Some(p) = ctx.input.pointer else { return };
+        let (Some(item), Some(p)) = (item, ctx.input.pointer) else { return };
         let already = self.saved(&item.uri);
         let over = self.v.library_drop_over;
         let status = if already {
@@ -607,36 +865,47 @@ impl Desk {
         let w = lerp(whole, h + 34. * signed, tile);
         // It starts out where the row is. A row is longer than the plate, which comes into the hand then.
         let near = vec2(hold.x.clamp(14., whole - 14.), hold.y.clamp(10., h - 10.));
-        let a = plate_at(p, hold.lerp(near, lift).lerp(PLATE_CORNER, tile), vec2(w, h), s, out);
+        let at = plate_at(p, hold.lerp(near, lift).lerp(PLATE_CORNER, tile), vec2(w, h), s, out);
+        let p = landing::Plate { at, whole, tile, signed, held, art: art.clone(), round, icon: fallback, name: name.into(), status: status.into(), sign, known, speed: Vec2::ZERO };
+        self.draw_plate(ctx, &p, 0., 1.);
+        self.keep_plate(ctx, p)
+    }
+    /// Draws that plate, `cover` of the way to nothing but its cover, and as much of it as is `shown`.
+    pub fn draw_plate(&mut self, ctx: &mut Context, p: &landing::Plate, cover: f32, shown: f32) {
+        let landing::Plate { at: a, whole, tile, signed, held, round, sign, known, .. } = *p;
+        let h = a.height();
+        let s = (h / PLATE.y).min(1.);
         let layer = ctx.layer(Id::new("library-drag-preview"), Order::Tooltip);
         let mut ui = Ui::new(ctx, layer, Id::new("library-drag-preview"), a);
+        ui.opacity = shown;
         let color = held.color(ui.ctx.negative());
         let corner = match css::skin() {
             Skin::Glass => self.look.radius.min(h * 0.5),
-            Skin::Spotify => css::active().radius.map_or(6., |r| r.min(16.)),
-            Skin::Apple => 12.,
+            Skin::Spotify => css::active().radius.map_or(6., |r| r.min(16.)) * s,
+            Skin::Apple => 12. * s,
         };
         // Only glass is colored itself. The other two have plain plates with a colored sign.
         let liquid = css::skin() == Skin::Glass;
         let m = Material { tint: color.filter(|_| liquid).map(glass_tint), ..ui.ctx.theme.thick.over_text() };
-        let mut g = Glass::new(a, Corner::Radius(corner), m);
+        let mut g = Glass::new(a, Corner::Radius(corner), m).presence(shown * (1. - cover));
         ui.ctx.prepare_glass(Id::new("library-drag-glass"), &mut g, false);
         ui.painter().glass(&g);
-        self.cover(&mut ui, sub(a, 9., 9., 38., 38.), art, round, fallback);
+        let side = h - 18. * s;
+        self.cover(&mut ui, sub(a, 9. * s, 9. * s, side, side).lerp(&a, cover), &p.art, round, p.icon);
         let quiet = if known { accent_color() } else { MUTED };
         let (opacity, clip) = (ui.opacity, ui.clip);
         ui.opacity = opacity * (1. - 1.6 * tile).max(0.);
         ui.clip = clip.intersect(a);
-        text(&mut ui, sub(a, PLATE_TEXT, 9., whole - 92., 20.), name, 13.5, Weight::Semibold, WHITE);
+        text(&mut ui, sub(a, PLATE_TEXT, 9., whole - 92., 20.), &p.name, 13.5, Weight::Semibold, WHITE);
         // On colored glass its own color would be hard to read, and so would a dark one on a plate of Spotify.
         let words = color.map_or(quiet, |c| match css::skin() {
             Skin::Glass => c.lerp(WHITE, 0.55),
             Skin::Spotify if c.luma() < 0.5 => c.lerp(WHITE, 0.35),
             _ => c,
         });
-        text(&mut ui, sub(a, PLATE_TEXT, 29., whole - 92., 18.), status, 12., Weight::Regular, words);
+        text(&mut ui, sub(a, PLATE_TEXT, 29., whole - 92., 18.), &p.status, 12., Weight::Regular, words);
         ui.clip = clip;
-        ui.opacity = opacity * lerp(1., signed, tile);
+        ui.opacity = opacity * lerp(1., signed, tile) * (1. - cover);
         let at = vec2(a.right() - 22., a.center().y);
         match color.filter(|_| !liquid) {
             Some(c) => {
@@ -658,8 +927,8 @@ impl Desk {
         let round = self.nested(8., PLACE);
         let mut y = if tall { 8. } else { 10. };
         if tall {
-            self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 5.));
-            y += PLACE * 5. + 8.;
+            self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 6.));
+            y += PLACE * 6. + 8.;
             let b = sub(a, 8., a.height() - PLACE - 8., a.width() - 16., PLACE);
             let on = self.route == Route::Settings;
             let t = ui.ctx.animate_bool(ui.make_id("settings-on"), on, Tuning::SNAP).clamp(0., 1.);
@@ -668,7 +937,8 @@ impl Desk {
                 self.visit(Route::Settings)
             }
         } else {
-            let places = [1, 3, 4, 5].map(|n| self.places()[n].clone());
+            // The page of what was played leads to the numbers too.
+            let places = [1, 3, 5, 6].map(|n| self.places()[n].clone());
             let at = sidebar_index(&self.route);
             let cell = (w - 12.) / 4.;
             for (n, (i, label, route)) in places.into_iter().enumerate() {
@@ -723,7 +993,9 @@ impl Desk {
             self.search_library(ui.ctx, !on)
         }
         self.sort_button(ui, sub(b, w - 60., 0., 28., 28.), tr("Sort and view"));
-        if icon(ui, "create", sub(b, w - 28., 0., 28., 28.), Icon::Plus, tr("Create playlist or folder"), false) {
+        let plus = sub(b, w - 28., 0., 28., 28.);
+        self.plus_target(ui, plus, 14.);
+        if icon(ui, "create", self.gulped("plus", plus), Icon::Plus, tr("Create playlist or folder"), false) {
             self.popup(ui.ctx, Menu::Create)
         }
     }
@@ -735,10 +1007,10 @@ impl Desk {
     /// below them.
     fn place_rows(&mut self, ui: &mut Ui, a: Rect) {
         // A folder has a line of its own in the list.
-        let at = sidebar_index(&self.route).filter(|n| (1..6).contains(n) || self.route == Route::library());
+        let at = sidebar_index(&self.route).filter(|n| (1..7).contains(n) || self.route == Route::library());
         let last = ui.make_id("place-last");
         if let Some(n) = at {
-            ui.ctx.set(last, (n - 1) as f32 * PLACE + if n == 6 { LIBRARY_GAP } else { 0. })
+            ui.ctx.set(last, (n - 1) as f32 * PLACE + if n == 7 { LIBRARY_GAP } else { 0. })
         }
         let to: f32 = ui.ctx.get(last);
         let y = ui.ctx.animate(ui.make_id("place-at"), to, Tuning::SNAP);
@@ -746,10 +1018,10 @@ impl Desk {
         let mark = sub(a, 0., y, a.width(), PLACE);
         let round = self.nested(8., PLACE);
         ui.painter().fill(mark, round, accent_color().fade(0.16 * shown));
-        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(6).skip(1) {
+        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(7).skip(1) {
             let b = sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE);
             if label == "Liked Songs" {
-                self.song_target(ui, b, round, &loved());
+                self.song_target(ui, b, round, &loved(), sub(b, 11., 8., 22., 22.));
             }
             if place(ui, b, round, i, label, at == Some(n)) {
                 self.visit(route)
@@ -902,6 +1174,8 @@ impl Desk {
             text(ui, line, &s, 13., Weight::Regular, MUTED);
             return;
         }
+        let (items, deep) = self.unfolded(ui.ctx, items);
+        let held = playback::songs_held(ui.ctx);
         let (sort, view) = (self.extra.library_sort, self.extra.library_view);
         let (item, rail_item) = if css::spotify() { (64., 64.) } else { (ITEM, RAIL_ITEM) };
         let (shape, h, cols) = match view {
@@ -926,16 +1200,54 @@ impl Desk {
                 set_scroll_offset(ui, if grid { "covers" } else { "items" }, Vec2::ZERO);
                 self.v.shelf_row = 0
             }
+            if !grid {
+                let seat = |i: &LibraryItem| Id::new(("library-seat", &i.uri));
+                let place = Id::new((now, rail, cols));
+                self.v.library_seats.begin(ui.ctx, place, glide::sign([(Rc::as_ptr(&items) as usize, items.len())].iter()), || items.iter().map(seat).collect())
+            }
             if grid {
-                ScrollArea::new().id("covers").content_width(a.width() - 32.).fade(8., 24.).insets(6., 16.).show(ui, |ui| self.covers(ui, &items, COVER));
+                ScrollArea::new().id("covers").content_width(a.width() - 32.).fade(8., 24.).insets(6., 16.).drag_scroll(held).show(ui, |ui| self.covers(ui, &items, COVER));
                 return;
             }
-            ScrollArea::new().id("items").fade(8., 24.).insets(0., 12.).show_rows(ui, h, items.len().div_ceil(cols), |ui, range| {
-                for line in range {
-                    let b = row(ui, h);
+            let lines = items.len().div_ceil(cols);
+            ScrollArea::new().id("items").fade(8., 24.).insets(0., 12.).drag_scroll(held).show_rows(ui, h, lines, |ui, range| {
+                let all = row(ui, h * range.len() as f32);
+                let top = all.top() - h * range.start as f32;
+                // Those that are on their way out of view, or into it, are seen as well.
+                let spare = self.v.library_seats.spare();
+                for line in range.start.saturating_sub(spare)..(range.end + spare).min(lines) {
+                    let b = rect(all.left(), top + h * line as f32, all.width(), h);
                     for n in line * cols..((line + 1) * cols).min(items.len()) {
                         let c = if cols > 1 { sub(b, 12. + (n % cols) as f32 * h, 0., h, h) } else { b.shrink2(vec2(8., 0.)) };
-                        if let Some(step) = self.item(ui, c, &items[n], n, shape, cols) {
+                        let place = |n: usize| vec2((n % cols) as f32 * h, (n / cols) as f32 * h);
+                        let (off, shown) = self.v.library_seats.seat(ui.ctx, Id::new(("library-seat", &items[n].uri)), place(n), h, place);
+                        let mut c = c.translate(off);
+                        if spare > 0 && !c.intersects(&ui.clip) && !range.contains(&line) {
+                            continue;
+                        }
+                        let inside = deep.get(n).copied().unwrap_or(0) as f32;
+                        if inside > 0. && cols > 1 || inside > 0. && rail {
+                            // Covers say with what lies behind them that they are in the folder.
+                            ui.painter().fill(c, 8., Color::white(0.06 * shown))
+                        } else {
+                            c.min.x += folders::INSIDE * inside
+                        }
+                        let (old, clip) = (ui.opacity, ui.clip);
+                        ui.opacity = old * shown;
+                        if inside > 0. {
+                            ui.opacity *= self.v.folders.shown;
+                            if cols == 1 {
+                                // The folder lets it out as far as those below it have made room.
+                                let y = |m: usize| top + place(m).y + self.v.library_seats.way(ui.ctx, Id::new(("library-seat", &items[m].uri)), place(m), h, place).y;
+                                let (above, below) = folders::between(&deep, n);
+                                let (from, to) = (above.map_or(clip.top(), |m| y(m) + h), below.map_or(clip.bottom(), y));
+                                ui.clip.min.y = clip.top().max(from);
+                                ui.clip.max.y = clip.bottom().min(to).max(ui.clip.top())
+                            }
+                        }
+                        let step = self.item(ui, c, &items[n], n, shape, cols);
+                        (ui.opacity, ui.clip) = (old, clip);
+                        if let Some(step) = step {
                             let next = n.saturating_add_signed(step).min(items.len() - 1);
                             self.v.shelf_row = next;
                             ui.ctx.set_focus(Some(ui.make_id(("item", &items[next].uri))));
@@ -972,12 +1284,21 @@ impl Desk {
         let flat = css::spotify();
         let round = if flat { 6. } else { self.nested(8., PLACE) };
         ui.painter().fill(c, round, Color::white(0.14 * t + 0.07 * h * (1. - t)));
-        self.song_target(ui, c, round, i);
+        let art = match shape {
+            Shape::Cover(z) => Rect::from_center_size(c.center(), Vec2::splat(z)),
+            // A line of text has none, so they go into its name.
+            Shape::Line => sub(c, 8., 0., c.height(), c.height()),
+            Shape::Row => {
+                let z = if flat { 48. } else { 36. };
+                sub(c, 8., (c.height() - z) * 0.5, z, z)
+            }
+        };
+        self.song_target(ui, c, round, i, art);
+        let art = self.gulped(&i.uri, art);
         let color = if plays { accent_color() } else { WHITE };
         let line = item_line(i);
         match shape {
-            Shape::Cover(z) => {
-                let art = Rect::from_center_size(c.center(), Vec2::splat(z));
+            Shape::Cover(_) => {
                 self.item_art(ui, art, i);
                 if plays {
                     let m = Rect::from_center_size(art.max - vec2(9., 9.), vec2(20., 20.));
@@ -991,9 +1312,9 @@ impl Desk {
                 }
             }
             Shape::Row => {
-                let (z, x, name, weight, small) = if flat { (48., 68., 16., Weight::Regular, 14.) } else { (36., 54., 14.5, Weight::Semibold, 12.5) };
+                let (x, name, weight, small) = if flat { (68., 16., Weight::Regular, 14.) } else { (54., 14.5, Weight::Semibold, 12.5) };
                 let mid = c.height() * 0.5;
-                self.item_art(ui, sub(c, 8., mid - z * 0.5, z, z), i);
+                self.item_art(ui, art, i);
                 let w = c.width() - x - if plays { 32. } else { 8. };
                 // Without a second line the name sits in the middle.
                 let y = if line.is_empty() && !i.pinned { mid - 11. } else { mid - 19. };
@@ -1069,7 +1390,8 @@ impl Desk {
         let mut y = 12.;
         for (n, (i, label, route)) in self.places().into_iter().enumerate().skip(1) {
             if label == "Liked Songs" {
-                self.song_target(ui, sub(a, a.width() * 0.5 - 22., y, 44., 34.), round, &loved());
+                let b = sub(a, a.width() * 0.5 - 22., y, 44., 34.);
+                self.song_target(ui, b, round, &loved(), b.shrink2(vec2(5., 0.)));
             }
             if line(ui, y, i, label, at == Some(n)) {
                 self.visit(route)
@@ -1102,7 +1424,9 @@ impl Desk {
             let kinds = self.kinds(ui, sub(a, 0., 0., (a.width() - 80.).min(480.), 28.));
             row(ui, kinds);
             self.sort_button(ui, sub(a, a.width() - 68., -2., 32., 32.), tr("Sort"));
-            if icon(ui, "create", sub(a, a.width() - 32., -2., 32., 32.), Icon::Plus, tr("Create playlist or folder"), false) {
+            let plus = sub(a, a.width() - 32., -2., 32., 32.);
+            self.plus_target(ui, plus, 16.);
+            if icon(ui, "create", self.gulped("plus", plus), Icon::Plus, tr("Create playlist or folder"), false) {
                 self.popup(ui.ctx, Menu::Create)
             }
             ui.space(16.);
@@ -1125,11 +1449,23 @@ impl Desk {
         let w = self.grid_width(ui);
         let gap = self.look.space;
         let cols = model::tiles(w, wish, gap).0;
+        let top = ui.next_pos();
+        let seat = |i: &LibraryItem| Id::new(("cover-seat", &i.uri));
+        let mut seats = self.v.cover_seats.remove(&(wish as u32)).unwrap_or_default();
+        seats.begin(ui.ctx, Id::new((cols, w as u32)), glide::sign(items.iter().map(|i| &i.uri)), || items.iter().map(seat).collect());
+        let opacity = ui.opacity;
         for (n, b) in self.grid_cells(ui, items.len(), w, cols, vec2(gap, gap + 2.), |z| z + 46.) {
             let z = b.width();
             let i = &items[n];
+            let (dx, dy) = (z + gap, b.height() + gap + 2.);
+            let (off, shown) = seats.seat(ui.ctx, seat(i), b.min - top, dy, |n| vec2((n % cols) as f32 * dx, (n / cols) as f32 * dy));
+            let b = b.translate(off);
+            ui.opacity = opacity * shown;
+            if i.kind == LibraryKind::Folder && playback::songs_held(ui.ctx) {
+                self.song_target(ui, b.expand(4.), 10., i, sub(b, 0., 0., z, z));
+            }
             if i.kind != LibraryKind::Folder {
-                self.song_target(ui, b.expand(4.), 10., i);
+                self.song_target(ui, b.expand(4.), 10., i, sub(b, 0., 0., z, z));
                 self.tile(ui, ("tile", &i.uri), b, &item_card(i), Menu::library_item(i));
                 continue;
             }
@@ -1145,6 +1481,8 @@ impl Desk {
                 self.popup(ui.ctx, Menu::library_item(i))
             }
         }
+        ui.opacity = opacity;
+        self.v.cover_seats.insert(wish as u32, seats);
     }
     pub fn current(&self, u: &str) -> bool {
         self.audio.now_playing.as_ref().is_some_and(|t| t.uri == u)
@@ -1197,7 +1535,7 @@ impl Desk {
         out
     }
 
-    fn clear_track_selection(&mut self) {
+    pub fn clear_track_selection(&mut self) {
         self.v.selecting = false;
         self.v.selected_tracks.clear();
         self.v.selection_uri.clear();
@@ -1223,10 +1561,8 @@ impl Desk {
                     (display_index, anchor)
                 };
                 for i in a..=b.min(len.saturating_sub(1)) {
-                    if let Some(t) = at(i) {
-                        if offline::can_download(t) {
-                            self.v.selected_tracks.insert(t.uri.clone());
-                        }
+                    if let Some(t) = at(i).filter(|t| picking::pickable(list, t)) {
+                        self.v.selected_tracks.insert(t.uri.clone());
                     }
                 }
                 self.v.selection_anchor = Some(display_index);
@@ -1234,64 +1570,12 @@ impl Desk {
                 return;
             }
         }
-        if let Some(t) = at(display_index) {
-            if offline::can_download(t) {
-                if !self.v.selected_tracks.remove(&t.uri) {
-                    self.v.selected_tracks.insert(t.uri.clone());
-                }
-                self.v.selection_anchor = Some(display_index);
-                ui.ctx.request_repaint();
+        if let Some(t) = at(display_index).filter(|t| picking::pickable(list, t)) {
+            if !self.v.selected_tracks.remove(&t.uri) {
+                self.v.selected_tracks.insert(t.uri.clone());
             }
-        }
-    }
-
-    pub fn track_selection_bar(&mut self, ui: &mut Ui, list: &Rows) {
-        let a = row(ui, 44.);
-        ui.painter().fill(a, 8., Color::white(0.06));
-        let tracks = self.selected_tracks_in(list);
-        let count = self.v.selected_tracks.len();
-        let label = if count == 0 {
-            tr("Select tracks").to_string()
-        } else {
-            tf("{count} selected", &[("count", &count.to_string())])
-        };
-        let room = (a.width() - 340.).max(110.);
-        let l = clamp(ui, &label, 13.5, Weight::Semibold, room, 1);
-        ui.painter().text(vec2(a.left() + 14., a.center().y - l.size.y * 0.5), &l, WHITE);
-        let can = !tracks.is_empty();
-        let mut x = a.right() - 8.;
-        let cancel_w = 32.;
-        let cancel = rect(x - cancel_w, a.top() + 6., cancel_w, 32.);
-        let clear = icon(ui, "select-cancel", cancel, Icon::Close, tr("Cancel"), false);
-        x -= cancel_w + 8.;
-        let dl = tr("Download");
-        let dl_w = (ui.ctx.measure(dl, 13.5, Weight::Semibold).x + 44.).max(94.);
-        let dl_rect = rect(x - dl_w, a.top() + 6., dl_w, 32.);
-        let old = ui.enabled;
-        ui.enabled = old && can;
-        let download = pill(ui, "select-download", dl_rect, dl, Some(Icon::Download), false);
-        ui.enabled = old;
-        x -= dl_w + 8.;
-        let to_label = tr("Download to…");
-        let to_w = (ui.ctx.measure(to_label, 13.5, Weight::Semibold).x + 44.).max(112.);
-        let mut to_folder = false;
-        if x - to_w > a.left() + 90. {
-            let to_rect = rect(x - to_w, a.top() + 6., to_w, 32.);
-            ui.enabled = old && can;
-            to_folder = pill(ui, "select-download-to", to_rect, to_label, Some(Icon::Folder), false);
-            ui.enabled = old;
-        }
-        if clear {
-            self.clear_track_selection();
+            self.v.selection_anchor = Some(display_index);
             ui.ctx.request_repaint();
-        } else if can && download {
-            let source = list.uri.to_string();
-            self.clear_track_selection();
-            self.start_export(ui.ctx, tracks, source, None);
-        } else if can && to_folder {
-            let source = list.uri.to_string();
-            self.clear_track_selection();
-            self.pick_download_folder(ui.ctx, Some(offline::ExportPick { tracks, source }));
         }
     }
 
@@ -1314,10 +1598,8 @@ impl Desk {
         let tempo_w = if mix && w > 520. { 76. + (ui.ctx.measure(tr("Key"), 12.5, Weight::Medium).x + 16.).clamp(74., 110.) } else { 0. };
         let plays = !mix && w > 860. && ts.iter().take(30).any(|t| t.playcount.is_some());
         let flat = css::spotify();
-        if self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri {
-            self.track_selection_bar(ui, &list);
-        }
-        let choosing = self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri;
+        self.answer_rows(ui, &list);
+        let choosing = self.choosing(&list);
         let liked_page = list.uri == LIKED || list.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
         let added = w > 760. && (liked_page || flat && ts.iter().take(30).any(|t| !t.added_at.is_empty()));
         const DATE_W: f32 = 132.;
@@ -1373,13 +1655,25 @@ impl Desk {
         let first = ((ui.clip.top() - area.top()) / step).floor().max(0.) as usize;
         let last = (((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize).min(n);
         let opacity = ui.opacity;
-        for i in first..last {
+        let places = self.row_places(ui, &list, area, step, n, first..last);
+        let slot = self.row_slot(ui, &list, area, step, n);
+        let (enabled, layer) = (ui.enabled, ui.layer);
+        for place in places {
+            let i = place.i;
+            ui.layer = layer;
             let src = list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
-            let Some(t) = ts.get(src) else { continue };
-            let b = sub(area, 0., step * i as f32, w, if flat { h } else { h - 2. });
+            // One that leaves is not in the list any more, and only looks as it did there.
+            let live = place.gone.is_none();
+            let Some(t) = place.gone.as_ref().or_else(|| ts.get(src)) else { continue };
+            let id = ui.make_id((if live { "row" } else { "row-gone" }, list.limit, i, &t.uri));
+            ui.enabled = enabled && live;
+            let targets = self.v.right_targets.len();
+            // Between mixed songs there is room already.
+            let aside = if mix || !live { 0. } else { self.row_aside(ui, id, i, slot) };
+            let b = sub(area, 0., place.y + aside, w, if flat { h } else { h - 2. });
+            self.lifted_row(ui, id.with("lifted"), b, if flat { 4. } else { h * 0.24 }, place.lift);
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
-            let id = ui.make_id(("row", list.limit, i, &t.uri));
-            let source = list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
+            let source = list.own.filter(|_| live).and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
             let name = if t.title.is_empty() {
                 tr("Untitled")
@@ -1390,44 +1684,42 @@ impl Desk {
             let all = if flat || mix { b } else { sub(b, 0., -1., w, h) };
             let (r, _) = hit(ui, id, all, name);
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
-            let carried = self.carry_song(ui, &r, &list, src, from);
-            ui.opacity = opacity * if carried { 0.5 } else { 1. };
+            let carried = live && self.carry_song(ui, &r, &list, src, from);
+            ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried);
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
-            let inside = ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, all)) || menu_open;
+            let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, all)) || menu_open);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
             // It comes at once and leaves slowly, which looks calm while the pointer goes over the songs.
             let light = ui.ctx.animate_bool(id.with("light"), inside, Tuning::new(if inside { 0.16 } else { 0.5 }, 1.));
             let on = self.current(&t.uri);
-            let pickable = offline::can_download(t);
+            let pickable = picking::pickable(&list, t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
+            let marked = ui.ctx.animate_bool(id.with("mark"), choosing && pickable, Tuning::SNAP).clamp(0., 1.);
+            let check = ui.ctx.animate_bool(id.with("picked"), picked, picking::mark_motion());
             if flat {
                 let base = Color::white(0.1 * light);
-                ui.painter().fill(b, 4., base.lerp(accent_color().fade(0.2), if picked { 1. } else { 0. }));
+                ui.painter().fill(b, 4., base.lerp(accent_color().fade(0.2), check.clamp(0., 1.)));
             } else {
                 let base = Color::white(0.075 * light).lerp(accent_color().fade(0.13), if on { 1. } else { 0. });
-                ui.painter().fill(b, h * 0.24, base.lerp(accent_color().fade(0.16), if picked { 1. } else { 0. }));
+                ui.painter().fill(b, h * 0.24, base.lerp(accent_color().fade(0.16), check.clamp(0., 1.)));
             }
             let index = mid(0., 42.);
-            if choosing && pickable {
-                let c = index.center();
-                if picked {
-                    ui.painter().icon(c, 19., Icon::CheckCircle, accent_color());
-                } else {
-                    let ring = Rect::from_center_size(c, Vec2::splat(18.));
-                    ui.painter().stroke(ring, Corner::Capsule, 1.6, WHITE.fade(0.4 + 0.35 * hover));
-                }
-            } else if hover > 0.01 {
+            picking::mark(ui, index.center(), marked, check, hover, WHITE);
+            let (whole, there) = (ui.opacity, 1. - marked);
+            ui.opacity = whole * there;
+            if hover > 0.01 && there > 0.01 {
                 let glyph = if self.audio.is_on() && self.is_here(list.uri, t, i) { Icon::Pause } else { Icon::Play };
                 ui.painter().icon(index.center(), 15., glyph, WHITE.fade(hover));
             }
-            if on && hover < 0.99 && !(choosing && pickable) {
+            if on && hover < 0.99 && there > 0.01 {
                 let old = ui.opacity;
                 ui.opacity *= 1. - hover;
                 bars(ui, index.center(), 15., self.audio.is_on());
                 ui.opacity = old;
-            } else if hover < 0.99 && !(choosing && pickable) {
+            } else if hover < 0.99 && there > 0.01 {
                 center(ui, index, &(i + 1).to_string(), if flat { 14.5 } else { 13. }, Weight::Regular, muted_color().fade(1. - hover));
             }
+            ui.opacity = whole;
             if list.art {
                 let z = if flat { 40. } else { h - 10. };
                 self.cover(ui, sub(b, if flat { 46. } else { 42. }, (b.height() - z) * 0.5, z, z), &t.art, false, Icon::Music);
@@ -1462,9 +1754,9 @@ impl Desk {
                 mixer::key_chip(ui, mid(tempo_x + 76., 60.), &tempo)
             }
             // The player passes over what it cannot play.
-            let later = (i + 1..n).filter(|_| mix && t.is_playable()).filter_map(|n| ts.get(list.order.map_or(n, |o| o[n])));
+            let later = (i + 1..n).filter(|_| mix && live && t.is_playable()).filter_map(|n| ts.get(list.order.map_or(n, |o| o[n])));
             if let Some(next) = later.into_iter().find(|t| t.is_playable() && !self.track_blocked(t)) {
-                self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, step * i as f32 + h, w - 46., mixer::GAP), list.uri, [t, next])
+                self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, place.y + h, w - 46., mixer::GAP), list.uri, [t, next])
             }
             if let Some(al) = t.album.as_ref().filter(|_| album) {
                 let a = mid(album_x, date_x - album_x - 14.);
@@ -1496,7 +1788,9 @@ impl Desk {
             ui.opacity *= hover;
             let dots = icon(ui, id.with("dots"), sub(b, w - 38., y - 17., 34., 34.), Icon::Ellipsis, tr("Song options"), false);
             ui.opacity = old;
-            if dots || on_album || r.secondary_clicked && !on_artist {
+            if !live {
+                self.v.right_targets.truncate(targets)
+            } else if dots || on_album || r.secondary_clicked && !on_artist {
                 self.popup(ui.ctx, Menu::track(t.clone(), source))
             } else if r.clicked() && !carried {
                 let mods = ui.ctx.input.modifiers;
@@ -1526,7 +1820,11 @@ impl Desk {
                 }
             }
         }
-        ui.opacity = full
+        ui.opacity = full;
+        (ui.enabled, ui.layer) = (enabled, layer);
+        // In the middle between two rows, and that is a little above the next one where they are apart.
+        let gap = if mix { mixer::GAP * 0.5 } else if flat { 0. } else { 1. };
+        self.row_line(ui, area, slot, |i| area.top() + step * i as f32 - gap)
     }
     pub fn files(&mut self, ui: &mut Ui, ts: &[Track]) {
         ui.spacing = 0.;
@@ -1590,7 +1888,11 @@ impl Desk {
             self.scan()
         }
         let w = (a.width() - add - rescan - 24.).clamp(120., 320.);
-        self.v.editing |= ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
+        let field = ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)));
+        self.v.editing |= field.focused;
+        if std::mem::take(&mut self.v.local_focus) {
+            ui.ctx.set_focus(Some(field.id))
+        }
         ui.space(12.);
         let q = self.v.local_filter.trim().to_lowercase();
         let filter: Vec<Track> = if q.is_empty() {
@@ -2916,9 +3218,37 @@ mod tests {
         }
     }
     #[test]
+    fn rows_go_between_others_and_not_where_they_are() {
+        use changes::Position::*;
+        let uids: Vec<String> = "abcdef".chars().map(String::from).collect();
+        let place = |uids: &[String], moving: &str, slot| {
+            let moving: Vec<String> = moving.chars().map(String::from).collect();
+            match place_between(uids, &moving.iter().map(String::as_str).collect(), slot) {
+                None => "stays".into(),
+                Some(Top) => "top".into(),
+                Some(Bottom) => "bottom".into(),
+                Some(AfterUid(u)) => format!("after {u}"),
+                Some(BeforeUid(u)) => format!("before {u}"),
+            }
+        };
+        for (moving, slot, wanted) in [
+            ("c", 0, "top"), ("c", 1, "after a"), ("c", 2, "stays"), ("c", 3, "stays"), ("c", 4, "after d"), ("c", 6, "after f"), ("a", 0, "stays"), ("f", 6, "stays"),
+            // Several of them, together or apart, come together where they go.
+            ("bc", 2, "stays"), ("bc", 3, "stays"), ("bc", 4, "after d"), ("bd", 3, "after c"), ("bd", 2, "after a"), ("ab", 1, "stays"), ("ac", 1, "top"), ("abcdef", 3, "stays"), ("x", 3, "stays"),
+        ] {
+            assert_eq!(place(&uids, moving, slot), wanted, "{moving} {slot}");
+        }
+        // Rows without an id yet are no neighbors.
+        let mut new = uids.clone();
+        new[3].clear();
+        assert_eq!(place(&new, "a", 4), "before e");
+        new[4].clear();
+        assert_eq!(place(&new, "a", 4), "stays");
+    }
+    #[test]
     fn dragged_songs_join_own_playlists_and_leave_only_those() {
         let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
-        let carried = |uris: &[&str], list: &str, rows: &[&str]| Carried { hold: PLATE_GRIP, tracks: uris.iter().map(|u| song(u)).collect(), list: list.into(), rows: rows.iter().map(|r| r.to_string()).collect() };
+        let carried = |uris: &[&str], list: &str, rows: &[&str]| Carried { from: Arc::new(Origin { name: String::new(), uri: list.into(), tracks: Vec::new(), at: 0 }), hold: PLATE_GRIP, lead: 0., tracks: uris.iter().map(|u| song(u)).collect(), list: list.into(), rows: rows.iter().map(|r| r.to_string()).collect() };
         let list = |uri: &str, by: &str| LibraryItem { uri: uri.into(), kind: LibraryKind::Playlist, subtitle: by.into(), ..Default::default() };
         let (here, other, theirs) = (list("spotify:playlist:here", "You"), list("spotify:playlist:other", "You"), list("spotify:playlist:theirs", "Spotify"));
 

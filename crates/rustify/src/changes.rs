@@ -1,9 +1,13 @@
 //! Serialize dependent writes. Keep just the affected page Arcs for rollback.
 use super::*;
-use actions::{PlaylistPosition as Position, RootlistPosition as Root};
+pub use actions::PlaylistPosition as Position;
+use actions::RootlistPosition as Root;
+use std::collections::{HashMap, HashSet};
 #[derive(Clone)]
 pub enum Change {
     Like(Track, bool),
+    /// The same for several songs.
+    Likes(Arc<[Track]>, bool),
     Save(LibraryItem, bool),
     Follow(String, bool),
     Pin(String, bool),
@@ -14,25 +18,268 @@ pub enum Change {
     Add(String, Arc<[Track]>),
     /// Rows of a playlist, by their ids.
     Remove(String, Vec<String>),
-    Move(String, String, Position),
+    /// Rows of a playlist by their ids, in the order they have there.
+    Move(String, Vec<String>, Position),
     Place(String, Root),
+    /// Takes an edit of the songs of a playlist back.
+    Restore(String, Back),
 }
 use Change::*;
+/// One request that edits the songs of a playlist.
+#[derive(Clone)]
+enum Step {
+    Add(Vec<Track>, Position),
+    Remove(Vec<String>),
+    Move(Vec<String>, Position),
+}
+/// A row of a playlist as it was before an edit. A song that is added again gets a new id, so its uri and
+/// its place tell where it is as well.
+#[derive(Clone)]
+pub struct Row {
+    uid: String,
+    uri: String,
+    at: usize,
+}
+/// Songs that were one below the other, and the row above them.
+#[derive(Clone)]
+pub struct Run {
+    after: Option<Row>,
+    songs: Vec<(Row, Track)>,
+}
+/// What an edit has done to the songs of a playlist.
+#[derive(Clone)]
+pub enum Back {
+    Added(Arc<[Track]>),
+    Removed(Vec<Run>),
+    Moved(Vec<Run>),
+}
+/// How many edits can be taken back.
+const UNDOS: usize = 30;
 /// Spotify takes no more songs for a playlist in one request.
 const AT_ONCE: usize = 100;
+/// And no more that are liked.
+const LIKES_AT_ONCE: usize = 50;
 pub struct Undo {
     pages: Pages,
     keys: Vec<Route>,
     delete: Option<String>,
     pub message: &'static str,
     membership: Option<(String, bool)>,
-    liked: Option<(String, bool)>,
+    /// Which songs of the edit were liked before it.
+    liked: Vec<(String, bool)>,
+    /// What takes the edit back once it is saved.
+    back: Option<Change>,
+    /// The edit takes back another one, which stays there when it fails.
+    undoes: Option<(u64, Change)>,
 }
-impl Change {
+/// The rows with these ids, those next to each other together.
+fn runs(l: &PlaylistPage, ids: &[String]) -> Vec<Run> {
+    let ids: HashSet<&str> = ids.iter().map(String::as_str).filter(|id| !id.is_empty()).collect();
+    let row = |at: usize| Row { uid: l.uids[at].clone(), uri: l.tracks[at].uri.clone(), at };
+    let mut out: Vec<Run> = Vec::new();
+    let mut open = false;
+    for at in 0..l.uids.len().min(l.tracks.len()) {
+        if !ids.contains(l.uids[at].as_str()) {
+            open = false;
+            continue;
+        }
+        if !open {
+            out.push(Run { after: at.checked_sub(1).map(row), songs: Vec::new() });
+            open = true
+        }
+        if let Some(run) = out.last_mut() {
+            run.songs.push((row(at), l.tracks[at].clone()))
+        }
+    }
+    out
+}
+impl Back {
     fn message(&self) -> &'static str {
         match self {
-            Like(_, true) => tr("Added to Liked Songs"),
-            Like(_, false) => tr("Removed from Liked Songs"),
+            Back::Added(_) => tr("Removed from playlist"),
+            Back::Removed(_) => tr("Added to playlist"),
+            Back::Moved(_) => tr("Track moved"),
+        }
+    }
+    /// What has to be done to the list as it is now. Nothing if its rows have no ids.
+    fn steps(&self, l: &PlaylistPage) -> Vec<Step> {
+        if l.uids.len() != l.tracks.len() {
+            return Vec::new();
+        }
+        let find = |r: &Row, taken: &[String]| {
+            let known = l.uids.iter().position(|u| !u.is_empty() && *u == r.uid);
+            known.or_else(|| {
+                let same = |i: &usize| l.tracks[*i].uri == r.uri && !l.uids[*i].is_empty() && !taken.contains(&l.uids[*i]);
+                (0..l.tracks.len()).filter(same).min_by_key(|i| i.abs_diff(r.at))
+            })
+        };
+        let place = |after: &Option<Row>| {
+            let Some(r) = after else { return Position::Top };
+            let at = find(r, &[]).or_else(|| Some(r.at.min(l.uids.len().checked_sub(1)?)));
+            at.map(|i| l.uids[i].clone()).filter(|u| !u.is_empty()).map_or(Position::Bottom, Position::AfterUid)
+        };
+        match self {
+            // They went to the end, and the same songs may have been in the list before.
+            Back::Added(ts) => {
+                let mut left: HashMap<&str, usize> = HashMap::new();
+                for t in ts.iter() {
+                    *left.entry(&t.uri).or_default() += 1
+                }
+                let mut ids = Vec::new();
+                for (t, uid) in l.tracks.iter().zip(&l.uids).rev() {
+                    if let Some(n) = left.get_mut(t.uri.as_str()).filter(|n| **n > 0) {
+                        *n -= 1;
+                        ids.push(uid.clone())
+                    }
+                }
+                vec![Step::Remove(ids)]
+            }
+            Back::Removed(runs) => {
+                runs.iter().map(|r| Step::Add(r.songs.iter().map(|s| s.1.clone()).collect(), place(&r.after))).collect()
+            }
+            Back::Moved(runs) => {
+                let mut taken = Vec::new();
+                let step = |r: &Run| {
+                    let from = taken.len();
+                    for (row, _) in &r.songs {
+                        if let Some(i) = find(row, &taken) {
+                            taken.push(l.uids[i].clone())
+                        }
+                    }
+                    Step::Move(taken[from..].to_vec(), place(&r.after))
+                };
+                runs.iter().map(step).collect()
+            }
+        }
+    }
+}
+impl Step {
+    async fn send(self, a: &ApiClient, u: &str) -> Result<(), SpotifyError> {
+        // Behind the same row the part that comes last has to be put there first.
+        let parts = |len: usize, pos: &Position| {
+            let mut parts: Vec<_> = (0..len).step_by(AT_ONCE).map(|i| i..len.min(i + AT_ONCE)).collect();
+            if matches!(pos, Position::Top | Position::AfterUid(_)) {
+                parts.reverse()
+            }
+            parts
+        };
+        match self {
+            Step::Add(ts, pos) => {
+                let uris: Vec<String> = ts.into_iter().map(|t| t.uri).collect();
+                for part in parts(uris.len(), &pos) {
+                    actions::add_to_playlist(a, u, &uris[part], pos.clone(), None).await?
+                }
+            }
+            Step::Remove(ids) => {
+                for part in ids.chunks(AT_ONCE) {
+                    actions::remove_from_playlist(a, u, part).await?
+                }
+            }
+            Step::Move(ids, pos) => {
+                for part in parts(ids.len(), &pos) {
+                    actions::move_playlist_items(a, u, &ids[part], pos.clone()).await?
+                }
+            }
+        }
+        Ok(())
+    }
+    /// The same on the page that shows the list.
+    fn show(self, l: &mut PlaylistPage) {
+        let place = |uids: &[String], pos: &Position| match pos {
+            Position::Top => Some(0),
+            Position::Bottom => Some(uids.len()),
+            Position::BeforeUid(k) => uids.iter().position(|x| x == k),
+            Position::AfterUid(k) => uids.iter().position(|x| x == k).map(|i| i + 1),
+        };
+        // Without ids there is no telling the rows apart, but songs can be added at the end.
+        if l.uids.len() != l.tracks.len() && !matches!(self, Step::Add(_, Position::Bottom)) {
+            return;
+        }
+        match self {
+            Step::Add(ts, pos) => {
+                let at = place(&l.uids, &pos).unwrap_or(l.uids.len());
+                l.uids.splice(at..at, ts.iter().map(|_| String::new()));
+                let at = if matches!(pos, Position::Bottom) { l.tracks.len() } else { at };
+                l.tracks.splice(at..at, ts);
+            }
+            Step::Remove(ids) => {
+                for id in ids.iter().filter(|id| !id.is_empty()) {
+                    if let Some(i) = l.uids.iter().position(|x| x == id) {
+                        l.tracks.remove(i);
+                        l.uids.remove(i);
+                    }
+                }
+            }
+            Step::Move(ids, pos) => {
+                let known = |k: &String| l.uids.contains(k) && !ids.contains(k);
+                if matches!(&pos, Position::BeforeUid(k) | Position::AfterUid(k) if !known(k)) {
+                    return;
+                }
+                let mut rows = Vec::new();
+                for id in ids.iter().filter(|id| !id.is_empty()) {
+                    if let Some(i) = l.uids.iter().position(|x| x == id) {
+                        rows.push((l.tracks.remove(i), l.uids.remove(i)))
+                    }
+                }
+                let at = place(&l.uids, &pos).unwrap_or(l.uids.len());
+                let (tracks, uids): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+                l.tracks.splice(at..at, tracks);
+                l.uids.splice(at..at, uids);
+            }
+        }
+    }
+}
+impl Change {
+    /// What takes this back again, where that is possible. `pages` are those from before the edit.
+    fn reversed(&self, pages: &Pages) -> Option<Self> {
+        let list = |u: &str| match pages.get(&Route::item(u)).map(AsRef::as_ref) {
+            Some(Page::List(l)) => Some(l),
+            _ => None,
+        };
+        let rows = |u: &str, ids: &[String]| Some(runs(list(u)?, ids)).filter(|r| !r.is_empty());
+        Some(match self {
+            Like(t, on) => Like(t.clone(), !on),
+            Likes(ts, on) => Likes(ts.clone(), !on),
+            Save(i, on) => Save(i.clone(), !on),
+            Follow(u, on) => Follow(u.clone(), !on),
+            Pin(u, on) => Pin(u.clone(), !on),
+            Public(u, on) => Public(u.clone(), !on),
+            Edit(u, ..) if u.contains(":folder:") => match pages.get(&Route::library()).map(AsRef::as_ref) {
+                Some(Page::Library(l)) => Edit(u.clone(), l.items.iter().find(|i| i.uri == *u)?.name.clone(), String::new()),
+                _ => return None,
+            },
+            Edit(u, ..) => {
+                let l = list(u)?;
+                Edit(u.clone(), l.title.clone(), l.description.clone())
+            }
+            Add(u, ts) => Restore(u.clone(), Back::Added(ts.clone())),
+            Remove(u, ids) => Restore(u.clone(), Back::Removed(rows(u, ids)?)),
+            Move(u, ids, _) => Restore(u.clone(), Back::Moved(rows(u, ids)?)),
+            Create(..) | Delete(_) | Place(..) | Restore(..) => return None,
+        })
+    }
+    /// The requests for the songs of a playlist that this comes to.
+    fn steps(&self, l: &PlaylistPage) -> Vec<Step> {
+        match self {
+            Add(_, ts) => vec![Step::Add(ts.to_vec(), Position::Bottom)],
+            Remove(_, ids) => vec![Step::Remove(ids.clone())],
+            Move(_, ids, pos) => vec![Step::Move(ids.clone(), pos.clone())],
+            Restore(_, back) => back.steps(l),
+            _ => Vec::new(),
+        }
+    }
+    /// The rows of the list `l` that go somewhere else in it, by their ids.
+    pub fn moved_rows(&self, l: &PlaylistPage) -> HashSet<String> {
+        let ids = |s: Step| if let Step::Move(ids, _) = s { ids } else { Vec::new() };
+        match self {
+            Move(..) | Restore(_, Back::Moved(_)) => self.steps(l).into_iter().flat_map(ids).collect(),
+            _ => HashSet::new(),
+        }
+    }
+    fn message(&self) -> &'static str {
+        match self {
+            Like(_, true) | Likes(_, true) => tr("Added to Liked Songs"),
+            Like(_, false) | Likes(_, false) => tr("Removed from Liked Songs"),
             Save(i, true) if i.kind == LibraryKind::Artist => tr("Following|done"),
             Save(i, false) if i.kind == LibraryKind::Artist => tr("Unfollowed"),
             Save(_, true) => tr("Saved to Your Library"),
@@ -51,6 +298,7 @@ impl Change {
             Remove(..) => tr("Removed from playlist"),
             Move(..) => tr("Track moved"),
             Place(..) => tr("Playlist moved"),
+            Restore(_, back) => back.message(),
         }
     }
     async fn apply(self, j: &Jobs) -> Result<Option<String>, SpotifyError> {
@@ -59,6 +307,12 @@ impl Change {
         match self {
             Like(t, true) => actions::like_tracks(a, &[t.uri]).await?,
             Like(t, false) => actions::unlike_tracks(a, &[t.uri]).await?,
+            Likes(ts, on) => {
+                let uris: Vec<String> = ts.iter().map(|t| t.uri.clone()).collect();
+                for part in uris.chunks(LIKES_AT_ONCE) {
+                    if on { actions::like_tracks(a, part).await? } else { actions::unlike_tracks(a, part).await? }
+                }
+            }
             Save(i, on) => match (i.kind, on) {
                 (LibraryKind::Playlist, true) => {
                     actions::add_to_rootlist(a, user, &[i.uri], Root::Top).await?
@@ -99,18 +353,19 @@ impl Change {
             Public(u, on) => actions::set_playlist_public(a, user, &u, on).await?,
             Delete(u) if u.contains(":folder:") => actions::delete_folder(a, user, &u).await?,
             Delete(u) => actions::delete_playlist(a, user, &u).await?,
-            Add(u, ts) => {
-                let uris: Vec<String> = ts.iter().map(|t| t.uri.clone()).collect();
-                for part in uris.chunks(AT_ONCE) {
-                    actions::add_to_playlist(a, &u, part, Position::Bottom, None).await?
+            Add(u, ts) => Step::Add(ts.to_vec(), Position::Bottom).send(a, &u).await?,
+            Remove(u, ids) => Step::Remove(ids).send(a, &u).await?,
+            Move(u, ids, pos) => Step::Move(ids, pos).send(a, &u).await?,
+            Restore(u, back) => {
+                // The page may be older than what is in the list by now.
+                let l = rustify_core::catalog::load_playlist_for(&SpClient::new(a.clone()), a, &u, None).await?;
+                if l.uids.len() != l.tracks.len() {
+                    return Err(SpotifyError::Status { status: 0, body: format!("the rows of {u} have no ids") });
+                }
+                for step in back.steps(&l) {
+                    step.send(a, &u).await?
                 }
             }
-            Remove(u, ids) => {
-                for part in ids.chunks(AT_ONCE) {
-                    actions::remove_from_playlist(a, &u, part).await?
-                }
-            }
-            Move(u, id, pos) => actions::move_playlist_items(a, &u, &[id], pos).await?,
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
         }
         Ok(None)
@@ -118,8 +373,8 @@ impl Change {
     fn keys(&self) -> Vec<Route> {
         match self {
             Follow(u, _) => vec![Route::User(u.clone())],
-            Like(..) => vec![Route::item(LIKED), Route::library()],
-            Add(u, _) | Remove(u, _) | Move(u, ..) | Edit(u, ..) | Public(u, _)
+            Like(..) | Likes(..) => vec![Route::item(LIKED), Route::library()],
+            Add(u, _) | Remove(u, _) | Move(u, ..) | Restore(u, _) | Edit(u, ..) | Public(u, _)
                 if !u.contains(":folder:") =>
             {
                 vec![Route::item(u), Route::library()]
@@ -179,56 +434,26 @@ impl Change {
                 }
             }
             Page::List(l) => {
-                match self {
-                    Like(t, true) => {
+                let mut like = |t: &Track, on: bool| {
+                    if on {
                         l.tracks.insert(0, t.clone());
                         l.uids.insert(0, String::new())
-                    }
-                    Like(t, false) => {
-                        if let Some(i) = l.tracks.iter().position(|x| x.uri == t.uri) {
-                            l.tracks.remove(i);
-                            if i < l.uids.len() {
-                                l.uids.remove(i);
-                            }
+                    } else if let Some(i) = l.tracks.iter().position(|x| x.uri == t.uri) {
+                        l.tracks.remove(i);
+                        if i < l.uids.len() {
+                            l.uids.remove(i);
                         }
                     }
+                };
+                match self {
+                    Like(t, on) => like(t, *on),
+                    // The first one is on top again.
+                    Likes(ts, on) => ts.iter().rev().for_each(|t| like(t, *on)),
                     Edit(_, n, d) => {
                         l.title = n.clone();
                         l.description = d.clone()
                     }
-                    Add(_, ts) => {
-                        for t in ts.iter() {
-                            l.tracks.push(t.clone());
-                            l.uids.push(String::new())
-                        }
-                    }
-                    Remove(_, ids) if l.uids.len() == l.tracks.len() => {
-                        for id in ids.iter().filter(|id| !id.is_empty()) {
-                            if let Some(i) = l.uids.iter().position(|x| x == id) {
-                                l.tracks.remove(i);
-                                l.uids.remove(i);
-                            }
-                        }
-                    }
-                    Move(_, id, pos) if !id.is_empty() && l.uids.len() == l.tracks.len() => {
-                        if let Some(i) = l.uids.iter().position(|x| x == id) {
-                            let t = l.tracks.remove(i);
-                            let uid = l.uids.remove(i);
-                            let dest = match pos {
-                                Position::Top => 0,
-                                Position::Bottom => l.uids.len(),
-                                Position::BeforeUid(k) => {
-                                    l.uids.iter().position(|x| x == k).unwrap_or(i)
-                                }
-                                Position::AfterUid(k) => {
-                                    l.uids.iter().position(|x| x == k).map_or(i, |j| j + 1)
-                                }
-                            };
-                            l.tracks.insert(dest, t);
-                            l.uids.insert(dest, uid)
-                        }
-                    }
-                    _ => (),
+                    _ => self.steps(l).into_iter().for_each(|step| step.show(l)),
                 }
                 l.total_tracks = l.tracks.len() as u64;
                 l.total_ms = l.tracks.iter().map(|t| t.duration_ms).sum()
@@ -240,11 +465,33 @@ impl Change {
 impl Desk {
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
         if self.pending.is_some() {
+            self.v.glide.by_hand = false;
             ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
             return;
         }
+        self.edit(c, None)
+    }
+    /// Takes back the edit with this number, or the last one. One that is still being saved is taken back
+    /// when it is.
+    pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
+        if self.pending.is_some() {
+            self.v.undo_waits = Some(number);
+            return;
+        }
+        let list = &mut self.v.undos;
+        let at = match number {
+            Some(n) => list.iter().position(|u| u.0 == n),
+            None => list.len().checked_sub(1),
+        };
+        let Some(at) = at else { return };
+        let (n, c) = list.remove(at);
+        ctx.close_toast(n);
+        self.edit(c.clone(), Some((n, c)))
+    }
+    fn edit(&mut self, c: Change, undoes: Option<(u64, Change)>) {
+        let back = c.reversed(&self.pages).filter(|_| undoes.is_none());
         let mut keys = c.keys();
-        if !matches!(c, Like(..) | Follow(..) | Add(..) | Remove(..) | Move(..)) {
+        if !matches!(c, Like(..) | Likes(..) | Follow(..) | Add(..) | Remove(..) | Move(..) | Restore(..)) {
             keys.extend(
                 self.pages
                     .keys()
@@ -260,17 +507,16 @@ impl Desk {
                 c.preview(Arc::make_mut(p), r == &Route::library())
             }
         }
-        let liked = if let Like(t, _) = &c {
-            Some((t.uri.clone(), self.likes.contains(&t.uri)))
-        } else {
-            None
+        self.v.glide.edited(&c, &old);
+        let (songs, on) = match &c {
+            Like(t, on) => (std::slice::from_ref(t), *on),
+            Likes(ts, on) => (&ts[..], *on),
+            _ => (&[][..], false),
         };
-        if let Like(t, val) = &c {
-            if *val {
-                self.likes.insert(t.uri.clone());
-            } else {
-                self.likes.remove(&t.uri);
-            }
+        let mut liked = Vec::new();
+        for t in songs {
+            let was = if on { !self.likes.insert(t.uri.clone()) } else { self.likes.remove(&t.uri) };
+            liked.push((t.uri.clone(), was))
         }
         self.v.revision += 1;
         let membership = if let Save(i, value) = &c {
@@ -295,8 +541,14 @@ impl Desk {
             message: c.message(),
             membership,
             liked,
+            back,
+            undoes,
         });
         let j = self.jobs.clone();
+        #[cfg(feature = "lab")]
+        if self.v.edits_are_saved {
+            return j.send(Event::Changed(Ok(None)));
+        }
         tokio::spawn(async move {
             let result = match tokio::time::timeout(Duration::from_secs(40), c.apply(&j)).await {
                 Ok(Ok(new)) => Ok(new),
@@ -306,24 +558,30 @@ impl Desk {
         });
     }
     pub fn finish_change(&mut self, ctx: &mut Context, res: Result<Option<String>, &'static str>) {
-        let Some(undo) = self.pending.take() else {
+        #[cfg_attr(not(feature = "lab"), allow(unused_mut))]
+        let Some(mut undo) = self.pending.take() else {
             return;
         };
         let mut add_after: Option<(String, Arc<[Track]>)> = None;
+        let mut undo_after = self.v.undo_waits.take();
         match res {
             Err(msg) => {
                 self.v.create_add_track = None;
                 if let Some((u, value)) = undo.membership {
                     self.v.membership.insert(u, value);
                 }
-                if let Some((u, was)) = undo.liked {
+                for (u, was) in undo.liked {
                     if was {
                         self.likes.insert(u);
                     } else {
                         self.likes.remove(&u);
                     }
                 }
+                self.v.glide.reverted(&undo.pages, &self.pages);
                 self.pages.extend(undo.pages);
+                // It would be the one before that now.
+                undo_after = undo_after.filter(Option::is_some);
+                self.v.undos.extend(undo.undoes);
                 if let Some(Page::List(l)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref)
                 {
                     self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
@@ -331,7 +589,17 @@ impl Desk {
                 ctx.toast(Some(Icon::Warning), msg)
             }
             Ok(new) => {
-                ctx.toast(Some(Icon::Check), undo.message);
+                if let Some(back) = undo.back {
+                    let n = self.v.undo_number;
+                    self.v.undo_number += 1;
+                    if self.v.undos.len() == UNDOS {
+                        self.v.undos.remove(0);
+                    }
+                    self.v.undos.push((n, back));
+                    ctx.toast_action(Some(Icon::Check), undo.message, tr("Undo"), n)
+                } else {
+                    ctx.toast(Some(Icon::Check), undo.message)
+                }
                 if let Some(u) = undo.delete {
                     self.pages.remove(&Route::item(&u));
                     self.pages.remove(&Route::Library(u.clone()));
@@ -348,6 +616,19 @@ impl Desk {
                 }
             }
         }
+        // The made-up Spotify of the tests saves nothing. This is as if it had, and gave new rows their ids.
+        #[cfg(feature = "lab")]
+        if self.v.edits_are_saved {
+            for k in &undo.keys {
+                if let Some(Page::List(l)) = self.pages.get_mut(k).map(Arc::make_mut) {
+                    for uid in l.uids.iter_mut().filter(|u| u.is_empty()) {
+                        self.v.undo_number += 1;
+                        *uid = format!("saved-{}", self.v.undo_number)
+                    }
+                }
+            }
+            undo.keys.clear()
+        }
         for k in undo.keys {
             if k == Route::library() || self.pages.contains_key(&k) {
                 self.reload(k)
@@ -355,6 +636,9 @@ impl Desk {
         }
         if let Some((u, tracks)) = add_after {
             self.change(ctx, Change::Add(u, tracks));
+        }
+        if let Some(number) = undo_after {
+            self.undo(ctx, number)
         }
     }
     pub fn like(&mut self, ctx: &mut Context, t: &Track) {
@@ -395,7 +679,7 @@ mod tests {
             uids: vec!["a".into(), "b".into(), "c".into()],
             ..Default::default()
         });
-        Move("p".into(), "a".into(), Position::AfterUid("b".into())).preview(&mut p, false);
+        Move("p".into(), vec!["a".into()], Position::AfterUid("b".into())).preview(&mut p, false);
         Remove("p".into(), vec!["c".into()]).preview(&mut p, false);
         let Page::List(l) = &p else { panic!() };
         assert_eq!(l.uids, ["b", "a"]);
@@ -405,5 +689,83 @@ mod tests {
         let Page::List(l) = p else { panic!() };
         assert_eq!(l.uids, ["b"]);
         assert_eq!(l.total_tracks, 1);
+    }
+    /// A list with a song for every letter, whose rows have the letter and a number as their ids.
+    fn list(songs: &str) -> PlaylistPage {
+        let track = |c: char| Track { uri: c.to_string(), ..Default::default() };
+        PlaylistPage {
+            tracks: songs.chars().map(track).collect(),
+            uids: songs.chars().enumerate().map(|(i, c)| format!("{c}{i}")).collect(),
+            ..Default::default()
+        }
+    }
+    fn songs(l: &PlaylistPage) -> String {
+        assert_eq!(l.uids.len(), l.tracks.len());
+        l.tracks.iter().map(|t| t.uri.as_str()).collect()
+    }
+    fn ids(l: &PlaylistPage, at: &[usize]) -> Vec<String> {
+        at.iter().map(|i| l.uids[*i].clone()).collect()
+    }
+    /// Does it, and then takes it back in the list that Spotify returns after it.
+    fn there_and_back(l: &PlaylistPage, c: Change) -> (String, String) {
+        let pages = Pages::from([(Route::item("p"), Arc::new(Page::List(l.clone())))]);
+        let back = c.reversed(&pages).unwrap();
+        let run = |c: &Change, l: &PlaylistPage| {
+            let mut l = l.clone();
+            c.steps(&l).into_iter().for_each(|s| s.show(&mut l));
+            for (n, uid) in l.uids.iter_mut().enumerate().filter(|u| u.1.is_empty()) {
+                *uid = format!("new{n}")
+            }
+            l
+        };
+        let there = run(&c, l);
+        (songs(&there), songs(&run(&back, &there)))
+    }
+    #[test]
+    fn edits_of_a_list_are_taken_back() {
+        let l = list("abacda");
+        let p = || String::from("p");
+        let add: Arc<[Track]> = list("ax").tracks.into();
+        assert_eq!(there_and_back(&l, Add(p(), add)), ("abacdaax".into(), "abacda".into()));
+        // Not next to each other, from the top on, and one song in three rows.
+        assert_eq!(there_and_back(&l, Remove(p(), ids(&l, &[0, 1, 3, 5]))), ("ad".into(), "abacda".into()));
+        assert_eq!(there_and_back(&l, Remove(p(), ids(&l, &[0, 1, 2, 3, 4, 5]))), ("".into(), "abacda".into()));
+        let to = |i: usize| Position::AfterUid(l.uids[i].clone());
+        assert_eq!(there_and_back(&l, Move(p(), ids(&l, &[0, 1, 4]), to(5))), ("acaabd".into(), "abacda".into()));
+        assert_eq!(there_and_back(&l, Move(p(), ids(&l, &[5]), Position::Top)), ("aabacd".into(), "abacda".into()));
+        // Next to a row that moves along there is no place.
+        assert_eq!(there_and_back(&l, Move(p(), ids(&l, &[0, 1]), to(1))).0, "abacda");
+    }
+    #[test]
+    fn an_older_edit_finds_rows_that_are_new_since() {
+        let l = list("abcd");
+        let pages = Pages::from([(Route::item("p"), Arc::new(Page::List(l.clone())))]);
+        let back = Move("p".into(), ids(&l, &[1]), Position::Bottom).reversed(&pages).unwrap();
+        // All of them were removed since and added again, so only the songs are the same.
+        let mut now = list("acdb");
+        now.uids = (0..4).map(|i| format!("new{i}")).collect();
+        back.steps(&now).into_iter().for_each(|s| s.show(&mut now));
+        assert_eq!(songs(&now), "abcd");
+        // The song above is gone. The others keep close to where they were.
+        let mut now = list("db");
+        back.steps(&now).into_iter().for_each(|s| s.show(&mut now));
+        assert_eq!(songs(&now), "db");
+        // Without ids nothing is touched.
+        let mut now = list("acdb");
+        now.uids.clear();
+        assert!(back.steps(&now).is_empty());
+    }
+    #[test]
+    fn switches_and_names_are_taken_back() {
+        let mut l = list("ab");
+        l.title = "Old".into();
+        l.description = "About".into();
+        let pages = Pages::from([(Route::item("p"), Arc::new(Page::List(l)))]);
+        assert!(matches!(Pin("p".into(), true).reversed(&pages), Some(Pin(_, false))));
+        assert!(matches!(Like(Track::default(), false).reversed(&pages), Some(Like(_, true))));
+        let back = Edit("p".into(), "New".into(), String::new()).reversed(&pages);
+        assert!(matches!(back, Some(Edit(_, n, d)) if n == "Old" && d == "About"));
+        assert!(Edit("q".into(), "New".into(), String::new()).reversed(&pages).is_none());
+        assert!(Delete("p".into()).reversed(&pages).is_none());
     }
 }
