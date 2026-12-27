@@ -2,6 +2,7 @@
 //! bar for that floats over the page, so it is there however far a long list is scrolled.
 use super::*;
 use library::Rows;
+use menus::Menu;
 use rust_glass::geometry::{lerp, smoothstep};
 use std::sync::Arc;
 
@@ -14,6 +15,8 @@ pub enum RowsAct {
     Download,
     /// The same into a folder that the listener picks.
     DownloadTo,
+    /// Adds the marked songs to the queue, or the one that the keyboard or the pointer is on.
+    Queue,
 }
 /// What the bar says about the songs that are selected. It keeps that while it leaves.
 #[derive(Default)]
@@ -87,7 +90,7 @@ impl Desk {
         if self.v.rendering_old || list.limit != usize::MAX || list.uri.is_empty() {
             return;
         }
-        if let Some((act, _)) = self.v.rows_act.take().filter(|a| a.1 + 1 >= ui.ctx.frame) {
+        if let Some((act, asked)) = self.v.rows_act.take().filter(|a| a.1 + 1 >= ui.ctx.frame) {
             match act {
                 RowsAct::SelectAll => self.select_all(ui.ctx, list),
                 RowsAct::Remove => self.remove_selected(list),
@@ -103,6 +106,14 @@ impl Desk {
                             self.pick_download_folder(ui.ctx, Some(offline::ExportPick { tracks, source }))
                         }
                     }
+                }
+                RowsAct::Queue => {
+                    let marked = self.marked_songs(list);
+                    if !marked.is_empty() {
+                        self.v.to_queue = marked
+                    }
+                    // The rest once there is everything else to point at, see `queue_asked`.
+                    self.v.rows_act = Some((act, asked))
                 }
             }
         }
@@ -154,6 +165,59 @@ impl Desk {
         }
         self.v.rows_change = Some(change)
     }
+    /// The selected songs of the list, or the one line that is marked in Music.
+    fn marked_songs(&self, list: &Rows) -> Vec<Track> {
+        if self.choosing(list) {
+            return self.selected_tracks_in(list);
+        }
+        let Some((_, uri, i)) = self.v.apple.line.as_ref().filter(|l| css::apple() && l.0 == list.uri) else { return Vec::new() };
+        let place = list.order.map_or(*i, |o| o.get(*i).copied().unwrap_or(*i));
+        list.tracks.get(place).filter(|t| t.uri == *uri).cloned().into_iter().collect()
+    }
+    /// Queues what was asked for with [`RowsAct::Queue`], once everything is laid out.
+    pub fn queue_asked(&mut self, ctx: &mut Context) {
+        let Some((_, asked)) = self.v.rows_act.filter(|a| a.0 == RowsAct::Queue) else { return };
+        let songs = std::mem::take(&mut self.v.to_queue);
+        if songs.is_empty() && asked == ctx.frame && !self.v.selected_tracks.is_empty() {
+            // Asked by the bar, which comes after the list.
+            return ctx.request_repaint();
+        }
+        self.v.rows_act = None;
+        let targets = &self.v.right_targets;
+        let song = |m: &Menu| match m {
+            Menu::Song(t, _) | Menu::Short(t, _) => Some((**t).clone()),
+            _ => None,
+        };
+        if !songs.is_empty() {
+            // From the row, or from the bar that counts them.
+            let row = targets.iter().find(|(_, m)| song(m).is_some_and(|t| t.uri == songs[0].uri)).map(|t| t.0);
+            let from = if songs.len() > 1 { Some(self.v.afloat[1]).filter(|a| a.is_positive()).or(row) } else { row };
+            return self.queue_songs(ctx, songs, from);
+        }
+        let at = self.v.key_row.filter(|r| r.0 == ctx.frame).map(|r| r.1).or(ctx.input.pointer);
+        let under = at.and_then(|p| {
+            let covered = self.floats(p);
+            targets[if covered { self.v.page_targets } else { 0 }..].iter().rev().find(|(r, _)| r.contains(p))
+        });
+        match under.and_then(|(r, m)| Some((*r, song(m)?))) {
+            Some((r, t)) => self.queue_songs(ctx, vec![t], Some(r)),
+            None => ctx.toast(Some(Icon::Info), tr("Point at a song or select some first")),
+        }
+    }
+    /// Adds songs to the end of the queue. They fly there from the row or the bar at `from`.
+    fn queue_songs(&mut self, ctx: &mut Context, mut songs: Vec<Track>, from: Option<Rect>) {
+        songs.retain(|t| !self.track_blocked(t));
+        let Some(first) = songs.first() else { return ctx.toast(Some(Icon::Warning), tr("This artist is blocked.")) };
+        if let Some(from) = from {
+            let name = if songs.len() == 1 { item_title(&first.uri, &first.title).to_string() } else { tf("{count} selected", &[("count", &songs.len().to_string())]) };
+            self.fly_to_queue(ctx, from, &first.art, name)
+        }
+        songs.iter().for_each(|t| self.queue_track_active(t, false));
+        if self.v.selecting {
+            self.clear_track_selection()
+        }
+        ctx.toast(Some(Icon::Queue), tr("Added to queue"))
+    }
     /// How much of the bar is there. The page leaves room for it below its last song.
     pub fn picked_room(&self) -> f32 {
         (BAR + LIFT) * self.v.picked_shown
@@ -179,6 +243,7 @@ impl Desk {
         // The buttons that fit, the most useful ones first. Without room for their words they are only symbols.
         let mut all: Vec<(RowsAct, &'static str, Icon, bool)> = Vec::new();
         all.extend(leaves.map(|l| (RowsAct::Remove, l, Icon::Trash, some)));
+        all.push((RowsAct::Queue, tr("Add to queue"), Icon::Queue, some));
         all.push((RowsAct::Download, tr("Download"), Icon::Download, loads));
         all.push((RowsAct::DownloadTo, tr("Download to…"), Icon::Folder, loads));
         let mut wide: Vec<f32> = all.iter().map(|a| (ctx.measure(a.1, 14., Weight::Semibold).x + 51.).ceil()).collect();

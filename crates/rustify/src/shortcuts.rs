@@ -32,6 +32,8 @@ pub enum Action {
     Find,
     SelectAll,
     Remove,
+    Like,
+    AddToQueue,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -41,9 +43,10 @@ pub enum Action {
     GlobalMute,
     GlobalSeekBack,
     GlobalSeekAhead,
+    GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 32] = [
+const ACTIONS: [(Action, &str, &str); 35] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -68,6 +71,8 @@ const ACTIONS: [(Action, &str, &str); 32] = [
     (Action::Find, "Find in playlist", "Ctrl+F"),
     (Action::SelectAll, "Select all songs", "Ctrl+A"),
     (Action::Remove, "Remove from playlist", "Delete"),
+    (Action::Like, "Like this song", "Alt+Shift+B"),
+    (Action::AddToQueue, "Add to queue", "Shift+Q"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -76,6 +81,7 @@ const ACTIONS: [(Action, &str, &str); 32] = [
     (Action::GlobalMute, "Mute", ""),
     (Action::GlobalSeekBack, "5 seconds back", ""),
     (Action::GlobalSeekAhead, "5 seconds ahead", ""),
+    (Action::GlobalLike, "Like this song", "Ctrl+Alt+Shift+B"),
 ];
 impl Action {
     /// Those for the window, or those for other windows.
@@ -359,6 +365,10 @@ impl Desk {
             // Where there is no list it is the search, as in every other app.
             Action::Find if self.v.expanded || !self.find_here(ctx) => self.act(ctx, Action::Search),
             Action::Find => (),
+            Action::Like => self.like_playing(ctx, true),
+            Action::GlobalLike => self.like_playing(ctx, false),
+            Action::AddToQueue if self.v.menu.is_some() => (),
+            Action::AddToQueue => self.ask_rows(ctx, picking::RowsAct::Queue),
             Action::SelectAll | Action::Remove if self.v.expanded || self.v.menu.is_some() => (),
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
@@ -567,7 +577,7 @@ mod tests {
     #[test]
     fn keys_for_other_windows_have_one_action_too() {
         let mut keys = Shortcuts::default();
-        assert_eq!(keys.global().len(), 5);
+        assert_eq!(keys.global().len(), 6);
         let s = Shortcut::parse("F11").unwrap();
         assert_eq!(keys.give(Action::GlobalMute, s), Some(Action::FullScreen), "they would not reach the window any more");
         assert_eq!((keys.action(s), keys.owner(s, true)), (None, Some(Action::GlobalMute)));
@@ -577,7 +587,7 @@ mod tests {
         let s = Shortcut::parse("Ctrl+Right").unwrap();
         assert_eq!(keys.give(Action::GlobalMute, s), Some(Action::Next));
         assert_eq!(keys.give(Action::GlobalPlay, s), Some(Action::GlobalMute));
-        assert!(keys.global().contains(&(Action::GlobalPlay, s)) && keys.global().len() == 5);
+        assert!(keys.global().contains(&(Action::GlobalPlay, s)) && keys.global().len() == 6);
         let first = Action::GlobalPlay.usual().unwrap();
         assert!(keys.action(first).is_none());
         assert!(keys.changed(true) && keys.changed(false));

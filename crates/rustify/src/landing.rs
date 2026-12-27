@@ -65,6 +65,33 @@ impl Desk {
     pub fn lands_on(&mut self, a: Rect) {
         self.v.goal = Some(Goal { to: a, cover: false, gulp: None })
     }
+    /// Sends a plate from the row or the bar at `from` into the button of the queue, as if it had been dragged
+    /// there. To be called when everything is laid out.
+    pub fn fly_to_queue(&mut self, ctx: &Context, from: Rect, art: &ImageSet, name: String) {
+        let button = self.v.queue_button;
+        if ctx.theme.reduce_motion || !button.is_positive() || ctx.dragged_id().is_some() {
+            return;
+        }
+        let whole = PLATE.x.min(from.width());
+        let x = ctx.input.pointer.filter(|p| from.contains(*p)).map_or(from.left(), |p| (p.x - 28.).min(from.right() - whole).max(from.left()));
+        let at = rect(x, from.center().y - PLATE.y * 0.5, whole, PLATE.y);
+        self.v.plate = Some(Plate {
+            at,
+            whole,
+            tile: 0.,
+            signed: 1.,
+            held: Held::Joins,
+            art: art.clone(),
+            round: false,
+            icon: Icon::Music,
+            name,
+            status: tr("Add to queue").into(),
+            sign: Icon::Queue,
+            known: false,
+            speed: Vec2::ZERO,
+        });
+        self.lands_in(button, "queue")
+    }
     /// What it was taken from, in the frame that is drawn. `a` is where the plate would lie on it.
     pub fn drag_home(&mut self, ctx: &Context, a: Rect) {
         self.v.drag_home = Some((ctx.frame, a))

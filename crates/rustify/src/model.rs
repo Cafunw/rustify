@@ -1329,6 +1329,17 @@ pub struct View {
     pub selection_uri: String,
     pub selected_tracks: HashSet<String>,
     pub selection_anchor: Option<usize>,
+    /// The songs that the list on the page has for the queue, and the row that the keyboard is on, with its frame.
+    pub to_queue: Vec<Track>,
+    pub key_row: Option<(u64, Vec2)>,
+    /// The listener looks at another window.
+    pub behind: bool,
+    /// A song that is liked after the current edit, and the one whose like the system answers with a note.
+    pub like_waits: Option<Track>,
+    pub like_told: Option<Track>,
+    /// The notes there would have been.
+    #[cfg(feature = "lab")]
+    pub notes: Vec<(String, String)>,
     /// What the list on the page was asked to do, and in which frame.
     pub rows_act: Option<(picking::RowsAct, u64)>,
     /// The edit that comes of it, for when the page is drawn: until then its rows are the ones from before.

@@ -3457,6 +3457,9 @@ impl Desk {
             self.v.right_targets.push((b, pressed.clone()));
             let name = if t.title.is_empty() { tr("Untitled") } else { item_title(&t.uri, &t.title) };
             let (r, _) = hit(ui, id, b, name);
+            if live && ui.ctx.shows_focus(r.id) {
+                self.v.key_row = Some((ui.ctx.frame, b.center()))
+            }
             let carried = live && self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
             ui.opacity = opacity * way.opacity() * self.row_there(ui, r.id, carried);
             let menu = matches!(&self.v.menu, Some(Menu::Song(song, _) | Menu::Short(song, _)) if song.uri == t.uri);

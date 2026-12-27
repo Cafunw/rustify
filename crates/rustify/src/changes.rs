@@ -555,6 +555,8 @@ impl Desk {
                 _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
             };
             j.send(Event::Changed(result));
+            // Nobody else would tell a window that is hidden.
+            tray::wake()
         });
     }
     pub fn finish_change(&mut self, ctx: &mut Context, res: Result<Option<String>, &'static str>) {
@@ -582,6 +584,7 @@ impl Desk {
                 // It would be the one before that now.
                 undo_after = undo_after.filter(Option::is_some);
                 self.v.undos.extend(undo.undoes);
+                self.tell_liked(msg);
                 if let Some(Page::List(l)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref)
                 {
                     self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
@@ -589,6 +592,7 @@ impl Desk {
                 ctx.toast(Some(Icon::Warning), msg)
             }
             Ok(new) => {
+                self.tell_liked(undo.message);
                 if let Some(back) = undo.back {
                     let n = self.v.undo_number;
                     self.v.undo_number += 1;
@@ -639,6 +643,56 @@ impl Desk {
         }
         if let Some(number) = undo_after {
             self.undo(ctx, number)
+        }
+        if let Some(t) = self.v.like_waits.take() {
+            self.like_blind(ctx, t)
+        }
+    }
+    /// Finishes an edit that was saved while the window is in no hurry to draw, or away.
+    pub fn finish_behind(&mut self, ctx: &mut Context, away: bool) {
+        if self.pending.is_none() {
+            return;
+        }
+        self.drop_pictures();
+        self.waiting.extend(self.rx.try_iter());
+        while let Some(at) = self.waiting.iter().position(|e| matches!(e, Event::Changed(_))) {
+            let Some(Event::Changed(result)) = self.waiting.remove(at) else { return };
+            self.finish_change(ctx, result);
+            // Its message would be the first thing to see when the window comes back, however late.
+            if let Some((n, _)) = self.v.undos.last().filter(|_| away) {
+                ctx.close_toast(*n)
+            }
+        }
+    }
+    /// Likes the song that plays. `takes` likes one no longer that was liked already.
+    pub fn like_playing(&mut self, ctx: &mut Context, takes: bool) {
+        // Without frames nobody has looked at the player since.
+        let here = self.v.behind && self.v.connect_remote.is_empty();
+        let song = if here { self.player.snapshot().now_playing.clone() } else { self.audio.now_playing.clone() };
+        let Some(t) = song else { return self.answer(ctx, None, tr("Nothing is playing.")) };
+        if t.narration.is_some() || !(t.uri.starts_with("spotify:track:") || t.uri.starts_with("spotify:episode:")) {
+            self.answer(ctx, Some(&t), tr("Only songs from Spotify can be liked"))
+        } else if takes {
+            self.like(ctx, &t)
+        } else {
+            self.like_blind(ctx, t)
+        }
+    }
+    /// Likes a song without a look at it, so it never takes the like away, and waits for its turn.
+    fn like_blind(&mut self, ctx: &mut Context, t: Track) {
+        if self.saved(&t.uri) {
+            self.answer(ctx, Some(&t), tr("Already in Liked Songs"))
+        } else if self.pending.is_some() {
+            self.v.like_waits = Some(t)
+        } else {
+            self.v.like_told = self.v.behind.then(|| t.clone());
+            if t.uri.starts_with("spotify:track:") { self.change(ctx, Like(t, true)) } else { self.like(ctx, &t) }
+        }
+    }
+    /// Answers a like from another window with what became of it.
+    fn tell_liked(&mut self, said: &str) {
+        if let Some(t) = self.v.like_told.take() {
+            self.note(Some(&t), said)
         }
     }
     pub fn like(&mut self, ctx: &mut Context, t: &Track) {

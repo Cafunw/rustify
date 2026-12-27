@@ -44,6 +44,7 @@ mod memory;
 mod menus;
 mod motion;
 mod native;
+mod notices;
 mod offline;
 mod pace;
 mod pages;
@@ -162,6 +163,13 @@ impl Rustify {
     }
     fn sync_tray_visibility(&self) {
         tray::set_visible(self.on_screen());
+    }
+    /// Notices whether the listener looks at another window. The input knows it only while there are frames.
+    fn sync_behind(&mut self) {
+        let front = self.on_screen() && self.window.as_ref().is_some_and(|w| w.has_focus());
+        if let Some(d) = self.desk.as_mut() {
+            d.v.behind = !front
+        }
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
         let mut show = false;
@@ -517,6 +525,7 @@ impl App for Rustify {
     fn minimized_update(&mut self) {
         self.poll_auth();
         self.sync_tray_visibility();
+        self.sync_behind();
         if let Some(d) = &mut self.desk {
             let a = d.player.snapshot();
             d.poll_remote_ab_minimized(&a);
@@ -583,7 +592,12 @@ impl App for Rustify {
         tray::set_visible(false);
     }
     fn woken(&mut self, ctx: &mut Context) {
+        self.sync_behind();
         self.pump_tray(ctx);
+        let away = !self.on_screen();
+        if let Some(d) = self.desk.as_mut().filter(|d| d.v.behind) {
+            d.finish_behind(ctx, away)
+        }
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
             d.local = d.player.snapshot();
@@ -621,6 +635,7 @@ impl App for Rustify {
             ctx.request_repaint()
         }
         self.sync_tray_visibility();
+        self.sync_behind();
         self.poll_auth();
         let i = &ctx.input;
         let used = i.down || i.delta != Vec2::ZERO || i.scroll != Vec2::ZERO || !i.keys.is_empty() || !i.text.is_empty();

@@ -1683,6 +1683,9 @@ impl Desk {
             // Up to the next song, so that the pointer is never between two of them.
             let all = if flat || mix { b } else { sub(b, 0., -1., w, h) };
             let (r, _) = hit(ui, id, all, name);
+            if live && ui.ctx.shows_focus(r.id) {
+                self.v.key_row = Some((ui.ctx.frame, b.center()))
+            }
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
             let carried = live && self.carry_song(ui, &r, &list, src, from);
             ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried);
