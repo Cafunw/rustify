@@ -126,8 +126,10 @@ async fn signal_path() {
             d.extra.tune(d.player.equalizer());
             d.player.set_volume(0.6);
             d.v.signal.device = Some(DeviceFormat { rate: 48_000, bits: 16 });
+            d.v.signal.system = Some(0.5);
             w.wait().await;
             assert_eq!(w.desk().signal_light(), Some(Light::Enhanced));
+            assert!(w.node("Volume of Windows, −6 dB").is_some());
             w.save(&format!("sound-path-{tag}-enhanced"));
             let step = w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Equalizer, ")).map(|n| n.label.clone()).expect("a step");
             w.click(&step);

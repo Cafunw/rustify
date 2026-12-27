@@ -335,7 +335,12 @@ impl Stream {
         }
         *looked = Instant::now();
         drop(looked);
-        usual().is_some_and(|id| id != self.hub.device)
+        let moved = usual().is_some_and(|id| id != self.hub.device);
+        if moved {
+            // It still works, and whoever asks for the usual device next would get this one again.
+            self.hub.end()
+        }
+        moved
     }
 }
 impl Drop for Stream {
@@ -704,6 +709,27 @@ mod tests {
         let b = bench(None, Keep { empty: Duration::from_millis(40), ..LONG });
         assert!(b.heard.iter().flatten().all(|x| x == 0), "silence, until it ends by itself");
         assert!(!b.hub.suits(None, 44_100));
+    }
+    #[test]
+    fn the_music_leaves_a_device_that_is_no_longer_the_usual_one() {
+        let b = bench(None, LONG);
+        let song = b.hub.clone().play(counter(0, Arc::new(AtomicBool::new(true))), Default::default()).unwrap();
+        let later = || *song.looked.lock().unwrap() -= Duration::from_secs(3);
+        later();
+        assert!(!song.moved(|| Some("a".into())) && b.hub.suits(None, 44_100));
+        assert!(!song.moved(|| panic!("it was looked at just now")));
+        later();
+        assert!(!song.moved(|| None) && b.hub.suits(None, 44_100), "no answer says nothing");
+        later();
+        assert!(song.moved(|| Some("b".into())));
+        assert!(!b.hub.suits(None, 44_100), "the next song would play on it again");
+        b.hub.close();
+        // One that was chosen stays, whatever the system does.
+        let b = bench(Some("a"), LONG);
+        let song = b.hub.clone().play(counter(0, Arc::new(AtomicBool::new(true))), Default::default()).unwrap();
+        *song.looked.lock().unwrap() -= Duration::from_secs(3);
+        assert!(!song.moved(|| Some("b".into())) && b.hub.suits(Some("a"), 44_100));
+        b.hub.close()
     }
     #[test]
     fn the_device_is_opened_once_and_closed_before_another_one() {

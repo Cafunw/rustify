@@ -1031,6 +1031,12 @@ pub struct Extras {
     pub eq_balance: f32,
     /// What makes up for the headphones on this output.
     pub eq_headphones: Option<headphones::Headphones>,
+    /// With the output of the system: the device that these are on, and those on the devices it had before.
+    pub eq_sink: Option<String>,
+    pub eq_ears: HashMap<String, headphones::Headphones>,
+    /// The music plays on another device than the one that was chosen.
+    #[serde(skip)]
+    pub eq_elsewhere: bool,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,

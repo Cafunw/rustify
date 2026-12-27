@@ -55,6 +55,18 @@ impl Player {
     }
 }
 
+/// What the system multiplies the sound by that programs share an output for, `None` where it does not tell or
+/// leaves that to the device. It may take a moment.
+pub fn system_volume(id: Option<&str>) -> Option<f32> {
+    #[cfg(windows)]
+    return crate::wasapi::system_volume(id);
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        None
+    }
+}
+
 /// The devices of the tests and of the lab. The first one is the one that the system plays on.
 #[cfg(any(test, feature = "lab"))]
 pub mod pretend {
