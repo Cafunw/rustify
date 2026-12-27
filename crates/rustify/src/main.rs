@@ -46,9 +46,11 @@ mod motion;
 mod native;
 mod notices;
 mod offline;
+mod orders;
 mod pace;
 mod pages;
 mod picking;
+mod pipe;
 mod playback;
 mod proxy;
 mod repeats;
@@ -132,6 +134,7 @@ struct Rustify {
     stored_skin: Option<Skin>,
     mini: mini::MiniWindow,
     tidy: memory::Tidy,
+    orders: orders::Office,
 }
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = (760., 540.);
@@ -172,7 +175,7 @@ impl Rustify {
         }
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
-        let mut show = false;
+        let mut show = self.orders.work(ctx, self.desk.as_mut());
         let mut hide = false;
         let mut quit = false;
         while let Some(command) = tray::next() {
@@ -541,7 +544,8 @@ impl App for Rustify {
             d.count_listening();
             d.sync_discord();
             d.sync_tray();
-            d.drop_pictures()
+            d.drop_pictures();
+            self.orders.tell(None, d)
         }
     }
     fn rest(&mut self, ctx: &mut Context) {
@@ -769,6 +773,9 @@ impl App for Rustify {
             chrome::controls(ctx, w)
         }
         self.mini.finish_frame(ctx, drew_mini);
+        if let Some(d) = self.desk.as_mut() {
+            self.orders.tell(Some(ctx), d)
+        }
     }
     fn file_dropped(&mut self, ctx: &mut Context, p: &std::path::Path) {
         if let Some(d) = self.desk.as_mut() {
@@ -818,6 +825,9 @@ impl App for Rustify {
 const APP_ID: &str = "io.github.davidonchik.Rustify";
 
 fn run_app() -> Result<(), String> {
+    if let Some(code) = pipe::command() {
+        std::process::exit(code)
+    }
     #[cfg(windows)]
     if let Some(result) = setup::startup() {
         return result;
@@ -848,6 +858,8 @@ fn run_app() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
+    let orders = orders::Office::new();
+    pipe::serve(orders.line().clone());
     let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
@@ -877,6 +889,7 @@ fn run_app() -> Result<(), String> {
         stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
         mini: mini::MiniWindow::default(),
         tidy: memory::Tidy::default(),
+        orders,
     };
     let result = run(
         Options {

@@ -394,7 +394,7 @@ impl Desk {
             MUTED,
         )
     }
-    fn remote_volume_locked(&self) -> bool {
+    pub fn remote_volume_locked(&self) -> bool {
         self.remote_target().is_some_and(|id| {
             self.v
                 .connect

@@ -462,6 +462,10 @@ impl Change {
         }
     }
 }
+/// Whether the listener can like it: neither a file of this computer nor what the DJ says.
+pub fn likeable(t: &Track) -> bool {
+    t.narration.is_none() && (t.uri.starts_with("spotify:track:") || t.uri.starts_with("spotify:episode:"))
+}
 impl Desk {
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
         if self.pending.is_some() {
@@ -644,8 +648,8 @@ impl Desk {
         if let Some(number) = undo_after {
             self.undo(ctx, number)
         }
-        if let Some(t) = self.v.like_waits.take() {
-            self.like_blind(ctx, t)
+        if let Some((t, on, tells)) = self.v.like_waits.take() {
+            self.like_blind(ctx, t, on, tells)
         }
     }
     /// Finishes an edit that was saved while the window is in no hurry to draw, or away.
@@ -670,23 +674,35 @@ impl Desk {
         let here = self.v.behind && self.v.connect_remote.is_empty();
         let song = if here { self.player.snapshot().now_playing.clone() } else { self.audio.now_playing.clone() };
         let Some(t) = song else { return self.answer(ctx, None, tr("Nothing is playing.")) };
-        if t.narration.is_some() || !(t.uri.starts_with("spotify:track:") || t.uri.starts_with("spotify:episode:")) {
+        if !likeable(&t) {
             self.answer(ctx, Some(&t), tr("Only songs from Spotify can be liked"))
         } else if takes {
             self.like(ctx, &t)
+        } else if self.saved(&t.uri) {
+            // Nobody looks at the heart from there, so a second press takes nothing away.
+            self.answer(ctx, Some(&t), tr("Already in Liked Songs"))
         } else {
-            self.like_blind(ctx, t)
+            self.like_blind(ctx, t, true, self.v.behind)
         }
     }
-    /// Likes a song without a look at it, so it never takes the like away, and waits for its turn.
-    fn like_blind(&mut self, ctx: &mut Context, t: Track) {
-        if self.saved(&t.uri) {
-            self.answer(ctx, Some(&t), tr("Already in Liked Songs"))
-        } else if self.pending.is_some() {
-            self.v.like_waits = Some(t)
-        } else {
-            self.v.like_told = self.v.behind.then(|| t.clone());
-            if t.uri.starts_with("spotify:track:") { self.change(ctx, Like(t, true)) } else { self.like(ctx, &t) }
+    /// Likes a song or no longer does, once the edit before it is saved. The system `tells` what came of it.
+    fn like_blind(&mut self, ctx: &mut Context, t: Track, on: bool, tells: bool) {
+        if self.pending.is_some() {
+            self.v.like_waits = Some((t, on, tells))
+        } else if self.saved(&t.uri) != on {
+            self.v.like_told = tells.then(|| t.clone());
+            if t.uri.starts_with("spotify:track:") { self.change(ctx, Like(t, on)) } else { self.like(ctx, &t) }
+        }
+    }
+    /// The same for an order from outside.
+    pub fn like_ordered(&mut self, ctx: &mut Context, t: Track, on: bool) -> &'static str {
+        match (self.saved(&t.uri) == on, on) {
+            (true, true) => "Already in Liked Songs",
+            (true, false) => "Not in Liked Songs",
+            (_, on) => {
+                self.like_blind(ctx, t, on, false);
+                if on { "Added to Liked Songs" } else { "Removed from Liked Songs" }
+            }
         }
     }
     /// Answers a like from another window with what became of it.

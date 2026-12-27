@@ -1334,8 +1334,8 @@ pub struct View {
     pub key_row: Option<(u64, Vec2)>,
     /// The listener looks at another window.
     pub behind: bool,
-    /// A song that is liked after the current edit, and the one whose like the system answers with a note.
-    pub like_waits: Option<Track>,
+    /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
+    pub like_waits: Option<(Track, bool, bool)>,
     pub like_told: Option<Track>,
     /// The notes there would have been.
     #[cfg(feature = "lab")]

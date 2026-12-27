@@ -1839,6 +1839,23 @@ impl Desk {
             }
         }
     }
+    /// What the play button of a page starts: its name, its address and its songs.
+    pub fn playable(&self, p: &Page) -> Option<(String, String, Vec<Track>)> {
+        match p {
+            Page::List(l) => Some((
+                l.title.clone(),
+                l.uri.clone(),
+                self.playlist_tracks_ordered(l),
+            )),
+            Page::Episode(e) => {
+                let t = e.as_track();
+                Some((t.title.clone(), t.uri.clone(), vec![t]))
+            }
+            other => other
+                .playback()
+                .map(|(l, u, ts)| (l.to_string(), u.to_string(), ts.to_vec())),
+        }
+    }
     fn resolve(&mut self, ctx: &mut Context) {
         if self.v.restore.is_some() && self.player.snapshot().now_playing.is_some() {
             self.v.restore = None;
@@ -1865,21 +1882,7 @@ impl Desk {
             }
             return;
         }
-        let data = match p.as_deref() {
-            Some(Page::List(l)) => Some((
-                l.title.clone(),
-                l.uri.clone(),
-                self.playlist_tracks_ordered(l),
-            )),
-            Some(Page::Episode(e)) => {
-                let t = e.as_track();
-                Some((t.title.clone(), t.uri.clone(), vec![t]))
-            }
-            Some(other) => other
-                .playback()
-                .map(|(l, u, ts)| (l.to_string(), u.to_string(), ts.to_vec())),
-            None => None,
-        };
+        let data = p.as_deref().and_then(|p| self.playable(p));
         if restore {
             if let Some((_, _, ts)) = data.as_ref() {
                 if let Some(idx) = ts.iter().position(|t| t.uri == self.prefs.last_track_uri) {
@@ -1924,17 +1927,8 @@ impl Desk {
             }
         }
     }
-    pub fn tick(&mut self, ctx: &mut Context) {
-        self.art.away = false;
-        if let Some(edit) = ctx.take_toast_action() {
-            self.undo(ctx, Some(edit))
-        }
-        self.themes_tick(ctx);
-        #[cfg(windows)]
-        setup::handoff(ctx, &mut self.setup_child);
-        if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
-            self.v.loading_since = Some(ctx.time);
-        }
+    /// What plays now, here or on another device.
+    fn player_now(&mut self, ctx: &mut Context) -> Arc<PlayerState> {
         self.sync_connect(ctx);
         let local = self.player.snapshot();
         self.local = local.clone();
@@ -1968,7 +1962,24 @@ impl Desk {
         } else {
             local.clone()
         };
-        let display = self.with_start(display);
+        self.with_start(display)
+    }
+    /// The same for an order from outside, which may come while the window draws nothing.
+    pub fn look_at_player(&mut self, ctx: &mut Context) {
+        self.audio = self.player_now(ctx)
+    }
+    pub fn tick(&mut self, ctx: &mut Context) {
+        self.art.away = false;
+        if let Some(edit) = ctx.take_toast_action() {
+            self.undo(ctx, Some(edit))
+        }
+        self.themes_tick(ctx);
+        #[cfg(windows)]
+        setup::handoff(ctx, &mut self.setup_child);
+        if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
+            self.v.loading_since = Some(ctx.time);
+        }
+        let display = self.player_now(ctx);
         self.track_transition(ctx, &display);
         self.audio = display;
         self.touch_library();

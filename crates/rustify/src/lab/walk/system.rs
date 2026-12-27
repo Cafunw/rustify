@@ -11,6 +11,123 @@ fn coming(w: &Walk) -> Vec<String> {
     w.desk_ref().audio.upcoming.iter().map(|i| i.track.title.clone()).collect()
 }
 
+/// Has the player do what another program orders, while no frame is drawn.
+async fn order(w: &mut Walk, office: &mut orders::Office, name: &str, value: &str) -> orders::Answer {
+    let order = match orders::Order::parse(name, value, None) {
+        Ok(order) => order,
+        Err(e) => return orders::Answer::no(e),
+    };
+    let line = office.line().clone();
+    let mut answer = tokio::spawn(async move { line.ask(order).await });
+    loop {
+        office.work(&mut w.host.ctx, Some(&mut w.app.0));
+        if let Ok(done) = tokio::time::timeout(Duration::from_millis(10), &mut answer).await {
+            // The player takes a moment.
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            return done.expect("an answer");
+        }
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn other_programs_control_the_player() {
+    let (mut w, _) = kitchen(Skin::Glass, NORMAL, true).await;
+    w.desk().v.behind = true;
+    let mut office = orders::Office::new();
+    let mut heard = office.line().follow();
+    macro_rules! order {
+        ($name:expr) => { order!($name, "") };
+        ($name:expr, $value:expr) => {{
+            let said = order(&mut w, &mut office, $name, $value).await;
+            assert!(said.ok, "{} {}: {said:?}", $name, $value);
+            said
+        }};
+    }
+    macro_rules! now {
+        () => { order!("now-playing").data.expect("what is playing") };
+    }
+    order!("pause");
+    let first = now!();
+    assert_eq!(first["status"], "paused");
+    assert_eq!(first["title"], w.desk().audio.now_playing.as_ref().unwrap().title.as_str());
+    assert!(first["url"].as_str().is_some_and(|u| u.starts_with("https://open.spotify.com/track/")), "{first}");
+    order!("play");
+    assert_eq!(now!()["status"], "playing");
+    order!("play");
+    assert_eq!(now!()["status"], "playing", "it does not stop what plays");
+    order!("play-pause");
+    assert_eq!(now!()["status"], "paused");
+    order!("volume", "40");
+    order!("volume", "+5");
+    assert_eq!(now!()["volume"], 45);
+    order!("mute");
+    assert_eq!(now!()["volume"], 0);
+    order!("mute");
+    assert_eq!(now!()["volume"], 45);
+    order!("seek", "1:00");
+    order!("seek", "+10");
+    assert!(now!()["position_ms"].as_u64().unwrap().abs_diff(70_000) < 1500);
+    order!("shuffle", "on");
+    order!("repeat", "one");
+    let state = now!();
+    assert_eq!((&state["shuffle"], &state["repeat"]), (&true.into(), &"one".into()));
+    order!("shuffle", "off");
+    order!("repeat", "off");
+    let liked = now!()["liked"].as_bool().unwrap();
+    for on in [!liked, liked] {
+        order!(if on { "like" } else { "unlike" });
+        let Walk { app, host, .. } = &mut w;
+        app.0.finish_behind(&mut host.ctx, true);
+        assert_eq!(now!()["liked"], on);
+    }
+    assert!(w.desk().v.notes.is_empty(), "whoever asked has an answer already");
+    order!("next");
+    assert_ne!(now!()["title"], first["title"]);
+    // By name, by link, and into the queue.
+    let said = order!("play-search", "water");
+    assert!(said.message.starts_with("Playing "), "{said:?}");
+    assert_eq!(now!()["status"], "playing");
+    let said = order!("play", "Kitchen radio");
+    now!();
+    assert_eq!((said.message.as_str(), w.desk().audio.context_uri.as_str()), ("Playing Kitchen radio", "spotify:playlist:m_kitchen"));
+    let song = titles(&mut w, "m_kitchen");
+    let uri = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+        Some(Page::List(l)) => l.tracks[4].uri.clone(),
+        _ => panic!("no list"),
+    };
+    now!();
+    let before = coming(&w).len();
+    order!("queue", &uri);
+    now!();
+    assert_eq!((coming(&w)[0].as_str(), coming(&w).len()), (song[4].as_str(), before + 1));
+    for (name, value) in [("play", "https://example.com/a"), ("play", "file:///etc/passwd"), ("transfer", "Kitchen")] {
+        let said = order(&mut w, &mut office, name, value).await;
+        assert!(!said.ok && !said.message.is_empty(), "{name} {value}: {said:?}");
+    }
+    assert!(order!("devices").data.is_some_and(|d| d.is_array()));
+    // Whoever listens hears of the changes, and of nothing else.
+    office.work(&mut w.host.ctx, Some(&mut w.app.0));
+    heard.borrow_and_update();
+    order!("volume", "30");
+    office.work(&mut w.host.ctx, Some(&mut w.app.0));
+    assert!(heard.has_changed().unwrap() && heard.borrow_and_update().volume == 30);
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        office.work(&mut w.host.ctx, Some(&mut w.app.0));
+    }
+    assert!(!heard.has_changed().unwrap(), "{:?}", heard.borrow());
+    // Before anybody has signed in there is nobody to ask, but a window to show.
+    let line = office.line().clone();
+    let (a, b) = (line.clone(), line);
+    let (now, show) = (tokio::spawn(async move { a.ask(orders::Order::Now).await }), tokio::spawn(async move { b.ask(orders::Order::Show).await }));
+    let mut shown = false;
+    while !(now.is_finished() && show.is_finished()) {
+        shown |= office.work(&mut w.host.ctx, None);
+        tokio::time::sleep(Duration::from_millis(5)).await
+    }
+    assert!(shown && !now.await.unwrap().ok && show.await.unwrap().ok);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn a_key_likes_the_song_and_another_one_queues() {
@@ -53,7 +170,8 @@ async fn a_key_likes_the_song_and_another_one_queues() {
         assert!(!app.0.saved(&song.uri) && app.0.v.notes.is_empty());
         app.0.finish_change(&mut host.ctx, Ok(None));
         app.0.finish_behind(&mut host.ctx, true);
-        assert!(w.desk().saved(&song.uri) && w.desk().v.notes.len() == 1, "{tag}: it was forgotten");
+        let said: Vec<_> = w.desk().v.notes.drain(..).map(|n| n.1).collect();
+        assert!(w.desk().saved(&song.uri) && said == ["Added to Liked Songs"], "{tag}: {said:?}");
         w.desk().v.behind = false;
         w.wait().await;
 
