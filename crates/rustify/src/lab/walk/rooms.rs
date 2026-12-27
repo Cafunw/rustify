@@ -233,7 +233,7 @@ async fn a_speaker_with_airplay() {
     assert_eq!(den.den().title, tracks[0].title);
     assert!(den.den().times > 0, "it knows what time it is");
     den.den().again = true;
-    becomes(&mut w, "what was lost", |_| den.den().got_again == 1).await;
+    becomes(&mut w, "what was lost", |_| den.den().got_again > 0).await;
     // The sound is that of the file, at the place where the player is.
     let mut apart = 0;
     becomes(&mut w, "is in step", |w| {
@@ -263,11 +263,12 @@ async fn a_speaker_with_airplay() {
     becomes(&mut w, "plays it", |w| w.desk().audio.now_playing.as_ref().is_some_and(|t| t.title == next) && w.find("Den no. 2, Playing").is_some()).await;
     let later = den.den().orders[orders..].to_vec();
     assert!(!later.contains(&"FLUSH".to_owned()), "{later:?}");
-    {
+    let whole = |_: &mut Walk| {
         let d = den.den();
-        let gaps = d.sound.keys().zip(d.sound.keys().skip(1)).filter(|(a, b)| **b - **a != 352).count();
-        assert_eq!(gaps, 0, "nothing is missing between them")
-    }
+        let whole = d.sound.keys().zip(d.sound.keys().skip(1)).all(|(a, b)| *b - *a == 352);
+        whole
+    };
+    becomes(&mut w, "nothing is missing between them", whole).await;
     // Somebody else plays on it.
     den.den().hang_up();
     becomes(&mut w, "leaves it", |w| !w.desk().audio.is_playing()).await;

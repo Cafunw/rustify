@@ -234,6 +234,8 @@ struct Shared {
     /// How many times it asked what time it is. One that never does, does not get through to here.
     asked: AtomicU64,
 }
+/// How many packets go out in one turn, which is a quarter of a second.
+const BURST: usize = 32;
 fn send(shared: Arc<Shared>, sound: UdpSocket, control: UdpSocket, [sound_to, control_to]: [SocketAddr; 2]) {
     let _ = control.set_nonblocking(true);
     let mut buffer = [0; 256];
@@ -252,7 +254,11 @@ fn send(shared: Arc<Shared>, sound: UdpSocket, control: UdpSocket, [sound_to, co
                     tape.synced = now;
                     let _ = control.send_to(&tape.sync(due), control_to);
                 }
-                while tape.n <= due {
+                // What was held up goes out in parts, or the speaker would lose some of it.
+                for _ in 0..BURST {
+                    if tape.n > due {
+                        break;
+                    }
                     let packet = tape.packet();
                     let _ = sound.send_to(&packet, sound_to);
                 }

@@ -230,6 +230,8 @@ pub struct Den {
     /// What came, by its place in the stream, and which place is heard at what time.
     pub sound: std::collections::BTreeMap<u32, Vec<i16>>,
     pub sync: Option<(u32, Instant)>,
+    /// What comes from before this place is thrown away.
+    since: u32,
     pub times: u32,
     /// It lost a packet and asks for it.
     pub again: bool,
@@ -360,6 +362,7 @@ fn listen(guest: TcpStream, den: &Arc<Mutex<Den>>) -> Option<()> {
                 "RECORD" | "FLUSH" => {
                     assert_eq!(heads["session"], "7");
                     d.sound.clear();
+                    d.since = heads.get("rtp-info").and_then(|i| i.split("rtptime=").nth(1)?.parse().ok()).unwrap_or(0);
                     d.sync = None
                 }
                 "GET_PARAMETER" => {
@@ -395,7 +398,7 @@ fn hear(den: Arc<Mutex<Den>>, over: Arc<AtomicBool>, control_to: u16, time_to: u
     std::thread::spawn(move || {
         let [sound, control, time] = sockets;
         let mut buffer = [0; 4000];
-        let mut asked: Option<Instant> = None;
+        let (mut asked, mut last): (Option<Instant>, _) = (None, None);
         let number = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
         while !over.load(Relaxed) {
             while let Ok((n, _)) = sound.recv_from(&mut buffer) {
@@ -404,14 +407,22 @@ fn hear(den: Arc<Mutex<Den>>, over: Arc<AtomicBool>, control_to: u16, time_to: u
                     let _ = control.send_to(&[&[0x80, 0xd5, 0, 1], &buffer[2..4], &[0, 1]].concat(), ("127.0.0.1", control_to));
                     continue;
                 }
+                // Those that did not get through are asked for, as a real one does.
+                let seq = u16::from_be_bytes([buffer[2], buffer[3]]);
+                let missed = last.replace(seq).map_or(0, |l: u16| seq.wrapping_sub(l).wrapping_sub(1));
+                if (1..500).contains(&missed) {
+                    let _ = control.send_to(&[&[0x80, 0xd5, 0, 1][..], &seq.wrapping_sub(missed).to_be_bytes(), &missed.to_be_bytes()].concat(), ("127.0.0.1", control_to));
+                }
                 let heard = airplay::unpack(&buffer[12..n]).expect("sound that can be read");
-                d.sound.insert(number(&buffer, 4), heard);
+                if number(&buffer, 4).wrapping_sub(d.since) as i32 >= 0 {
+                    d.sound.insert(number(&buffer, 4), heard);
+                }
             }
             while let Ok((n, _)) = control.recv_from(&mut buffer) {
                 let mut d = den.lock().unwrap();
                 if n == 20 && buffer[1] == 0xd4 {
                     d.sync = Some((number(&buffer, 4), Instant::now()))
-                } else if buffer[1] == 0xd6 {
+                } else if buffer[1] == 0xd6 && number(&buffer, 8).wrapping_sub(d.since) as i32 >= 0 {
                     d.sound.insert(number(&buffer, 8), airplay::unpack(&buffer[16..n]).expect("the same sound"));
                     d.got_again += 1
                 }
