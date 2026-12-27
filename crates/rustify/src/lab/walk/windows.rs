@@ -182,6 +182,16 @@ async fn lyrics_over_other_windows() {
         w.side_save(LYRICS, &shot("larger"));
         w.side_click(LYRICS, "Smaller text");
         w.side_click(LYRICS, "Smaller text");
+        // At the upper edge of the screen it grows downwards, and its buttons stay within reach.
+        let size = w.want(LYRICS).size;
+        w.app.window_moved(LYRICS, WindowPlace { at: Some((300, 0)), size, filled: false });
+        w.opened(LYRICS, 1.25);
+        w.side_click(LYRICS, "Larger text");
+        w.side_click(LYRICS, "Larger text");
+        let s = w.opened(LYRICS, 1.25);
+        assert!(s.at == Some((300, 0)) && s.size.1 > size.1 + 20., "{tag}: {:?} {:?}", s.at, s.size);
+        w.side_click(LYRICS, "Smaller text");
+        w.side_click(LYRICS, "Smaller text");
         w.side(LYRICS, &[E::PointerLeft]);
 
         // Dragged elsewhere and made small and large by its edges.
@@ -371,6 +381,21 @@ async fn big_player_in_its_own_window() {
         w.side_save(PLAYER, &shot("whole"));
         w.side_key(PLAYER, Key::Escape, false);
         assert!(!w.want(PLAYER).full_screen, "{tag}");
+
+        // A visualizer in the main window has its own lyrics and its own full screen.
+        w.app.0.open_visual(&mut w.host.ctx);
+        w.wait().await;
+        let (words, mode) = (w.desk().extra.visual.words, w.desk().v.beside.aside.own.stage.mode);
+        w.side_key(PLAYER, Key::Char('l'), false);
+        w.sides(PLAYER, 3);
+        assert!(w.desk().extra.visual.words == words && w.desk().v.beside.aside.own.stage.mode != mode, "{tag}");
+        w.side_key(PLAYER, Key::Char('l'), false);
+        w.side_key(PLAYER, Key::F(11), false);
+        assert!(w.want(PLAYER).full_screen && !w.desk().v.fullscreen, "{tag}: over the visualizer");
+        w.side_key(PLAYER, Key::F(11), false);
+        assert!(!w.want(PLAYER).full_screen, "{tag}");
+        w.app.0.close_visual(&mut w.host.ctx);
+        w.wait().await;
 
         // Where it was left it opens again.
         w.app.window_moved(PLAYER, WindowPlace { at: Some((40, 30)), size: (520., 560.), filled: false });
