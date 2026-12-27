@@ -1039,7 +1039,7 @@ impl Desk {
     pub fn can_mini_player(&self) -> bool {
         // Mini mode follows any track already present in the normal player.
         // Leave provider loading/selection to the existing main player.
-        !self.v.fullscreen && (self.audio.now_playing.is_some() || self.route==Route::Files)
+        !self.v.fullscreen && !self.v.apart && (self.audio.now_playing.is_some() || self.route==Route::Files)
     }
     fn mini_caps(&self)->Caps {
         let has_track=self.audio.now_playing.is_some();
@@ -1079,7 +1079,7 @@ impl Desk {
                 }
             }else{self.v.mini_lyrics.clear();LyricsPanel{open:true,..Default::default()}};
         let tint = song.as_ref().and_then(|t| t.color.or_else(|| self.art.color(&t.art))).unwrap_or(0x8056fa);
-        let wall = song.as_ref().and_then(|t| self.art.mini_backdrop(ctx, &t.art));
+        let wall = song.as_ref().and_then(|t| self.art.mini_backdrop(&t.art));
         let snap=Snapshot {
             track_key:song.as_ref().map(|t|format!("{}:{}",t.uri,self.audio.playback_generation)).unwrap_or_default(),
             title:song.as_ref().map(|t|t.title.clone()).unwrap_or_else(||tr("Nothing playing").into()),

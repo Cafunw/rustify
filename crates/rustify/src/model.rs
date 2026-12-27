@@ -13,6 +13,8 @@ pub enum Route {
     Recents(u64),
     /// What was listened to on this computer.
     Stats,
+    /// From one song to another.
+    Journey,
     Files,
     Themes,
     /// One theme, by the name of its file. Without a name it is the usual colors.
@@ -48,7 +50,7 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats)
+        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats | Self::Journey)
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -875,6 +877,8 @@ pub struct Extras {
     pub no_places: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
+    /// The picture that fills the window.
+    pub visual: visual::Choice,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -888,6 +892,19 @@ pub struct Extras {
     /// Japanese, Korean and Chinese in Latin letters below the words.
     #[serde(default)]
     pub lyric_latin: bool,
+    /// The lyrics are in a window over those of other programs too, and the pointer goes through it.
+    pub desk_lyrics: bool,
+    pub desk_lyrics_locked: bool,
+    /// Steps larger or smaller than usual, and where the listener left that window.
+    pub desk_lyrics_size: i8,
+    pub desk_lyrics_place: Option<beside::Place>,
+    /// The same for the window with the big player.
+    pub own_player_place: Option<beside::Place>,
+    /// A card over other windows says which song comes next, and where the listener put it.
+    pub next_card: bool,
+    pub next_card_place: Option<beside::Place>,
+    /// The button in the taskbar fills as the song plays. Windows only.
+    pub taskbar_progress: bool,
     /// From before there were modes. [`Desk::new`] turns it into one.
     #[serde(skip_serializing)]
     pub no_sweep: bool,
@@ -1196,6 +1213,8 @@ pub struct View {
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,
+    pub visual: visual::Visual,
+    pub journey: journey::Journey,
     pub fresh: fresh::Record,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,
@@ -1401,7 +1420,10 @@ pub struct View {
     pub key_row: Option<(u64, Vec2)>,
     /// The listener looks at another window.
     pub behind: bool,
-    /// The small player is on the screen.
+    pub beside: Box<beside::Beside>,
+    /// What is drawn now is the big player in its own window, and not in the main one.
+    pub apart: bool,
+    /// The small player is on the screen, or the big one in a window of its own.
     pub mini_there: bool,
     /// The song that the listener knows of.
     pub song_told: String,

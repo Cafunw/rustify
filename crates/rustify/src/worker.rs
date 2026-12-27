@@ -92,6 +92,7 @@ pub enum Event {
     Backup(backup::News),
     Care(care::News),
     Cast(cast::News),
+    Journey(journey::News),
 }
 #[derive(Clone)]
 pub struct Jobs {
@@ -360,7 +361,7 @@ impl Jobs {
                 let (name, cards) = load_artist_shelf(&pf, u, *shelf).await?;
                 Page::Cards(CardPage { title: pages::shelf_title(*shelf, &name), cards, ..Default::default() })
             }
-            Route::Cards(_) | Route::Themes | Route::Theme(_) | Route::Stats => {
+            Route::Cards(_) | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey => {
                 return Err(SpotifyError::Status {
                     status: 200,
                     body: "card pages are local".into(),

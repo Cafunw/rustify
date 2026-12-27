@@ -39,8 +39,21 @@ impl App for Demo {
     fn zoom(&self) -> f32 {
         zoom(self.0.extra.zoom).min(self.2)
     }
+    fn windows(&mut self, screens: &dyn Fn() -> Vec<Screen>) -> Vec<WindowSpec> {
+        self.0.windows_beside(screens)
+    }
+    fn update_window(&mut self, key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>) {
+        self.0.draw_beside(key, ctx, info, self.1)
+    }
+    fn window_moved(&mut self, key: &'static str, place: WindowPlace) {
+        self.0.moved_beside(key, place)
+    }
+    fn window_closed(&mut self, key: &'static str) {
+        self.0.closed_beside(key)
+    }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
         ctx.text.set_locale(i18n::current().glyphs());
+        self.0.v.beside.main_draws(ctx);
         self.0.pump_hotkeys(ctx);
         self.0.tick(ctx);
         self.0.shell(ctx, self.1);
@@ -9249,8 +9262,15 @@ async fn the_menu_of_the_player_flows_back() {
         w.click("More controls");
         w.wait().await;
         w.tap(Key::Escape);
-        w.frames(9);
-        let left = popup_cover(&mut w.host.ctx, Desk::more_id());
+        // It covers its button until it is close to it, however long the menu is.
+        let mut left = 1.;
+        for _ in 0..30 {
+            if left < 1. {
+                break;
+            }
+            w.frames(1);
+            left = popup_cover(&mut w.host.ctx, Desk::more_id())
+        }
         assert!(left > 0. && left < 1., "{tag}: {left}");
         w.click("More controls");
         for n in 0..8 {

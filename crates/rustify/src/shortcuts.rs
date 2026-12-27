@@ -25,6 +25,7 @@ pub enum Action {
     Forward,
     FullScreen,
     MiniPlayer,
+    OwnWindow,
     Larger,
     Smaller,
     UsualSize,
@@ -39,6 +40,7 @@ pub enum Action {
     AddToQueue,
     ShowPlaying,
     SingAlong,
+    Visualizer,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -51,7 +53,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 40] = [
+const ACTIONS: [(Action, &str, &str); 42] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -69,6 +71,7 @@ const ACTIONS: [(Action, &str, &str); 40] = [
     (Action::Forward, "Forward", "Alt+Right"),
     (Action::FullScreen, "Full screen", "F11"),
     (Action::MiniPlayer, "Mini player", "Ctrl+Shift+M"),
+    (Action::OwnWindow, "Player in its own window", "Shift+F11"),
     (Action::Larger, "Zoom in", "Ctrl++"),
     (Action::Smaller, "Zoom out", "Ctrl+-"),
     (Action::UsualSize, "Default size", "Ctrl+0"),
@@ -83,6 +86,7 @@ const ACTIONS: [(Action, &str, &str); 40] = [
     (Action::AddToQueue, "Add to queue", "Shift+Q"),
     (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
     (Action::SingAlong, "Sing along", "Alt+Shift+V"),
+    (Action::Visualizer, "Visualizer", "V"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -116,6 +120,10 @@ impl Action {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn named(name: &str) -> Option<Self> {
         Self::all(true).find(|a| a.name() == name)
+    }
+    /// Is about the player and not about pages, so it works in a window that has only that.
+    fn of_player(self) -> bool {
+        self as usize <= Self::Queue as usize || matches!(self, Self::FullScreen | Self::OwnWindow | Self::Like | Self::ShowPlaying | Self::SingAlong)
     }
     /// Goes on while its keys are held.
     pub fn repeats(self) -> bool {
@@ -317,13 +325,21 @@ const SPACE: f32 = 6.;
 impl Desk {
     /// Does what the pressed shortcuts say.
     pub fn shortcuts(&mut self, ctx: &mut Context) {
+        self.pressed_among(ctx, |_| true)
+    }
+    /// The same in the window that has only the big player.
+    pub fn player_shortcuts(&mut self, ctx: &mut Context) {
+        self.pressed_among(ctx, Action::of_player)
+    }
+    /// Does what the pressed shortcuts say, if they are `wanted` here. The others do nothing.
+    pub fn pressed_among(&mut self, ctx: &mut Context, wanted: impl Fn(Action) -> bool + Copy) {
         let typing = self.v.editing;
         let mut seconds = 0;
         while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |a| matches!(a, Action::SeekBack | Action::SeekAhead)) {
             seconds += if a == Action::SeekBack { -5 } else { 5 }
         }
         self.seek_by(ctx, seconds * 1000);
-        while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, |_| true) {
+        while let Some(a) = self.extra.shortcuts.take(&mut ctx.input, typing, wanted) {
             self.act(ctx, a)
         }
     }
@@ -342,6 +358,7 @@ impl Desk {
             Action::Shuffle | Action::Repeat if self.audio.context_uri == rustify_core::dj::URI => (),
             Action::Shuffle => self.toggle_shuffle_active(),
             Action::Repeat => self.cycle_repeat_active(),
+            Action::Lyrics if self.v.visual.open => self.visual_words(),
             Action::Lyrics if self.v.expanded => self.show_mode(if self.v.stage.mode == 1 { 0 } else { 1 }),
             Action::Lyrics => self.flip(Pane::Lyrics),
             Action::Queue => self.flip(Pane::Queue),
@@ -363,11 +380,14 @@ impl Desk {
                 ctx.close_popups();
                 self.history_forward()
             }
+            Action::FullScreen if self.v.visual.open => self.visual_full(),
             Action::FullScreen => {
                 ctx.close_popups();
                 self.full_screen()
             }
             Action::MiniPlayer => self.v.mini_requested |= self.can_mini_player(),
+            Action::OwnWindow if self.v.apart => self.leave_aside(),
+            Action::OwnWindow => self.show_aside(!self.v.beside.aside.on),
             Action::Larger => self.rescale(ctx, 1),
             Action::Smaller => self.rescale(ctx, -1),
             Action::UsualSize => self.rescale(ctx, 0),
@@ -388,6 +408,7 @@ impl Desk {
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
             Action::ShowPlaying => self.show_playing(ctx),
             Action::SingAlong => self.toggle_voice(),
+            Action::Visualizer => self.toggle_visual(ctx),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.
@@ -459,7 +480,7 @@ impl Desk {
             let group = if global { OTHER_WINDOWS } else { "Keyboard shortcuts" };
             let keys = &self.extra.shortcuts;
             let label = |a| self.desktop_caps(a).map_or_else(|| keys.label(a), |caps| caps.join("+"));
-            let actions: Vec<_> = Action::all(global).filter(|a| settings_hit_any(q, &[a.label(), &label(*a), "Keyboard", group])).collect();
+            let actions: Vec<_> = Action::all(global).filter(|a| *a != Action::OwnWindow || self.can_stand_aside()).filter(|a| settings_hit_any(q, &[a.label(), &label(*a), "Keyboard", group])).collect();
             if actions.is_empty() {
                 continue;
             }
