@@ -152,6 +152,7 @@ impl Desk {
     pub fn length_label(&self) -> String {
         self.longer().map_or_else(|| format_ms(self.audio.duration_ms), |l| l.total_ms(self.audio.duration_ms).map_or_else(|| "∞".into(), near_ms))
     }
+    #[cfg(feature = "lab")]
     pub fn is_stretched(&self) -> bool {
         self.longer().is_some()
     }
