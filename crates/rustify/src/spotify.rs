@@ -588,6 +588,9 @@ impl Desk {
                 self.v.queue_button = b;
                 b = self.gulped("queue", b)
             }
+            if pane == Pane::Connect {
+                self.v.devices_button = b
+            }
             if icon(ui, label, b, i, tr(label), self.v.pane == pane) {
                 self.flip(pane)
             }

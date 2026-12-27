@@ -482,10 +482,10 @@ impl Desk {
         self.go_to_pasted(ctx, &c);
         self.edit(c, None)
     }
-    /// Takes back the edit with this number, or the last one. One that is still being saved is taken back
+    /// Takes back the edit with this number, or the last one, or what was played instead of it. One that is still being saved is taken back
     /// when it is.
     pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
-        if self.undo_clear(ctx, number) {
+        if self.undo_clear(ctx, number) || self.undo_play(ctx, number) {
             return;
         }
         if self.pending.is_some() {

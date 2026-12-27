@@ -376,6 +376,8 @@ pub struct Snapshot {
     pub lyric_mode: LyricMode,
     pub lyric_offset: i64,
     pub shortcuts: shortcuts::Shortcuts,
+    /// While the next song waits for its bar.
+    pub ring: Option<on_beat::Ring>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MiniAction {
@@ -920,6 +922,9 @@ pub fn draw(
         if play_button(ui,l.play,snapshot.playing||snapshot.loading,snapshot.can_toggle) {
             action=Some(MiniAction::Toggle);
         }
+        if let Some(ring)=snapshot.ring {
+            ring.draw(ui,l.next.center(),l.next.width().min(l.next.height()));
+        }
         if ui.add_enabled(snapshot.can_next,|ui|
             icon(ui,"mini-next",l.next,Icon::Forward,tr("Next"),false)) {
             action=Some(MiniAction::Next);
@@ -1089,7 +1094,7 @@ impl Desk {
             can_seek:caps.seek,can_volume:caps.volume,position_ms:self.audio.position_ms,
             duration_ms:self.audio.duration_ms,volume,ab_available:self.ab_available(),ab:self.audio.ab_repeat,
             lyrics:lyric_panel,lyric_mode:self.extra.lyric_mode,lyric_offset:self.extra.offset as i64,
-            shortcuts:self.extra.shortcuts.clone(),
+            shortcuts:self.extra.shortcuts.clone(),ring:self.next_ring(ctx),
         };
         draw(ctx,glow,wall,tint,&snap,|ui,a| {
             if let Some(t)=&song {
@@ -1369,7 +1374,7 @@ mod tests {
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:42000,duration_ms:225000,volume:0.65,
                 ab_available:true,ab:AbRepeat::Off,lyrics:LyricsPanel::default(),
-                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),
+                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),ring:None,
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..8 {host.step(&mut app,0.05,&[])}
@@ -1529,7 +1534,7 @@ mod tests {
                 can_seek:true,can_volume:true,position_ms:1000,duration_ms:24000,volume:0.68,
                 ab_available:false,ab:rustify_player::AbRepeat::Off,
                 lyrics:LyricsPanel{page:Some(page),local:true,..Default::default()},
-                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),
+                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),ring:None,
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..5{host.step(&mut app,0.05,&[]);}

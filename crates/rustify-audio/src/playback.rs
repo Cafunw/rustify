@@ -3,6 +3,7 @@ use crate::exclusive::{self, Exclusive};
 use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
 use crate::leap::Leaper;
 use crate::mix::{Blend, Blender, Phrase, Tempo};
+use crate::outputs::Sink;
 #[cfg(target_os = "linux")]
 use crate::pulse;
 use crate::pitch::Pitch;
@@ -173,6 +174,9 @@ impl Heard {
 pub struct Player {
     inner: PlayerInner,
     lost: Arc<AtomicBool>,
+    /// The stream stands still, see [`Self::let_go`].
+    let_go: AtomicBool,
+    pub(crate) sink: Option<Sink>,
     exclusive: Option<Exclusive>,
 }
 
@@ -456,6 +460,8 @@ struct Next {
     wait_for_input: bool,
     /// Keep both clocks advancing while "No transition" is still a draft.
     bypassed: bool,
+    /// The echo already keeps what comes before.
+    heard: bool,
 }
 
 /// What the callback plays.
@@ -531,7 +537,7 @@ impl Mix {
                 // After a seek to somewhere behind it, the chance is gone.
                 if next.at > 0 || (0. ..2.).contains(&past) && n.is_ready() {
                     if next.at == 0 {
-                        blender.begin();
+                        blender.begin(next.heard);
                     }
                     let before = next.at;
                     for frame in out.chunks_exact_mut(channels).take((next.length - before) as usize) {
@@ -584,6 +590,9 @@ impl Mix {
                 break;
             }
             q.even_out(&mut out[..got], channels);
+            if let Some(next) = self.next.as_mut().filter(|next| next.blend.tail) {
+                blender.hear(&out[..got], channels, !std::mem::replace(&mut next.heard, true))
+            }
             done += got;
         }
         done
@@ -627,6 +636,8 @@ struct StreamShared {
     finished: AtomicBool,
     volume: AtomicU32,
     gain: AtomicU32,
+    /// How much louder each frame is while the music comes back slowly, or 0.
+    rise: AtomicU32,
     eq: Arc<EqShared>,
 }
 
@@ -923,14 +934,15 @@ fn on_stream_error(lost: &Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Send + '
 
 /// Whether this is a test, or the lab on made-up data. Neither may be heard, or disturb what is playing.
 #[cfg(any(test, feature = "lab"))]
-fn silent() -> bool {
+pub(crate) fn silent() -> bool {
     cfg!(test) || std::env::var_os("RUSTIFY_FIXTURE").is_some()
 }
 
 /// Something that can take the sound.
-enum Output {
+pub(crate) enum Output {
+    /// The name of a device that is made up, and whether it was chosen or is the one of the system.
     #[cfg(any(test, feature = "lab"))]
-    Silent,
+    Silent(String, bool),
     #[cfg(target_os = "linux")]
     Server(pulseaudio::Client, Option<String>),
     #[cfg(windows)]
@@ -941,13 +953,13 @@ enum Output {
 /// Keeps an output playing until it is dropped.
 enum Stream {
     #[cfg(any(test, feature = "lab"))]
-    Silent { _stream: Arc<()> },
+    Silent { _stream: Arc<()>, on: String, chosen: bool },
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     #[cfg(windows)]
     Alone(exclusive::Stream),
     Device {
-        _stream: cpal::Stream,
+        stream: cpal::Stream,
         _device: cpal::Device,
     },
 }
@@ -965,7 +977,7 @@ impl Output {
                 Some("Speakers") => Exclusive::Refused(exclusive::Refusal::InUse),
                 _ => Exclusive::Held { rate: rate.max(44_100), bits: 24, volume: 1. },
             };
-            return Ok((Self::Silent, alone.then_some(state)));
+            return Ok((Self::share(id)?, alone.then_some(state)));
         }
         #[cfg(windows)]
         if alone {
@@ -982,7 +994,14 @@ impl Output {
         Ok((Self::share(id)?, None))
     }
 
-    fn share(id: Option<&str>) -> Result<Self, String> {
+    pub(crate) fn share(id: Option<&str>) -> Result<Self, String> {
+        #[cfg(any(test, feature = "lab"))]
+        if silent() {
+            let all = crate::outputs::pretend::all();
+            let chosen = all.iter().find(|name| id == Some(name.as_str()));
+            let on = chosen.or(all.first()).ok_or("audio output device unavailable")?;
+            return Ok(Self::Silent(on.clone(), chosen.is_some()));
+        }
         #[cfg(target_os = "linux")]
         if id.is_none_or(|id| id.starts_with(pulse::SCHEME)) {
             if let Some(server) = pulse::connect() {
@@ -1010,11 +1029,24 @@ impl Output {
         Ok(Self::Device(device, config))
     }
 
+    /// The device behind it, where the system tells.
+    pub(crate) fn sink(&self) -> Option<Sink> {
+        match self {
+            #[cfg(any(test, feature = "lab"))]
+            Self::Silent(name, _) => Some(Sink { id: name.clone(), name: name.clone() }),
+            #[cfg(target_os = "linux")]
+            Self::Server(server, sink) => pulse::sink(server, sink.as_deref()),
+            #[cfg(windows)]
+            Self::Alone(hub) => Self::share(hub.id.as_deref()).ok()?.sink(),
+            Self::Device(device, _) => Sink::of(device),
+        }
+    }
+
     /// Sample rate and channels to play music of `rate` in.
     fn format(&self, rate: u32) -> (u32, u16) {
         match self {
             #[cfg(any(test, feature = "lab"))]
-            Self::Silent => (rate.max(44_100), 2),
+            Self::Silent(..) => (rate.max(44_100), 2),
             // The equalizer is made for 44.1 kHz and more.
             #[cfg(target_os = "linux")]
             Self::Server(..) => (rate.max(44_100), pulse::CHANNELS),
@@ -1035,7 +1067,7 @@ impl Output {
     ) -> Result<Stream, String> {
         match self {
             #[cfg(any(test, feature = "lab"))]
-            Self::Silent => {
+            Self::Silent(on, chosen) => {
                 let stream = Arc::new(());
                 let playing = Arc::downgrade(&stream);
                 #[cfg(test)]
@@ -1051,7 +1083,7 @@ impl Output {
                         thread::sleep(next.saturating_duration_since(Instant::now()));
                     }
                 });
-                Ok(Stream::Silent { _stream: stream })
+                Ok(Stream::Silent { _stream: stream, on, chosen })
             }
             #[cfg(target_os = "linux")]
             Self::Server(server, sink) => {
@@ -1102,7 +1134,7 @@ impl Output {
                 };
                 stream.play().map_err(|e| format!("play stream: {e}"))?;
                 Ok(Stream::Device {
-                    _stream: stream,
+                    stream,
                     _device: device,
                 })
             }
@@ -1136,7 +1168,7 @@ impl Player {
     pub fn outputs() -> Vec<(String, String)> {
         #[cfg(any(test, feature = "lab"))]
         if silent() {
-            return ["Headphones", "Speakers"].map(|name| (name.into(), name.into())).to_vec();
+            return crate::outputs::pretend::all().into_iter().map(|name| (name.clone(), name)).collect();
         }
         #[cfg(target_os = "linux")]
         if let Some(server) = pulse::connect() {
@@ -1209,6 +1241,7 @@ impl Player {
         let src_channels = channels.max(1) as usize;
         let src_rate = sample_rate.max(1);
         let (output, exclusive) = Output::find(id, src_rate)?;
+        let sink = output.sink();
         let (out_rate, out_channels) = output.format(src_rate);
         let src_frames = (source.len() / src_channels) as u64;
         let lost = Arc::new(AtomicBool::new(false));
@@ -1311,6 +1344,8 @@ impl Player {
                 eq,
             }),
             lost,
+            let_go: Default::default(),
+            sink,
             exclusive,
         })
     }
@@ -1382,6 +1417,7 @@ impl Player {
             duration_ms
         };
         let (output, exclusive) = Output::find(id, reader.rate)?;
+        let sink = output.sink();
         let (out_rate, out_channels) = output.format(reader.rate);
         let out_ch = out_channels.max(1) as usize;
         let song = Arc::new(Song::of(&reader, out_rate, out_ch, duration_ms));
@@ -1394,6 +1430,7 @@ impl Player {
             finished: AtomicBool::new(false),
             volume: AtomicU32::new(initial_volume.clamp(0., 1.5).to_bits()),
             gain: AtomicU32::new(0.0f32.to_bits()),
+            rise: AtomicU32::new(0),
             eq,
         });
         let sh = shared.clone();
@@ -1461,9 +1498,11 @@ impl Player {
             }
             fx.comes_with(mix.treated(), volume);
             drop(mix);
+            let rise = f32::from_bits(sh.rise.load(Ordering::Relaxed));
+            let up = if rise > 0. { rise.min(fade_step) } else { fade_step };
             for frame in output[..count].chunks_exact_mut(out_ch) {
                 fade = if playing_now {
-                    (fade + fade_step).min(target)
+                    (fade + up).min(target)
                 } else {
                     (fade - fade_step).max(target)
                 };
@@ -1479,6 +1518,9 @@ impl Player {
                 fade = 0.;
                 splice.silence(&mut output[count..]);
             }
+            if fade >= 1. {
+                sh.rise.store(0, Ordering::Relaxed)
+            }
             sh.gain.store(fade.to_bits(), Ordering::Relaxed);
             true
         })?;
@@ -1491,6 +1533,8 @@ impl Player {
                 seen_handovers: AtomicU64::new(0),
             }),
             lost,
+            let_go: Default::default(),
+            sink,
             exclusive,
         })
     }
@@ -1520,7 +1564,7 @@ impl Player {
         // slow tempos can be requested later without reserving 35s for every pair.
         let reserve = (u64::from(s.out_rate) * 16).max(frames(u64::from(blend.loop_ms)) + 1);
         let phrase = Phrase::new(s.out_rate, channels, length.min(reserve));
-        let next = Next { song: song.clone(), blend, leave: frames(blend.leave_ms), length, at: 0, wait_for_input: false, bypassed: false };
+        let next = Next { song: song.clone(), blend, leave: frames(blend.leave_ms), length, at: 0, wait_for_input: false, bypassed: false, heard: false };
         let Ok(mut mix) = s.shared.mix.lock() else { return false };
         if mix.is_mixing() {
             return false;
@@ -1819,12 +1863,25 @@ impl Player {
         };
         match stream {
             #[cfg(any(test, feature = "lab"))]
-            Stream::Silent { .. } => false,
+            Stream::Silent { on, chosen, .. } => {
+                let all = crate::outputs::pretend::all();
+                !all.contains(on) || !chosen && all.first() != Some(on)
+            }
             #[cfg(target_os = "linux")]
             Stream::Server(stream) => stream.is_lost(),
             #[cfg(windows)]
             Stream::Alone(stream) => self.lost.load(Ordering::Relaxed) || stream.moved(wasapi::usual),
             Stream::Device { .. } => self.lost.load(Ordering::Relaxed),
+        }
+    }
+
+    /// The sound server behind it, unless the sound goes to a device without one.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn server(&self) -> Option<&pulseaudio::Client> {
+        let (PlayerInner::Full(FullInner { stream, .. }) | PlayerInner::Stream(StreamInner { stream, .. })) = &self.inner;
+        match stream {
+            Stream::Server(stream) => Some(stream.server()),
+            _ => None,
         }
     }
 
@@ -1836,6 +1893,7 @@ impl Player {
     }
 
     pub fn toggle_pause(&self) -> bool {
+        self.take_up();
         match &self.inner {
             PlayerInner::Full(f) => {
                 let now = !f.playing.load(Ordering::Relaxed);
@@ -1850,6 +1908,37 @@ impl Player {
         }
     }
 
+    /// Stops the stream of a device while it is paused. An open one keeps the computer from sleeping, even in
+    /// silence. Sound servers take care of that themselves.
+    pub fn let_go(&self) {
+        let (playing, gain, stream) = match &self.inner {
+            PlayerInner::Full(f) => (f.playing.load(Ordering::Relaxed), &*f.gain, &f.stream),
+            PlayerInner::Stream(s) => (s.shared.playing.load(Ordering::Relaxed), &s.shared.gain, &s.stream),
+        };
+        if playing || f32::from_bits(gain.load(Ordering::Relaxed)) > 0. || self.let_go.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Stream::Device { stream, .. } = stream {
+            if stream.pause().is_err() {
+                return;
+            }
+        }
+        self.let_go.store(true, Ordering::Relaxed)
+    }
+    pub fn is_let_go(&self) -> bool {
+        self.let_go.load(Ordering::Relaxed)
+    }
+    fn take_up(&self) {
+        if !self.let_go.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        if let PlayerInner::Full(FullInner { stream: Stream::Device { stream, .. }, .. }) | PlayerInner::Stream(StreamInner { stream: Stream::Device { stream, .. }, .. }) = &self.inner {
+            if stream.play().is_err() {
+                self.lost.store(true, Ordering::Relaxed)
+            }
+        }
+    }
+
     pub fn pause(&self) {
         match &self.inner {
             PlayerInner::Full(f) => f.playing.store(false, Ordering::Relaxed),
@@ -1858,9 +1947,17 @@ impl Player {
     }
 
     pub fn resume(&self) {
+        self.take_up();
         match &self.inner {
             PlayerInner::Full(f) => f.playing.store(true, Ordering::Relaxed),
             PlayerInner::Stream(s) => s.shared.playing.store(true, Ordering::Relaxed),
+        }
+    }
+
+    /// The song that is paused comes back within `time`, not as fast as after every pause.
+    pub fn rise(&self, time: Duration) {
+        if let PlayerInner::Stream(s) = &self.inner {
+            s.shared.rise.store((1. / (time.as_secs_f32() * s.out_rate as f32).max(1.)).to_bits(), Ordering::Relaxed)
         }
     }
 
@@ -2057,6 +2154,32 @@ pub(crate) mod clicks {
     #[test]
     fn nor_to_the_voice_of_the_dj() {
         listen(Player::play_owned(tone().collect(), RATE, 1, None, Default::default(), 1., "voice").unwrap(), "voice")
+    }
+
+    #[test]
+    fn a_song_comes_back_slowly_after_a_long_pause() {
+        let title = "rise";
+        TAPES.lock().unwrap().entry(title.to_owned()).or_default().patient = true;
+        let out = Player::play_decoder(wav(RATE, 1, tone()), 0, None, Default::default(), 1., title).unwrap();
+        after(title, 300, || out.pause());
+        let from = after(title, 300, || {
+            out.seek_ms(1_000).unwrap();
+            out.rise(Duration::from_millis(600));
+            out.resume()
+        });
+        after(title, 900, || {});
+        let heard = heard(title);
+        // The loudest of twenty milliseconds.
+        let loud = |ms: usize| heard[from + RATE as usize * ms / 1000..][..RATE as usize / 50].iter().fold(0f32, |m, x| m.max(x.abs())) / 0.9;
+        let [early, half, late] = [100, 300, 750].map(loud);
+        assert!((0.08..0.3).contains(&early) && (0.4..0.65).contains(&half) && late > 0.98, "{early} {half} {late}");
+        // The next pause is over as fast as ever.
+        after(title, 20, || out.pause());
+        let from = after(title, 300, || out.resume());
+        after(title, 300, || {});
+        let heard = clicks::heard(title);
+        let rise = heard[from..].iter().position(|x| x.abs() > 0.85).unwrap() * 1000 / RATE as usize;
+        assert!(rise < 200, "{rise} ms");
     }
 
     #[test]
@@ -2493,7 +2616,7 @@ mod blends {
         out
     }
     fn next(song: Arc<Song>, blend: Blend) -> Next {
-        Next { song, blend, leave: 44_100, length: 22_050, at: 0, wait_for_input: false, bypassed: false }
+        Next { song, blend, leave: 44_100, length: 22_050, at: 0, wait_for_input: false, bypassed: false, heard: false }
     }
 
     #[test]
@@ -2594,6 +2717,26 @@ mod blends {
         let at = |ms: u64| h.frame(now + Duration::from_millis(ms), 1000);
         assert_eq!([at(500), at(900), at(1001), at(1200), at(1500)], [4000, 4400, 1001, 1200, 1500]);
     }
+    #[test]
+    fn of_a_song_that_is_cut_off_only_the_echo_of_its_last_beat_rings_out() {
+        // The last fifth of a second is loud, and the song would go on.
+        let first = start(wav(RATE, 1, (0..RATE * 3).map(|n| if n >= 35_280 { 0.4 } else { 0.1 })), None);
+        let second = start(wav(RATE, 1, (0..RATE * 3).map(|_| 0.)), Some(Tempo::normal(0)));
+        let mut mix = Mix::new(first, 1);
+        let mut blender = Blender::new(RATE, 1);
+        // Of an echo that sounded before nothing is left.
+        blender.hear(&[1.; 30_000], 1, true);
+        let tail = Blend { tail: true, echo_ms: 400, echo_amount: 0.5, echo_feedback: 0.5, ..blend(VolumeBlend::Smooth) };
+        mix.next = Some(Next { length: 66_150, ..next(second, tail) });
+        let out = play(&mut mix, &mut blender, 44_100 + 66_150);
+        let at = |ms: usize| out[44_100 + ms * 441 / 10];
+        assert!((out[44_099] - 0.4).abs() < 1e-3 && mix.handovers == 1);
+        for (ms, level) in [(100, 0.05), (300, 0.2), (500, 0.025), (700, 0.1), (900, 0.0125), (1100, 0.05)] {
+            assert!((at(ms) - level).abs() < 1e-3, "{} after {ms} ms", at(ms))
+        }
+        assert!(at(1499).abs() < 1e-3, "and it is gone at the end");
+    }
+
     #[test]
     fn songs_are_evened_out_and_a_blend_goes_from_one_gain_to_the_other() {
         let flat = |x: f32, level: f32| wav(RATE, 1, (0..RATE * 4).map(move |_| x)).leveled(level);

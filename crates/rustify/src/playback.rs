@@ -357,7 +357,7 @@ impl Tool {
 impl Desk {
     pub fn progress(&mut self, ui: &mut Ui, a: Rect) {
         let duration = self.audio.duration_ms.max(1);
-        let mut pos = displayed_progress(self.audio.position_ms, duration, self.v.seek);
+        let mut pos = displayed_progress(self.shown_position(ui.ctx), duration, self.v.seek);
         let pad = if duration >= 3600000 { 62. } else { 46. };
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
         let r = ui.in_rect("seek", b, |ui| {
@@ -548,6 +548,9 @@ impl Desk {
         let Some(t) = self.audio.now_playing.clone() else {
             return self.cover(ui, a, &ImageSet::default(), false, Icon::Heart);
         };
+        if t.narration.is_none() && self.joining_cover(ui, a, &t) {
+            return;
+        }
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
@@ -760,7 +763,11 @@ impl Desk {
                 Icon::Forward if flat => Icon::SkipForward,
                 i => i,
             };
-            if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
+            let at = mid + vec2(dx * k, 0.);
+            if let Some(ring) = self.next_ring(ui.ctx).filter(|_| i == Icon::Forward) {
+                ring.draw(ui, at, 38. * k)
+            }
+            if shown && icon(ui, dx as i32, Rect::from_center_size(at, Vec2::splat(38. * k)), drawn, label, on) {
                 match i {
                     Icon::Shuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
@@ -842,6 +849,9 @@ impl Desk {
                 self.v.queue_button = b;
                 b = self.gulped("queue", b)
             }
+            if tool == Tool::Devices {
+                self.v.devices_button = b
+            }
             let pane = |ui: &mut Ui, desk: &mut Self, i: Icon, label: &'static str, pane: Pane| {
                 if icon(ui, label, b, i, tr(label), desk.v.pane == pane) {
                     desk.flip(pane)
@@ -866,6 +876,9 @@ impl Desk {
         }
         if play(ui, "play", Rect::from_center_size(mid, vec2(38., 38.)), self.audio.is_playing(), busy) {
             self.toggle()
+        }
+        if let Some(ring) = self.next_ring(ui.ctx) {
+            ring.draw(ui, mid + vec2(40., 0.), 34.)
         }
         if icon(ui, "next", Rect::from_center_size(mid + vec2(40., 0.), vec2(34., 34.)), Icon::Forward, tr("Next"), false) {
             self.skip(1)
@@ -1178,8 +1191,9 @@ impl Desk {
             // The copy in the hand is on a layer of its own.
             let b = if ui.layer == layer {
                 let (off, shown) = self.v.queue_seats.seat(ui.ctx, Id::new(("queue-seat", &entry.key)), vec2(0., b.top() - top), b.height(), |_| vec2(0., b.top() - top));
-                ui.opacity *= shown;
-                b.translate(off)
+                let (way, there) = self.past_row(ui.ctx, entry.snapshot);
+                ui.opacity *= shown * there;
+                b.translate(off + way)
             } else {
                 b
             };
@@ -1295,6 +1309,10 @@ impl Desk {
     /// What comes next. The current track stays out, the player already shows it.
     pub fn queue(&mut self, ui: &mut Ui) {
         if self.audio.upcoming.is_empty() {
+            if self.has_earlier() {
+                let a = row(ui, 32.);
+                self.queue_tools(ui, a, None)
+            }
             let from = ui.next_pos().y;
             state(ui, Icon::Queue, tr("Nothing up next"), tr("Right-click a song to queue it"), None);
             self.v.queue_rows.clear();
@@ -1359,7 +1377,18 @@ impl Desk {
         let from = ui.next_pos().y;
         self.v.queue_rows.clear();
         self.v.queue_top = from;
+        let page = self.past_page(ui.ctx);
+        let (clip, a) = (ui.clip, ui.available());
+        let edge = page.map_or(clip.right(), |t| a.left() + a.width() * t);
+        ui.clip.max.x = edge.min(clip.right());
         self.queue_lists(ui);
+        ui.clip = clip;
+        if let Some(t) = page.filter(|t| *t < 1.) {
+            // The shadow of the page that turns.
+            let shade = 26. * (std::f32::consts::PI * t).sin();
+            let fold = rect(edge - shade, from, shade, (ui.next_pos().y - from).max(0.));
+            ui.painter().gradient(fold, 0., Color::black(0.), Color::black(0.34), vec2(1., 0.))
+        }
         self.queue_target(ui, from)
     }
     fn queue_lists(&mut self, ui: &mut Ui) {

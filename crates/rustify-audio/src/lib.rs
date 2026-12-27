@@ -14,6 +14,7 @@ pub mod local;
 pub mod loudness;
 mod mix;
 pub mod ogg;
+pub mod outputs;
 mod pitch;
 pub mod playback;
 #[cfg(target_os = "linux")]
@@ -31,6 +32,7 @@ pub use alike::{Leap, Places, LONGEST_MS};
 pub use bands::{Bands, BANDS};
 pub use compare::Listen;
 pub use correct::{Correction, Filter, Shape, Unusable};
+pub use outputs::Sink;
 pub use scope::{Scope, Tones, TONES};
 pub use space::Crossfeed;
 pub use spectrum::Spectrum;

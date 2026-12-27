@@ -162,6 +162,10 @@ impl Engine {
     pub(super) fn has_leaps_ahead(&self) -> bool {
         self.state.longer.as_ref().is_some_and(|l| l.length == Length::Endless || !l.to_come().is_empty())
     }
+    /// Whether it jumps so soon that nothing can be timed by where the song is.
+    pub(super) fn jumps_within(&self, pos: u64, ms: u64) -> bool {
+        self.state.longer.as_ref().and_then(|l| l.to_come().first()).is_some_and(|l| l.from < (pos + ms) as f64)
+    }
     /// Another song has the length it has.
     pub(super) fn end_length(&mut self) {
         self.state.longer = None;
