@@ -1904,7 +1904,7 @@ async fn apple_credits() {
         assert!(w.node("Report error").is_some());
         w.events(&[E::Scroll(vec2(0., 6000.))]);
         w.wait().await;
-        let name = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Vera Lund" && n.rect.top() < size.1 as f32 * 0.4).last().map(|n| n.rect.center()).expect("the artist");
+        let name = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Vera Lund" && n.rect.top() < size.1 as f32 * 0.5).last().map(|n| n.rect.center()).expect("the artist");
         w.press(name);
         w.wait().await;
         assert!(w.desk().v.credits.is_none() && w.desk().route.uri().starts_with("spotify:artist:"));
