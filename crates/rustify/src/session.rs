@@ -662,7 +662,7 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
-        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey) {
+        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey | Route::Concerts) {
             return;
         }
         if r == Route::Settings {
@@ -1021,6 +1021,8 @@ impl Desk {
     pub fn open(&mut self, ctx: &mut Context, u: &str) {
         if rustify_core::dj::is_uri(u) {
             self.toggle_dj(ctx);
+        } else if let Some(what) = rustify_core::sharing::invitation(u) {
+            self.invited(ctx, what)
         } else if let Some(r) = Route::link(u) {
             self.go(r)
         } else if u == LOCAL {
@@ -1308,6 +1310,9 @@ impl Desk {
         self.set_repeat_active(mode);
     }
     pub fn queue_track_active(&mut self, track: &Track, next: bool) {
+        if self.add_to_jam(track) {
+            return;
+        }
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.queue(&id, &track.uri, next);
         } else if next {
@@ -1448,6 +1453,7 @@ impl Desk {
             let error_changed = snapshot.error_seq != self.v.connect.error_seq;
             let error = snapshot.error.clone();
             self.v.connect = snapshot;
+            self.jam_linked();
             if error_changed {
                 if let Some(message) = error {
                     ctx.toast(Some(Icon::Warning), connect_toast(&message));
@@ -2073,6 +2079,7 @@ impl Desk {
             Some(own_files::FILES) => self.go(Route::Files),
             Some(part::UNDO) => self.part_back(),
             Some(worn::BEGIN) => self.begin_there(),
+            Some(jam::TURN_ON) => self.jam_wanted(ctx),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2292,6 +2299,7 @@ impl Desk {
                             }
                             let home = r == Route::home();
                             self.pages.insert(r, p);
+                            self.keep_joined(ctx);
                             if home {
                                 self.put_past_on_home()
                             }
@@ -2379,6 +2387,7 @@ impl Desk {
                 }
                 Event::AiList(list) => self.took_ai_list(list),
                 Event::Friends(found) => self.took_friends(ctx, found),
+                Event::Sharing(news) => self.told_together(ctx, news),
                 Event::Announced(found) => self.took_announced(found),
                 Event::Suggestions(mut found) => {
                     // An answer to what is not in the field any more comes too late.
@@ -2538,6 +2547,8 @@ impl Desk {
                 Event::Care(news) => self.care_news(ctx, news),
                 Event::Cast(news) => self.cast_news(ctx, news),
                 Event::Journey(news) => self.journey_news(ctx, news),
+                Event::Concerts(news) => self.concert_news(ctx, news),
+                Event::Jam(news) => self.jam_news(ctx, news),
                 Event::Wander(news) => self.wander_news(ctx, news),
                 Event::Places(uri, places) => self.places_found(ctx, uri, places),
                 Event::PickedDownloadFolder(path) => {

@@ -160,14 +160,22 @@ impl ApiClient {
 
     /// Any other method, with or without a body.
     pub async fn send_json(&self, method: Method, url: &str, body: Option<&Value>) -> Result<Vec<u8>, SpotifyError> {
+        self.send_json_with(method, url, &[], body).await
+    }
+
+    /// The same with more headers.
+    pub async fn send_json_with(&self, method: Method, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Vec<u8>, SpotifyError> {
         let resp = self
             .send_auth(|token| {
-                let req = self.http
+                let mut req = self.http
                     .request(method.clone(), url)
                     .header(AUTHORIZATION, format!("Bearer {token}"))
                     .header(USER_AGENT, SPOTIFY_UA)
                     .header("App-Platform", "Win32")
                     .header("Spotify-App-Version", SPOTIFY_DESKTOP_VERSION);
+                for (key, value) in headers {
+                    req = req.header(*key, *value);
+                }
                 match body {
                     Some(body) => req.json(body),
                     None => req,

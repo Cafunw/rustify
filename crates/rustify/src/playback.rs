@@ -945,7 +945,10 @@ impl Desk {
                 Tool::Volume => self.volume(ui, sub(a, x, 25., size - 10., 34.)),
                 Tool::Away => self.away_button(ui, sub(a, x, 25., 34., 34.)),
                 Tool::Details => pane(ui, self, Icon::TrackDetails, "Song details", Pane::Details),
-                Tool::Devices => pane(ui, self, Icon::Connect, "Devices", Pane::Connect),
+                Tool::Devices => {
+                    pane(ui, self, Icon::Connect, "Devices", Pane::Connect);
+                    self.jam_mark(ui, b)
+                }
                 Tool::Queue => pane(ui, self, Icon::MusicQueue, "Queue", Pane::Queue),
                 Tool::Lyrics => pane(ui, self, Icon::Lyrics, "Lyrics", Pane::Lyrics),
                 Tool::Dj => self.dj_button(ui, sub(a, x, 24., 36., 36.)),
@@ -1277,6 +1280,7 @@ impl Desk {
             let title = match pane {
                 Pane::Connect => tr("Devices"),
                 Pane::Friends => tr("Friend activity"),
+                Pane::Jam => tr("Jam"),
                 _ => tr("Audio output"),
             };
             text(ui, sub(a, 4., 0., w, 36.), title, 17., Weight::Bold, WHITE)
@@ -1290,6 +1294,7 @@ impl Desk {
             Pane::Connect => self.connect_pane(ui),
             Pane::AudioOutput => self.devices(ui),
             Pane::Friends => self.friends(ui),
+            Pane::Jam => self.jam_pane(ui),
             _ => match self.audio.now_playing.clone() {
                 Some(t) => self.verse(ui, ui.available(), &t, self.audio.position_ms, false),
                 None => {

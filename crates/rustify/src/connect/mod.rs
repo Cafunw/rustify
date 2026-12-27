@@ -331,6 +331,8 @@ impl ClusterView {
 #[derive(Clone, Debug, Default)]
 pub struct ConnectState {
     pub local_id: String,
+    /// By which Spotify knows the link that its news come over. Another one after each break.
+    pub connection: String,
     pub enabled: bool,
     pub connected: bool,
     pub status: String,
@@ -493,6 +495,15 @@ fn payload(value: &Value) -> Option<Vec<u8>> {
         .read_to_end(&mut out)
         .ok()?;
     (out.len() <= LIMIT).then_some(out)
+}
+
+/// What a message says in JSON, as it is or packed like the others.
+fn told(value: &Value) -> Option<Value> {
+    if value.is_object() {
+        return Some(value.clone());
+    }
+    let plain = || serde_json::from_str(value.as_str()?).ok();
+    payload(value).and_then(|p| serde_json::from_slice(&p).ok()).or_else(plain).filter(Value::is_object)
 }
 
 /// Opens a WebSocket through `http`, because tungstenite knows no proxies.
@@ -1203,6 +1214,7 @@ impl Link {
             return Err("Device registration failed");
         }
         diagnostic("Registered", 0);
+        view.send_modify(|s| s.connection.clone_from(&self.client.connection));
         if state.registered(&cluster) {
             diagnostic("Handoff during reconnect", 0);
             player.send(PlayerCommand::SetPaused(true));
@@ -1320,6 +1332,12 @@ impl Link {
                 Some("pong") => ping = None,
                 Some("ping") => self.send(json!({"type":"pong"})).await?,
                 Some("message") => {
+                    if v["uri"].as_str().is_some_and(|u| u.contains("social-connect/")) {
+                        if let Some(news) = told(&v["payloads"][0]) {
+                            jobs.send(Event::Jam(jam::News::Told(news)))
+                        }
+                        continue;
+                    }
                     let Some(uri) = v["uri"]
                         .as_str()
                         .and_then(|u| u.strip_prefix("hm://connect-state/v1/"))
@@ -1464,6 +1482,18 @@ mod tests {
         let request = json!({"payload":{"compressed":STANDARD.encode(gz.finish().unwrap())}});
         assert_eq!(command(&request), Some(body));
         assert!(command(&json!({"payload":{"compressed":"!"}})).is_none());
+    }
+
+    #[test]
+    fn messages_about_a_jam_are_read_however_they_are_packed() {
+        use std::io::Write;
+        let body = json!({"reason":"SESSION_DELETED"});
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(body.to_string().as_bytes()).unwrap();
+        for packed in [body.clone(), json!(body.to_string()), json!(STANDARD.encode(body.to_string())), json!(STANDARD.encode(gz.finish().unwrap()))] {
+            assert_eq!(told(&packed), Some(body.clone()), "{packed}");
+        }
+        assert!([json!("SESSION_DELETED"), json!(3), json!(""), Value::Null].iter().all(|v| told(v).is_none()));
     }
 
     #[test]

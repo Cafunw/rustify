@@ -447,6 +447,8 @@ enum Do {
     Clean(String, String),
     /// Something about playlists that fill themselves.
     Smart(smart::Wish),
+    /// Something about playlists of several people.
+    Together(collab::Wish),
     Arrange(String, String),
     OpenUrl(String),
     Next(Menu),
@@ -509,6 +511,7 @@ enum Do {
     Repeat,
     Skip,
     Flip(Pane),
+    Jam(jam::Begin),
     Canvas,
     Sing,
     Mini,
@@ -900,6 +903,7 @@ impl Desk {
                     ))
                 }
                 list.push(Entry::new(Icon::Layers, tr("Smart playlist"), Do::Smart(smart::Wish::New)));
+                list.push(Entry::new(Icon::Friends, tr("Blend with friends"), Do::Together(collab::Wish::Blend)));
                 list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider());
                 list.push(Entry::new(Icon::Journey, tr("Path between two songs"), Do::Journey(None)))
             }
@@ -1083,6 +1087,9 @@ impl Desk {
                         )
                         .divider(),
                     );
+                    if self.can_begin_jam() && track.uri.starts_with("spotify:track:") {
+                        list.push(Entry::new(Icon::Broadcast, tr("Start a Jam"), Do::Jam(jam::Begin::Song(Box::new(track.clone())))))
+                    }
                     if track.uri.starts_with("spotify:track:") {
                         let label = if self.journey_ends_with(&track) { tr("Path to this song") } else { tr("Path from this song") };
                         list.push(Entry::new(Icon::Journey, label, Do::Journey(Some(track.clone()))))
@@ -1294,7 +1301,10 @@ impl Desk {
                     list.push(Entry::new(Icon::Play, tr("Play"), Do::Play(route.clone())));
                     route
                 };
-                list.push(Entry::new(Icon::ChevronRight, tr("Open"), Do::Open(route)));
+                list.push(Entry::new(Icon::ChevronRight, tr("Open"), Do::Open(route.clone())));
+                if !coming && self.can_begin_jam() && (u == LIKED || ["playlist", "album"].iter().any(|k| u.starts_with(&format!("spotify:{k}:")))) {
+                    list.push(Entry::new(Icon::Broadcast, tr("Start a Jam"), Do::Jam(jam::Begin::List(route))))
+                }
                 if coming {
                     let (icon, label, on) = if self.saved(&u) { (Icon::Minus, tr("Remove pre-save"), false) } else { (Icon::Plus, tr("Pre-save"), true) };
                     list.push(Entry::new(icon, label, Do::Change(Change::Save(self.pre_save(&u, name), on))))
@@ -1328,6 +1338,10 @@ impl Desk {
                 }
                 if !self.tools(&u, name, own).is_empty() {
                     list.push(Entry::submenu(Icon::Sliders, tr("Playlist tools"), SubKind::Tools(u.clone(), name.clone(), own)))
+                }
+                if own || self.several(&u) {
+                    let label = if own { tr("Invite collaborators") } else { tr("Collaborators") };
+                    list.push(Entry::new(Icon::Friends, label, Do::Together(collab::Wish::People(u.clone(), name.clone(), own))))
                 }
                 if own {
                     list.push(Entry::new(
@@ -2532,6 +2546,7 @@ impl Desk {
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
                 Do::Smart(wish) => self.wish_smart(ctx, wish),
+                Do::Together(wish) => self.wish_together(ctx, wish),
                 Do::Stars(t) => self.open_stars(ctx, vec![*t]),
                 Do::Arrange(u, name) => self.open_arrange(ctx, &u, &name),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
@@ -2591,6 +2606,7 @@ impl Desk {
                 Do::Reasons => self.open_reasons(ctx),
                 Do::Away => self.open_away(ctx),
                 Do::Flip(pane) => self.flip(pane),
+                Do::Jam(begin) => self.begin_jam(Some(begin)),
                 Do::Canvas => {
                     self.extra.canvas ^= true;
                     self.save()
@@ -2643,7 +2659,7 @@ impl Desk {
                     if let Song(t, _) | Short(t, _) = m {
                         if self.track_blocked(&t) {
                             ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
-                        } else if next {
+                        } else if next && !self.v.jam.is_guest() {
                             self.queue_track_active(&t, true);
                             ctx.toast(Some(Icon::Queue), tr("Playing next"));
                         } else {
