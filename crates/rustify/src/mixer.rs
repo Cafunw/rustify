@@ -604,7 +604,7 @@ fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
     let follows = match next.source {
         UpcomingSource::Context(n) => n == audio.context_index + 1,
         UpcomingSource::Autoplay(_) => !audio.shuffle,
-        UpcomingSource::UserQueue(_) | UpcomingSource::After(_) => false,
+        UpcomingSource::UserQueue(_) | UpcomingSource::Guest(_) | UpcomingSource::After(_) => false,
     };
     audio.now_playing.as_ref().zip(follows.then_some(&next.track))
 }

@@ -105,7 +105,7 @@ fn join(a: &Grid, at: u64, b: Option<&Grid>) -> Blend {
 }
 
 impl Engine {
-    fn beats_of(&self, uri: &str) -> Option<&Arc<Grid>> {
+    pub(super) fn beats_of(&self, uri: &str) -> Option<&Arc<Grid>> {
         self.on_beat.grids.iter().find(|(u, g)| u == uri && !g.beats.is_empty()).map(|(_, g)| g)
     }
     pub(super) fn before(&self) -> Before {
@@ -136,7 +136,9 @@ impl Engine {
         self.coming = Some(ComingSong { track: track.clone(), blend, stage: ComingStage::Fetching });
         self.on_beat.turn = Some(Turn { track, from_ms: pos, at_ms: at, load, to: self.queue.whole() });
         self.queue.go_to(before.queue);
-        self.state = PlayerState { joining: Some(joining), ..before.state };
+        // What the queue did on its way to that song is told already.
+        let whys = self.state.whys.clone();
+        self.state = PlayerState { joining: Some(joining), whys, ..before.state };
         self.publish();
         true
     }
@@ -261,7 +263,7 @@ impl Engine {
                 self.drop_joining();
                 return Some(command);
             }
-            PlayerCommand::PlayUpcoming(_) | PlayerCommand::Transfer { .. } | PlayerCommand::Restore { .. }
+            PlayerCommand::PlayUpcoming(_) | PlayerCommand::PlayOnce(_) | PlayerCommand::Transfer { .. } | PlayerCommand::Restore { .. }
             | PlayerCommand::BringBack { .. } | PlayerCommand::Stop => {
                 self.call_off();
                 return Some(command);
@@ -278,13 +280,19 @@ impl Engine {
             }
             // Some lists have an order of their own, and are started together with that.
             PlayerCommand::SetShuffle(on) if self.joins_another_list() => self.change_waiting(|queue| queue.set_shuffle(on)),
+            PlayerCommand::Guests(Guest::Smart(on)) if self.joins_another_list() => self.change_waiting(|queue| _ = queue.guests(Guest::Smart(on))),
             // What comes after the song that waits is meant.
             PlayerCommand::AddToQueue(_) | PlayerCommand::PlayNext(_) | PlayerCommand::PlayAfter(_) | PlayerCommand::ClearQueue { .. }
             | PlayerCommand::UndoClear | PlayerCommand::ToggleShuffle | PlayerCommand::SetShuffle(_) | PlayerCommand::CycleRepeat
             | PlayerCommand::SetRepeat(_) | PlayerCommand::SetAutoplay(_) | PlayerCommand::SetFreshness { anew: true, .. }
-            | PlayerCommand::SetRules(_) | PlayerCommand::AppendDj { .. } => {
+            | PlayerCommand::SetRules(_) | PlayerCommand::AppendDj { .. } | PlayerCommand::Guests(Guest::Smart(_)) => {
                 self.join_at_once();
                 return Some(command);
+            }
+            // They have their places between the songs, before and after the skip.
+            PlayerCommand::Guests(what) => {
+                self.change_waiting(|queue| _ = queue.guests(what.clone()));
+                return Some(PlayerCommand::Guests(what));
             }
             other => return Some(other),
         }
@@ -481,6 +489,18 @@ mod tests {
             assert!(s.is_playing() && s.joining.is_none(), "{n}");
             assert_eq!(s.context_uri == "spotify:playlist:o", n == 7, "{n}");
         }
+    }
+
+    #[test]
+    fn a_guest_that_comes_while_a_song_waits_stays() {
+        let (player, t) = play(0);
+        let s = waiting(&player, &t[0], PlayerCommand::Next);
+        let guest = Track { uri: "spotify:track:x".into(), title: "x".into(), ..t[0].clone() };
+        player.send(PlayerCommand::Guests(Guest::Come { revision: s.context_revision, songs: vec![(t[2].uri.clone(), guest)] }));
+        let s = until(&player, "the guest", |s| coming(s) == "bcxd");
+        assert!(s.joining.is_some() && title(&s) == "a", "nobody has to hurry for it");
+        let s = until(&player, "the song", |s| title(s) == "b");
+        assert_eq!(coming(&s), "cxd")
     }
 
     #[test]

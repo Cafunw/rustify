@@ -43,6 +43,10 @@ pub struct Told {
 }
 
 impl Desk {
+    /// The name of the setting that most likely has left something out.
+    pub fn rules_setting(&self) -> &'static str {
+        tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING })
+    }
     fn skipped_kinds(&self) -> Kinds {
         Kinds(self.extra.skip_kinds)
     }
@@ -188,9 +192,11 @@ impl Desk {
         let s = i18n::tn("{count} song is skipped", "{count} songs are skipped", n as u64);
         let left = if css::spotify() { 8. } else { 4. };
         let a = rect(b.left() + left, b.top(), b.width() - left - 8., 26.);
-        if link_text_ex(ui, "queue-skipped", a, &s, 13., Weight::Medium, MUTED).0 && t > 0.9 {
+        let pressed = link_text_ex(ui, "queue-skipped", a, &s, 13., Weight::Medium, MUTED).0 && t > 0.9;
+        let w = ui.ctx.measure(&s, 13., Weight::Medium).x.min(a.width());
+        if !self.tune_line(ui, sub(a, 0., 0., w, a.height()), pressed) && pressed {
             self.go(Route::Settings);
-            self.v.settings_query = tr(if self.skipped_kinds().is_empty() { ai_music::SETTING } else { SETTING }).to_owned()
+            self.v.settings_query = self.rules_setting().to_owned()
         }
         ui.opacity = before
     }

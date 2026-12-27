@@ -2113,6 +2113,7 @@ impl Desk {
             self.set_exclusive(!alone)
         }
         self.unplugged_setting(ui);
+        self.room_setting(ui);
         self.line_start_setting(ui);
         self.on_beat_setting(ui);
         self.awake_setting(ui);
@@ -2282,7 +2283,7 @@ impl Desk {
             }
         }
         if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
-            self.toggle_shuffle_active()
+            self.flip_shuffle()
         }
         self.fresh_settings(ui);
         self.skip_settings(ui);

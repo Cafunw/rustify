@@ -16,10 +16,13 @@ fn retitled(w: &mut Walk, id: &str, title: impl Fn(usize, &Track) -> Option<Stri
     l.tracks.clone()
 }
 /// Scrolls what is open on the right to its end.
-async fn pane_end(w: &mut Walk) {
+pub async fn pane_end(w: &mut Walk) {
+    pane_scroll(w, -9_000.).await
+}
+pub async fn pane_scroll(w: &mut Walk, by: f32) {
     let right = w.host.ctx.screen.width() - 120.;
     w.at(vec2(right, 420.));
-    w.events(&[E::Scroll(vec2(0., -9_000.))]);
+    w.events(&[E::Scroll(vec2(0., by))]);
     w.wait().await;
     w.at(Vec2::ZERO);
     w.wait().await

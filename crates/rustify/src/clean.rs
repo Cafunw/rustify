@@ -53,7 +53,7 @@ fn close(a: u64, b: u64) -> bool {
     a.abs_diff(b) <= (a.max(b) / 25).max(4000)
 }
 /// The name of a song without what tells its editions apart. Another way to play it is another song: that stays.
-fn plain(title: &str) -> String {
+pub fn plain(title: &str) -> String {
     const EDITION: [&str; 16] = ["remaster", "feat", "ft.", "ft ", "with ", "explicit", "clean", "single version", "album version", "original version", "mono", "stereo", "deluxe", "bonus track", "radio edit", "from \""];
     const OTHER: [&str; 12] = ["live", "remix", "acoustic", "instrumental", "demo", "karaoke", "sped", "slowed", "cover", "orchestral", "reprise", "a cappella"];
     let low = title.to_lowercase();

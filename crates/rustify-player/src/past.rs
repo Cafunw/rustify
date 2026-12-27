@@ -64,6 +64,7 @@ pub(super) struct Queue {
     similar: Vec<Track>,
     similar_next: usize,
     similar_now: Option<usize>,
+    guests: guests::Guests,
 }
 /// The same with what an earlier queue does not get back, to go to it as if nothing had been in between.
 pub(super) struct Whole {
@@ -71,6 +72,7 @@ pub(super) struct Whole {
     pub(super) revision: u64,
     dj: Option<(bool, RepeatMode, bool)>,
     cleared: Option<(bool, Vec<Track>)>,
+    smart: bool,
 }
 #[derive(Default)]
 pub(super) struct Kept {
@@ -101,6 +103,7 @@ impl QueueModel {
             similar: self.autoplay_tracks.clone(),
             similar_next: self.autoplay_next,
             similar_now: self.autoplay_current,
+            guests: self.guests.clone(),
         }
     }
     fn bring_back(&mut self, q: Queue) {
@@ -123,16 +126,18 @@ impl QueueModel {
         self.autoplay_tracks = q.similar;
         self.autoplay_next = q.similar_next;
         self.autoplay_current = q.similar_now;
-        self.left_out = self.rules.leave_of(&self.context_uri, &self.context_tracks);
+        self.guests = q.guests;
+        self.smart &= q.shuffle;
+        self.leave_out();
         self.cleared = None
     }
     pub(super) fn whole(&self) -> Whole {
-        Whole { queue: self.kept(), revision: self.revision, dj: self.before_dj, cleared: self.cleared.clone() }
+        Whole { queue: self.kept(), revision: self.revision, dj: self.before_dj, cleared: self.cleared.clone(), smart: self.smart }
     }
     pub(super) fn go_to(&mut self, q: Whole) {
         self.bring_back(q.queue);
         self.auto_advance |= q.dj.is_some();
-        (self.before_dj, self.revision, self.cleared) = (q.dj, q.revision, q.cleared)
+        (self.before_dj, self.revision, self.cleared, self.smart) = (q.dj, q.revision, q.cleared, q.smart)
     }
 }
 

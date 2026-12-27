@@ -89,7 +89,7 @@ impl Journey {
 }
 
 #[cfg(feature = "lab")]
-struct Fixture;
+pub struct Fixture;
 #[cfg(feature = "lab")]
 impl rustify_core::path::Guide for Fixture {
     async fn radio(&self, seed: &str) -> Result<Vec<Track>, SpotifyError> {

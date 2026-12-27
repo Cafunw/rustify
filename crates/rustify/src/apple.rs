@@ -988,6 +988,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.signal_path(ctx);
+        self.reasons_popup(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
         self.leave_mix(ctx)
@@ -1077,6 +1078,7 @@ impl Desk {
         let s = ctx.screen;
         let mut channel = |n: u8, v: f32| ctx.animate(Id::new(("apple-tint", n)), v, Tuning::SMOOTH);
         let tint = Color::rgb(channel(0, to.r), channel(1, to.g), channel(2, to.b));
+        let tint = tint.lerp(Color::BLACK, 0.3 * self.moved_back(ctx, "page"));
         let was = ctx.set_negative(false);
         // Of the page only two fifths reach the sidebar, as in Music.
         ctx.background().fill(Rect { min: vec2(SIDE, s.top() - 64.), max: s.max + vec2(64., 64.) }, 0., tint);
@@ -1890,9 +1892,10 @@ impl Desk {
             self.skip(1)
         }
         if !dj && !speech && sizes[2] > 4. {
-            if glyph(ui, "shuffle", at[0], sizes[2], Icon::Shuffle, tr("Shuffle"), rest * 0.8, a.shuffle).clicked() {
+            if glyph(ui, "shuffle", at[0], sizes[2], Icon::Shuffle, self.shuffle_name(), rest * 0.8, a.shuffle).clicked() {
                 self.toggle_shuffle_active()
             }
+            self.shuffle_star(ui, "bar", true, at[0], sizes[2]);
             let (i, label) = match a.repeat {
                 RepeatMode::Off => (Icon::Repeat, tr("Repeat is off")),
                 RepeatMode::Context => (Icon::Repeat, tr("Repeating all")),
@@ -1995,7 +1998,9 @@ impl Desk {
                 self.away_pressed(ui, r.rect, r.clicked())
             }
             let line = rect(b.left() + 16. + away, mid - 4., w - 58. - away, 8.);
-            let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), self.audio.volume, tr("Volume"), |_| line, None);
+            let slider = Some(ui.make_id("volume"));
+            let shown = self.heard_volume(ui, line, slider, self.audio.volume);
+            let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), shown, tr("Volume"), |_| line, None);
             ui.opacity = opacity;
             let mut to = to;
             if ui.ctx.shows_focus(ui.make_id("volume")) {
@@ -2088,6 +2093,7 @@ impl Desk {
         ui.enabled &= was < 0.5;
         let art = rect(a.left() + left, a.top() + 10., 34., 34.);
         self.now_cover(ui, art);
+        self.dim_cover(ui, art);
         let (r, h) = hit(ui, "expand", art, tr("Expand player"));
         on_color(ui, |ui| {
             ui.painter().fill(art, cover_radius(34.), Color::black(0.5 * h));
@@ -2098,6 +2104,7 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
+        self.reason_dot(ui, vec2(art.right() - 1., art.top() + 1.), "bar");
         let words = rect(art.right() + 10., mid - 17., right - left - 44. - 40., 34.);
         if was < 0.5 {
             self.v.right_targets.push((words, Menu::track(t.clone(), None)))
@@ -2166,6 +2173,14 @@ impl Desk {
         let mark = if t.explicit { 18. } else { 0. };
         let w = ui.ctx.measure(name, size, Weight::Semibold).x.min(a.width() - mark - if heart { 22. } else { 0. });
         let top = sub(a, 0., 0., w + 1., line + 2.);
+        // Why something happened comes over both lines, or only over the lower one.
+        let (over, told) = self.reason_line(ui, a, small, line, if heart { "bar" } else { "stage" });
+        if over >= 1. {
+            return;
+        }
+        let (opacity, enabled) = (ui.opacity, ui.enabled);
+        ui.opacity *= 1. - over;
+        ui.enabled &= over < 0.5;
         text(ui, top, name, size, Weight::Semibold, WHITE);
         if hit(ui, "source", top, name).0.clicked() {
             self.open_own(ui.ctx, t)
@@ -2178,7 +2193,19 @@ impl Desk {
             let shown = ui.ctx.animate_bool(ui.make_id("like-shown"), near, Tuning::SNAP).clamp(0., 1.);
             self.heart_apple(ui, "like", Rect::from_center_size(vec2(top.right() + mark + 11., top.center().y), vec2(20., 20.)), t, shown, 13., None, false)
         }
+        (ui.opacity, ui.enabled) = (opacity * (1. - told), enabled && told < 0.5);
         let low = sub(a, 0., line + 1., a.width(), line);
+        let said = if told < 1. { self.room_line(ui, low, small) } else { 1. };
+        if said >= 1. {
+            // Links that nobody sees would lie over that line.
+            (ui.opacity, ui.enabled) = (opacity, enabled);
+            return;
+        }
+        ui.opacity *= 1. - said;
+        ui.enabled &= said < 0.5;
+        let whole = low.width();
+        let low = self.playing_star(ui, low);
+        let a = sub(a, whole - low.width(), 0., low.width(), a.height());
         self.artist_line_in(ui, ui.make_id("by"), low, t, small, Weight::Regular, MUTED);
         // An episode has its podcast in both places.
         if let Some(al) = t.album.as_ref().filter(|al| !al.name.is_empty() && !rustify_player::is_speech(t)) {
@@ -2194,6 +2221,7 @@ impl Desk {
                 }
             }
         }
+        (ui.opacity, ui.enabled) = (opacity, enabled)
     }
     /// The sheet that slides over the page from the right. The page below it is blurred, and two fifths
     /// of that are seen, as in Music.
@@ -2271,6 +2299,11 @@ impl Desk {
     /// AutoPlay and Crossfade next to each other as glass pills.
     pub fn pills_apple(&mut self, ui: &mut Ui, a: Rect) {
         let gap = 10.;
+        let whole = a;
+        let tunes = self.has_tune_button();
+        let id = ui.make_id("tune-there");
+        let there = ui.ctx.animate_bool(id, tunes, Tuning::SMOOTH).clamp(0., 1.);
+        let a = sub(a, 0., 0., a.width() - (PILLS + 8.) * there, a.height());
         let pill_h = PILLS;
         let half = ((a.width() - gap) * 0.5).max(80.);
         // A long word takes some room from the short one.
@@ -2324,7 +2357,28 @@ impl Desk {
         if toggle_pill(ui, "apple-crossfade", right_pill, Icon::Crossfade, tr("Mix"), crossfade_on, can_crossfade) {
             self.toggle_mix(&ctx_uri)
         }
-
+        if tunes {
+            // What similar songs are like, in a round one at the end.
+            let b = Rect::from_center_size(vec2(whole.right() - PILLS * 0.5, whole.top() + pill_h * 0.5), Vec2::splat(PILLS * lerp(0.6, 1., there)));
+            let before = ui.opacity;
+            ui.opacity *= there;
+            let (r, h) = hit(ui, "apple-tune", b, tr("Tune similar songs"));
+            let on = ui.ctx.animate_bool(r.id.with("on"), !self.extra.tuned_out.is_empty(), Tuning::SNAP).clamp(0., 1.);
+            let d = press(ui, &r);
+            let mut g = Glass::new(b.shrink(d * 1.2), Corner::Capsule, pill_glass);
+            ui.ctx.prepare_glass(r.id, &mut g, false);
+            ui.painter().glass(&g);
+            ui.painter().fill(b.shrink(d * 1.2), Corner::Capsule, Color::white(lerp(0.06 * h, 0.16 + 0.06 * h, on)));
+            ui.painter().icon(b.center(), 18., Icon::Sliders, Color::white(lerp(lerp(0.58, 0.86, h), 1., on)));
+            if r.hovered {
+                tooltip(ui.ctx, r.id, b, tr("Tune similar songs"))
+            }
+            if r.clicked() {
+                self.toggle_tune(ui.ctx)
+            }
+            self.tune_from(b, r.id);
+            ui.opacity = before
+        }
     }
     /// The queue with those pills on top, and below them two tabs: what comes next and what was played.
     fn continue_playing_apple(&mut self, ui: &mut Ui, a: Rect) {
@@ -2412,7 +2466,11 @@ impl Desk {
         let (r, h) = hit(ui, LIST, b, item_title(&t.uri, &t.title));
         let picked = self.v.apple.line.as_ref().is_some_and(|l| l.0 == LIST && l.1 == t.uri);
         let by = ui.make_id((LIST, "by"));
+        self.v.wander.row = self.guest_plays();
         self.queue_row(ui, by, b, &recent_item_from_track(&t), t.explicit, &format_ms(t.duration_ms), h, (picked, true));
+        if self.guest_plays() && self.out_buttons(ui, &[(b, r.id, t.clone())]) {
+            return;
+        }
         self.v.right_targets.push((b, Menu::track(t.clone(), None)));
         let on_cover = ui.ctx.input.pointer.is_some_and(|p| playback::queue_cover(b).contains(p));
         if r.secondary_clicked {
@@ -2500,6 +2558,10 @@ impl Desk {
                 self.haze_on(ctx, layer, face, &next.art, there, false)
             }
         }
+        let dark = self.moved_back(ctx, "stage");
+        if dark > 0.002 {
+            ctx.painter(layer, far).fill(face, 0., Color::black(0.45 * dark))
+        }
         Ui::new(ctx, layer, id, s).in_rect("all", s, |ui| {
             let a = ui.available();
             let (w, h) = (a.width(), a.height());
@@ -2519,6 +2581,7 @@ impl Desk {
             if !beside || split {
                 if song.is_some() {
                     self.now_art(ui, art);
+                    self.dim_cover(ui, art)
                 } else {
                     ui.painter().fill(art, 12., Color::white(0.14));
                     app_mark(ui, Rect::from_center_size(art.center(), Vec2::splat((z * 0.42).round())));
@@ -2598,12 +2661,14 @@ impl Desk {
             }
             let track = rect(vol_pill.left() + 14. + away, vol_pill.center().y - 2.5, vol_w - 50. - away, 5.);
             let vol_hit = rect(track.left() - 6., vol_pill.top(), track.width() + 12., vol_pill.height());
-            let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, self.audio.volume, tr("Volume"), |_| track, None);
+            let slider = Some(ui.make_id("stage-volume"));
+            let shown = self.heard_volume(ui, vol_hit, slider, self.audio.volume);
+            let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, shown, tr("Volume"), |_| track, None);
             if let Some(v) = to {
                 self.set_volume_active(v)
             }
             // Crisp white pill thumb on the volume slider, matching Apple Music.
-            let knob_x = track.left() + track.width() * self.audio.volume.clamp(0., 1.);
+            let knob_x = track.left() + track.width() * shown.clamp(0., 1.);
             let knob_w = lerp(18., 20., vh);
             let knob_h = lerp(11., 12., vh);
             let knob_cx = knob_x.clamp(track.left() + knob_w * 0.5, track.right() - knob_w * 0.5);
@@ -2661,7 +2726,8 @@ impl Desk {
         let w = a.width();
         match song {
             Some(t) => {
-                let about = sub(a, 0., 0., w - 76., 46.);
+                let about = sub(a, 0., 0., w - 96., 46.);
+                self.reason_dot(ui, vec2(a.right() - 78., a.top() + 22.), "stage");
                 self.v.right_targets.push((about, Menu::track(t.clone(), None)));
                 self.song_lines(ui, about, t, 17., 15., 22., false);
                 self.heart_round(ui, "stage-like", vec2(a.right() - 50., a.top() + 22.), 28., t);
@@ -2846,7 +2912,9 @@ impl Desk {
         let mut x = a.left() + 18.;
         if count > 0 {
             if random {
-                if round(ui, "random", vec2(x, mid), 36., Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
+                let pressed = round(ui, "random", vec2(x, mid), 36., Icon::Shuffle, if on { self.shuffle_name() } else { tr("Shuffle") }, on && self.audio.shuffle);
+                self.shuffle_star(ui, "random", on, vec2(x, mid), 36. * 0.46);
+                if pressed {
                     if on {
                         self.toggle_shuffle_active()
                     } else {

@@ -106,7 +106,12 @@ impl Engine {
         let other = self.outputs.sink.as_ref().is_none_or(|old| old.id != sink.id);
         if other && !chosen {
             let before = self.state.volume;
-            let volume = self.state.volumes.get(&sink.id).copied().unwrap_or(if fell { before.min(UNHEARD) } else { before });
+            let own = self.state.volumes.get(&sink.id).copied();
+            let volume = own.unwrap_or(if fell { before.min(UNHEARD) } else { before });
+            // The first one of all is no change that anybody heard.
+            if own.is_some() && self.outputs.sink.is_some() {
+                self.tell_volume(&sink.name, before, volume)
+            }
             self.state.volume = volume;
             player.set_volume(volume)
         }
@@ -226,12 +231,16 @@ impl Engine {
             Verdict::Wait => Some(SOON),
             Verdict::GoOn => {
                 self.outputs.fell = !there;
+                if !there && now.as_ref().is_some_and(|now| now.id != away.sink.id) {
+                    self.tell_why(Why::WentOn(away.sink.name.clone()))
+                }
                 self.go_on_here();
                 None
             }
             Verdict::Stop => {
                 let position_ms = self.pending_seek.unwrap_or(self.state.position_ms);
                 self.state.gone = Some(Arc::new(Gone { name: away.sink.name.clone(), position_ms }));
+                self.tell_why(Why::Gone(away.sink.name.clone()));
                 self.state.audio_loading = false;
                 self.state.paused = true;
                 self.begin_rest();

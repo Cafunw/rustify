@@ -502,6 +502,9 @@ impl Desk {
             return;
         }
         let b = sub(a, 36., 1., a.width() - 36., 32.);
+        let (chosen, slider) = (v, ui.make_id("volume-slider"));
+        let id = ui.ctx.get(slider);
+        v = self.heard_volume(ui, b, id, v);
         let changed = ui
             .in_rect("volume", b, |ui| {
                 let r = ui.add_enabled(!locked, |ui| {
@@ -514,12 +517,13 @@ impl Desk {
                     )
                 });
                 ui.ctx.access_label(r.id, tr("Volume"));
+                ui.ctx.set(slider, Some(r.id));
                 let mut changed = r.changed();
                 if !locked {
                     let wheel = ui.scroll_wheel(ui.make_id("volume-wheel"), b, false, true);
                     if wheel.y != 0.0 {
-                        let next = (v + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
-                        if next != v {
+                        let next = (chosen + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
+                        if next != chosen {
                             v = next;
                             changed = true;
                         }
@@ -626,6 +630,7 @@ impl Desk {
         let shift = self.transposed(&t.uri);
         let block = if with_tempo { tempo.and_then(|t| TempoBlock::new(ui, &self.key_color(transpose::moved(t, shift)), shift)) } else { None };
         let show_tempo = block.as_ref().filter(|b| tempo_fits(a.width(), b.width));
+        let star = if self.guest_plays() { wander::STAR } else { 0. };
         let natural = |ui: &mut Ui, t: &Track| {
             let title = ui.ctx.measure(name(t), size, Weight::Semibold).x;
             let artists = if t.artists.is_empty() {
@@ -635,7 +640,7 @@ impl Desk {
                 t.artists.iter().map(|ar| ui.ctx.measure(&ar.name, by_size, Weight::Regular).x).sum::<f32>()
                     + sep * (t.artists.len() - 1) as f32
             };
-            title.max(artists + if t.explicit { 24. } else { 0. }).ceil()
+            title.max(artists + star + if t.explicit { 24. } else { 0. }).ceil()
         };
         let can_like = !local_files::is_local_uri(&t.uri) && t.narration.is_none();
         let show_heart;
@@ -644,12 +649,14 @@ impl Desk {
             let reserve = TEMPO_GAP + b.width;
             show_heart = can_like && a.width() >= 72. + GAP + reserve + GAP + HEART;
             let room = (a.width() - reserve - if show_heart { GAP + HEART } else { 0. }).max(0.);
-            a.max.x = a.left() + natural(ui, &t).min(room);
+            let column = natural(ui, &t);
+            a.max.x = a.left() + self.with_room(ui, column, by_size).min(room);
         } else {
             show_heart = a.width() >= 72. + GAP + HEART && can_like;
             if show_heart {
                 // artist_links lays out each name and separator independently.
                 let column = natural(ui, &t);
+                let column = self.with_room(ui, column, by_size);
                 a.max.x = (a.left() + column).min(a.right() - GAP - HEART);
             }
         }
@@ -667,6 +674,7 @@ impl Desk {
                 let by = vec2(dx * self.v.bar_sign, 0.);
                 ui.opacity = base * alpha;
                 text(ui, top.translate(by), name(s), size, Weight::Semibold, WHITE);
+                let low = if self.is_guest(&s.uri) { self.playing_star(ui, low.translate(by)).translate(-by) } else { low };
                 let low = if s.explicit {
                     explicit_badge(ui, sub(low.translate(by), 0., 0., 17., low.height()));
                     sub(low, 24., 0., (low.width() - 24.).max(0.), low.height())
@@ -714,6 +722,11 @@ impl Desk {
         if r.clicked() {
             self.expand_player()
         }
+        let (opacity, enabled) = (ui.opacity, ui.enabled);
+        let said = self.room_line(ui, low, by_size);
+        ui.opacity *= 1. - said;
+        ui.enabled &= said < 0.5;
+        let low = self.playing_star(ui, low);
         let low = if t.explicit {
             explicit_badge(ui, sub(low, 0., 0., 17., low.height()));
             sub(low, 24., 0., (low.width() - 24.).max(0.), low.height())
@@ -722,7 +735,9 @@ impl Desk {
         };
         let clip = ui.clip;
         ui.clip = clip.intersect(a);
-        let menu = self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
+        // Links that nobody sees would lie over that line.
+        let menu = said < 1. && self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
+        (ui.opacity, ui.enabled) = (opacity, enabled);
         if let (Some((line, _)), Some(fr)) = (format_line.as_ref(), format_rect) {
             self.signal_line(ui, fr, line, size * 0.74)
         }
@@ -768,7 +783,7 @@ impl Desk {
         };
         let flat = css::spotify();
         for (dx, i, label, on, shown) in [
-            (-104f32, Icon::Shuffle, tr("Shuffle"), a.shuffle, !dj),
+            (-104f32, Icon::Shuffle, self.shuffle_name(), a.shuffle, !dj),
             (-54., Icon::Backward, tr("Previous"), false, true),
             (54., Icon::Forward, tr("Next"), false, true),
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
@@ -790,6 +805,9 @@ impl Desk {
                     Icon::Music => self.dj_skip_speech(ui.ctx),
                     _ => self.cycle_repeat_active(),
                 }
+            }
+            if shown && i == Icon::Shuffle {
+                self.shuffle_star(ui, "transport", true, at, 38. * k * 0.63)
             }
         }
     }
@@ -821,6 +839,7 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
+        self.reason_dot(ui, vec2(art.right() - 2., art.top() + 2.), "bar");
         let dj = self.dj_access == Some(true);
         self.v.away.shown = false;
         if small {
@@ -974,7 +993,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length) = (false, false, false, false, false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length, mut why) = (false, false, false, false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
@@ -991,7 +1010,7 @@ impl Desk {
             }
             let audio = self.audio.clone();
             if width < SMALL_BAR && audio.context_uri != rustify_core::dj::URI {
-                if ui.add(MenuItem::new(tr("Shuffle")).icon(Icon::Shuffle).checked(audio.shuffle)).clicked() {
+                if ui.add(MenuItem::new(self.shuffle_name()).icon(Icon::Shuffle).checked(audio.shuffle)).clicked() {
                     self.toggle_shuffle_active()
                 }
                 let (i, label) = if audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
@@ -1025,6 +1044,9 @@ impl Desk {
             }
             if self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {
                 (close, signal) = (true, true)
+            }
+            if self.has_reasons() && ui.add(MenuItem::new(tr("What happened and why")).icon(Icon::Info)).clicked() {
+                (close, why) = (true, true)
             }
             if width < SMALL_BAR {
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
@@ -1086,6 +1108,9 @@ impl Desk {
         }
         if signal {
             self.open_signal(ctx)
+        }
+        if why {
+            self.open_reasons(ctx)
         }
         if away {
             self.open_away(ctx)
@@ -1162,6 +1187,7 @@ impl Desk {
     /// much of the pointer is on it, and then come whether it is picked and whether it plays.
     #[allow(clippy::too_many_arguments)]
     pub fn queue_row(&mut self, ui: &mut Ui, id: Id, b: Rect, i: &RecentItem, explicit: bool, end: &str, h: f32, (picked, on): (bool, bool)) {
+        let guest = std::mem::take(&mut self.v.wander.row);
         let negative = if picked { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
         let muted = if picked { Color::white(0.8) } else { MUTED };
         let whole = ui.opacity;
@@ -1176,7 +1202,8 @@ impl Desk {
         let room = if end.is_empty() { 8. } else { 54. };
         let title = if i.title.is_empty() { tr("Untitled") } else { item_title(&i.uri, &i.title) };
         text(ui, sub(b, 54., 4., b.width() - 54. - room, 22.), title, 14.5, Weight::Semibold, WHITE);
-        let x = if explicit { 54. + explicit_badge(ui, sub(b, 54., 25., 17., 18.)) } else { 54. };
+        let x = 54. + if guest { self.guest_star(ui, sub(b, 54., 25., 17., 18.), h) } else { 0. };
+        let x = if explicit { x + explicit_badge(ui, sub(b, x, 25., 17., 18.)) } else { x };
         let by = sub(b, x, 25., (b.width() - x - room + 2.).max(10.), 18.);
         if i.artists.is_empty() || !css::apple() {
             text(ui, by, i18n::label(&strip_html(&i.subtitle)), 13.5, Weight::Regular, muted)
@@ -1184,7 +1211,9 @@ impl Desk {
             let t = Track { artists: i.artists.clone(), artist_names: i.subtitle.clone(), ..Default::default() };
             self.artist_line_in(ui, id, by, &t, 13.5, Weight::Regular, muted);
         }
-        right(ui, sub(b, b.width() - 52., 0., 46., 48.), end, 13.5, Weight::Regular, muted);
+        // The button that throws a guest out takes the place of the time.
+        let time = if guest { muted.fade(1. - h) } else { muted };
+        right(ui, sub(b, b.width() - 52., 0., 46., 48.), end, 13.5, Weight::Regular, time);
         ui.opacity = whole;
         ui.ctx.set_negative(negative);
     }
@@ -1236,6 +1265,7 @@ impl Desk {
             let h = ui
                 .ctx
                 .animate_bool(ui.make_id((id, &entry.key, "hover")), hovered, Tuning::SNAP);
+            self.v.wander.row = matches!(entry.item.source, UpcomingSource::Guest(_));
             if flat {
                 return self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
             }
@@ -1259,6 +1289,15 @@ impl Desk {
                     return self.popup(ui.ctx, Menu::artist(artist));
                 }
             }
+        }
+        let guests: Vec<(Rect, Id, Track)> = entries
+            .iter()
+            .zip(&responses)
+            .filter(|(e, _)| matches!(e.item.source, UpcomingSource::Guest(_)))
+            .map(|(e, r)| (r.rect, r.id, e.item.track.clone()))
+            .collect();
+        if !changed && ui.ctx.dragged_id().is_none() && self.out_buttons(ui, &guests) {
+            return;
         }
         if changed {
             let mut from_local = 0usize;
@@ -1428,6 +1467,7 @@ impl Desk {
             let part = match item.source {
                 UpcomingSource::UserQueue(_) => "own",
                 UpcomingSource::Context(_) => "list",
+                UpcomingSource::Guest(_) => "guest",
                 UpcomingSource::After(_) => "after",
                 UpcomingSource::Autoplay(_) => "similar",
             };
@@ -1452,6 +1492,7 @@ impl Desk {
             match entry.item.source {
                 UpcomingSource::UserQueue(_) => user.push(entry),
                 UpcomingSource::Context(_) if after.is_empty() => context.push(entry),
+                UpcomingSource::Guest(_) => context.push(entry),
                 UpcomingSource::Context(_) => again.push(entry),
                 UpcomingSource::After(_) => after.push(entry),
                 UpcomingSource::Autoplay(_) => autoplay.push(entry),

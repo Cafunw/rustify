@@ -777,6 +777,11 @@ pub struct Extras {
     pub output_volumes: HashMap<String, f32>,
     /// Go on with another output when the one that plays goes away.
     pub plays_on: bool,
+    /// The music makes room for other programs, but not for these: what the system calls them, and their names.
+    pub make_room: bool,
+    pub loud_for: std::collections::BTreeMap<String, String>,
+    /// What the dot has told once and for all, one bit for each.
+    pub reasons_seen: u8,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
     pub played: Vec<RecentItem>,
@@ -879,6 +884,13 @@ pub struct Extras {
     pub skip_dj_speech: bool,
     /// Shuffle is plain chance, and does not go by what was heard lately.
     pub plain_shuffle: bool,
+    /// The button for shuffle also has Smart Shuffle, and that is on.
+    pub smart_shuffle: bool,
+    pub smart_on: bool,
+    /// Who slips in songs, and how often.
+    pub guests: wander::Choice,
+    /// Genres that are left out of similar songs and radio.
+    pub tuned_out: Vec<String>,
     /// Songs heard within this many days come last, or not at all. 0 for all of them.
     pub spare_days: u32,
     /// The kinds of songs that are passed over, as [`rustify_player::Kinds`], and whether also in the listener's
@@ -910,6 +922,8 @@ pub struct Extras {
     pub wave_bar: bool,
     /// Home has no shelves with what was played in earlier years, and with birthdays of albums.
     pub no_past: bool,
+    /// What the listener wants to reach in a year.
+    pub goals: crate::goals::Goals,
     /// Filters that were kept.
     #[serde(default, deserialize_with = "rules::known")]
     pub filters: Vec<focus::Saved>,
@@ -1176,6 +1190,9 @@ pub struct View {
     /// Where the button for the devices is, if the player shows it, and the card above it.
     pub devices_button: Rect,
     pub unplugged: unplugged::Unplugged,
+    /// The program next to which the music stays loud since the last press.
+    pub kept_loud: Option<String>,
+    pub reasons: reasons::Reasons,
     pub queue_since: Option<f64>,
     /// The songs of the queue as they are drawn, by their place among all that come.
     pub queue_rows: Vec<(usize, Rect)>,
@@ -1283,6 +1300,8 @@ pub struct View {
     pub feel: beat::Feel,
     pub visual: visual::Visual,
     pub journey: journey::Journey,
+    pub wander: wander::State,
+    pub tune: tune::State,
     pub stretch: stretch::Stretch,
     pub fresh: fresh::Record,
     /// Which songs the player passes over.
@@ -1301,6 +1320,8 @@ pub struct View {
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
+    pub own: habits::Own,
+    pub diary: diary::Diary,
     pub once: once::Once,
     pub taste: taste::Taste,
     pub wave: wave_bar::Wave,
@@ -1364,6 +1385,10 @@ pub struct View {
     pub sleep: Option<SleepTimer>,
     pub credits: Option<credits::Modal>,
     pub cover_view: Option<cover_view::CoverView>,
+    /// The relatives of songs that were asked for, and where their encyclopedia has them.
+    pub origins: HashMap<String, origins::Known>,
+    /// The recap that runs.
+    pub reel: Option<reel::Reel>,
     pub logout: bool,
     pub proxy: proxy::Form,
     /// The proxy changed, so the session has to be built again.

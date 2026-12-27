@@ -235,13 +235,19 @@ impl Desk {
         if let Some(t) = &song {
             let about = sub(a, 0., 0., w, 100.);
             self.v.right_targets.push((about, Menu::track(t.clone(), None)));
+            let (opacity, enabled) = (ui.opacity, ui.enabled);
+            let said = self.room_line(ui, low, 16.);
+            ui.opacity *= 1. - said;
+            ui.enabled &= said < 0.5;
+            let low = self.playing_star(ui, low);
             let low = if t.explicit {
                 explicit_badge(ui, sub(low, 0., 0., 17., low.height()));
                 sub(low, 24., 0., (low.width() - 24.).max(0.), low.height())
             } else {
                 low
             };
-            let menu = self.artist_line(ui, ui.make_id("stage-by"), low, t, 16.);
+            let menu = said < 1. && self.artist_line(ui, ui.make_id("stage-by"), low, t, 16.);
+            (ui.opacity, ui.enabled) = (opacity, enabled);
             if !menu
                 && ui.ctx.input.secondary_clicked
                 && ui.ctx.input.pointer.is_some_and(|p| about.contains(p))
@@ -254,7 +260,8 @@ impl Desk {
             {
                 self.song_menu(ui.ctx)
             }
-            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.)
+            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.);
+            self.reason_dot(ui, vec2(a.right() - 19., a.top() + 22.), "stage")
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
         }
@@ -309,6 +316,7 @@ impl Desk {
             ui.painter().text(a.min, &l, WHITE);
             self.heart(ui, "like", sub(a, w - 34., a.height() * 0.5 - 17., 34., 34.), &song, 1.);
             let a = row(ui, 24.);
+            let a = self.playing_star(ui, a);
             let a = if song.explicit {
                 explicit_badge(ui, sub(a, 0., 0., 17., a.height()));
                 sub(a, 24., 0., (a.width() - 24.).max(0.), a.height())
