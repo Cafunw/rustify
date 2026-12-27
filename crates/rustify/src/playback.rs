@@ -659,14 +659,11 @@ impl Desk {
                 text(ui, low.translate(by), i18n::label(&s.artist_names), size * 0.87, Weight::Regular, MUTED);
             }
             if let Some(fr) = format_rect {
-                let format_color = |lossless: bool| if lossless { crate::ui_kit::SPOTIFY_GREEN } else { MUTED };
-                if let Some((line, lossless)) = old_format.as_ref() {
-                    ui.opacity = base * (1. - x);
-                    text(ui, fr.translate(vec2(-26. * x * self.v.bar_sign, 0.)), line, size * 0.74, Weight::Regular, format_color(*lossless));
-                }
-                if let Some((line, lossless)) = format_line.as_ref() {
-                    ui.opacity = base * x;
-                    text(ui, fr.translate(vec2(26. * (1. - x) * self.v.bar_sign, 0.)), line, size * 0.74, Weight::Regular, format_color(*lossless));
+                for (line, dx, alpha) in [(old_format.as_ref(), -26. * x, 1. - x), (format_line.as_ref(), 26. * (1. - x), x)] {
+                    if let Some((line, _)) = line {
+                        ui.opacity = base * alpha;
+                        self.signal_look(ui, fr.translate(vec2(dx * self.v.bar_sign, 0.)), line, size * 0.74, 0.)
+                    }
                 }
             }
             if with_tempo {
@@ -709,15 +706,8 @@ impl Desk {
         let clip = ui.clip;
         ui.clip = clip.intersect(a);
         let menu = self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
-        if let (Some((line, lossless)), Some(fr)) = (format_line.as_ref(), format_rect) {
-            text(
-                ui,
-                fr,
-                line,
-                size * 0.74,
-                Weight::Regular,
-                if *lossless { crate::ui_kit::SPOTIFY_GREEN } else { MUTED },
-            );
+        if let (Some((line, _)), Some(fr)) = (format_line.as_ref(), format_rect) {
+            self.signal_line(ui, fr, line, size * 0.74)
         }
         ui.clip = clip.intersect(outer);
         if let Some((b, at)) = tempo_at {
@@ -948,7 +938,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key) = (false, false, false);
+        let (mut close, mut song, mut key, mut signal) = (false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
@@ -980,6 +970,9 @@ impl Desk {
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
                     (close, key) = (true, true)
                 }
+            }
+            if self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {
+                (close, signal) = (true, true)
             }
             if width < SMALL_BAR {
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
@@ -1021,6 +1014,9 @@ impl Desk {
         if song {
             self.song_menu(ctx);
             self.v.menu_anchor = Some(self.v.more)
+        }
+        if signal {
+            self.open_signal(ctx)
         }
         if key {
             (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);

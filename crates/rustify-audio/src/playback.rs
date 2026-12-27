@@ -418,6 +418,10 @@ impl Mix {
     fn speed(&self) -> f64 {
         self.shown().queue.lock().map_or(1., |q| q.tempo.speed(q.played))
     }
+    /// Level, key and speed of the song that is heard.
+    fn treated(&self) -> [f32; 3] {
+        self.shown().queue.lock().map_or([1., 0., 1.], |q| [q.level, q.shift, q.tempo.speed(q.played) as f32])
+    }
     fn is_over(&self) -> bool {
         !self.is_mixing() && self.song.queue.lock().is_ok_and(|q| q.eof && q.samples.is_empty())
     }
@@ -1287,6 +1291,7 @@ impl Player {
             if playing_now && mix.is_over() {
                 sh.finished.store(true, Ordering::Relaxed);
             }
+            fx.comes_with(mix.treated(), volume);
             drop(mix);
             for frame in output[..count].chunks_exact_mut(out_ch) {
                 fade = if playing_now {

@@ -87,3 +87,70 @@ async fn both_ears() {
         w.save(&format!("sound-ears-{tag}"));
     }
 }
+
+/// The light beside the quality, and the way of the sound behind it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn signal_path() {
+    use crate::signal::{DeviceFormat, Light};
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let tag = if size == SMALL { format!("{tag}-small") } else { tag.to_owned() };
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.desk().player.set_volume(1.);
+            play_sound(&mut w, "water").await;
+            w.wait().await;
+            assert_eq!(w.desk().signal_light(), Some(Light::Lossless));
+            w.save(&format!("sound-path-{tag}-bar"));
+            let line = "Signal path: Local file, Lossless";
+            if w.node(line).is_some() {
+                let p = w.find(line).unwrap();
+                w.at(p);
+                w.click(line);
+            } else {
+                // Music has no room for it on its bar.
+                w.click("More controls");
+                w.wait().await;
+                w.save(&format!("sound-path-{tag}-menu"));
+                w.click("Signal path");
+            }
+            let s = w.host.ctx.screen;
+            w.strip(&format!("sound-path-{tag}-opens"), rect(0., (s.height() - 520.).max(0.), 420., 520.), 48, 6);
+            w.wait().await;
+            w.save(&format!("sound-path-{tag}-lossless"));
+            assert!(w.node("Limiter, At rest").is_some() && w.node("Equalizer").is_none());
+            // Everything at once, while it is open.
+            let d = w.desk();
+            (d.extra.eq_enabled, d.extra.eq_gains, d.extra.eq_effect, d.extra.eq_crossfeed, d.extra.eq_balance) = (true, [6., 3., 0., 0., 2., 4.], 5, 2, -0.2);
+            d.extra.tune(d.player.equalizer());
+            d.player.set_volume(0.6);
+            d.v.signal.device = Some(DeviceFormat { rate: 48_000, bits: 16 });
+            w.wait().await;
+            assert_eq!(w.desk().signal_light(), Some(Light::Enhanced));
+            w.save(&format!("sound-path-{tag}-enhanced"));
+            let step = w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Equalizer, ")).map(|n| n.label.clone()).expect("a step");
+            w.click(&step);
+            w.wait().await;
+            assert!(w.desk().route == Route::Settings && !w.host.ctx.popup_open(Desk::signal_id()));
+            w.save(&format!("sound-path-{tag}-settings"));
+            // The same button is in the settings, next to what plays.
+            w.desk().v.settings_query.clear();
+            w.scroll_to("Signal path", 300.).await;
+            w.click("Signal path");
+            w.wait().await;
+            assert!(w.host.ctx.popup_open(Desk::signal_id()));
+            w.save(&format!("sound-path-{tag}-note"));
+            w.tap(Key::Escape);
+            w.wait().await;
+            assert!(!w.host.ctx.popup_open(Desk::signal_id()));
+        }
+    }
+    // A song from Spotify that was made smaller, and nothing at all.
+    let mut w = Walk::playing(NORMAL).await;
+    w.wait().await;
+    assert_eq!(w.desk().signal_light(), Some(Light::Lossy));
+    let mut w = Walk::new(NORMAL).await;
+    w.wait().await;
+    assert_eq!(w.desk().signal_light(), None);
+}

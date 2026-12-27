@@ -2201,6 +2201,9 @@ impl Desk {
                     }
                 }
             };
+            if self.v.stream_note.is_some() {
+                self.signal_button(ui, a)
+            }
             if self.v.stream_note_at > 0. && t < 1. {
                 draw_note(ui, &self.v.stream_note_prev, 1. - ease);
             }

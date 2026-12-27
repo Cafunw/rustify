@@ -1,4 +1,5 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
+use crate::chain::{Live, Report};
 use crate::space::{Crossfeed, Place, Spread};
 use crate::spectrum::Tap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -158,6 +159,7 @@ pub struct EqShared {
     version: AtomicU64,
     pub(crate) tap: Tap,
     place: Place,
+    report: Report,
 }
 impl Default for EqShared {
     fn default() -> Self {
@@ -173,6 +175,7 @@ impl EqShared {
             version: AtomicU64::new(1),
             tap: Tap::default(),
             place: Place::default(),
+            report: Report::default(),
         }
     }
     pub fn set(&self, enabled: bool, gains: &[f32; EQ_BANDS]) {
@@ -193,6 +196,10 @@ impl EqShared {
     /// Those of the output. Crossfeed and balance need two.
     pub fn channels(&self) -> u32 {
         self.channels.load(Ordering::Relaxed)
+    }
+    /// What is done to the sound right now.
+    pub fn live(&self) -> Live {
+        self.report.read()
     }
     pub fn set_crossfeed(&self, kind: Crossfeed) {
         self.place.set_crossfeed(kind)
@@ -360,6 +367,9 @@ pub(crate) struct EqRuntime {
     release: f32,
     capture: bool,
     spread: Spread,
+    /// The least the limiter let through since the last report.
+    lowest: f32,
+    live: Live,
 }
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
     let echo_len = (fs * 0.30).ceil() as usize + 4;
@@ -437,10 +447,27 @@ impl EqRuntime {
             release: 1. - (-1. / (0.100 * fs)).exp(),
             capture: false,
             spread,
+            lowest: 1.,
+            live: Live::default(),
         };
         rt.update();
         rt.update_fx_coeffs();
+        rt.shared.report.write(&rt.live);
         rt
+    }
+    /// What was done to the song before it came here: its level, its key in semitones, its speed, and the volume.
+    pub(crate) fn comes_with(&mut self, [level, shift, speed]: [f32; 3], volume: f32) {
+        (self.live.level, self.live.shift, self.live.speed, self.live.volume) = (level, shift, speed, volume)
+    }
+    fn report(&mut self) {
+        let db = |amp: f32| if amp == 1. { 0. } else { 20. * amp.max(1e-6).log10() };
+        self.live.bands = self.target.iter().filter(|g| **g != 0.).count() as u32;
+        self.live.preamp = db(self.target_amp);
+        self.live.effect = self.wanted_effect;
+        self.live.crossfeed = self.spread.kind;
+        self.live.sides = self.spread.wanted_sides;
+        self.live.limiter = db(std::mem::replace(&mut self.lowest, 1.));
+        self.shared.report.write(&self.live)
     }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
@@ -465,6 +492,7 @@ impl EqRuntime {
                 self.version = ver;
             }
         }
+        self.report()
     }
     fn update_fx_coeffs(&mut self) {
         let hi = self.fs * 0.45;
@@ -679,6 +707,7 @@ impl EqRuntime {
             if peak * self.limit > 1. {
                 self.limit = 1. / peak;
             }
+            self.lowest = self.lowest.min(self.limit);
             if self.limit < 1. {
                 for s in frame.iter_mut() {
                     *s = (*s * self.limit).clamp(-1., 1.);

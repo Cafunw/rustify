@@ -2,6 +2,7 @@
 //! using Symphonia. Used for local-files playback and scanning.
 
 use crate::growing::{GrowingAudio, GrowingReader};
+use crate::chain::Source;
 use crate::loudness::Loudness;
 use crate::ogg::DecodedAudio;
 use std::fs::File;
@@ -231,6 +232,7 @@ pub struct StreamDecoder {
     pub(crate) shift: f32,
     /// What its samples are multiplied by, so that it is as loud as other songs.
     pub(crate) level: f32,
+    pub source: Source,
 }
 
 impl StreamDecoder {
@@ -362,10 +364,12 @@ impl StreamDecoder {
             growing: None,
             shift: 0.,
             level: 1.,
+            source: Source::default(),
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());
         }
+        stream.source = Source::new(&codec_params, stream.rate, stream.channels);
         stream.duration_ms =
             codec_params.n_frames.unwrap_or(0).saturating_mul(1000) / stream.rate as u64;
         Ok(stream)

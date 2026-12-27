@@ -34,6 +34,7 @@ pub enum ExportOutcome {
 
 pub enum Event {
     Outputs(Vec<(String, String)>),
+    DeviceFormat(Option<String>, Option<signal::DeviceFormat>),
     Account(String, String),
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
@@ -474,6 +475,14 @@ impl Jobs {
     pub fn outputs(&self) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Outputs(Player::outputs())));
+    }
+    /// Asks what the system plays to an output.
+    pub fn device_format(&self, output: Option<String>) {
+        let j = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let format = signal::device_format(output.as_deref());
+            j.send(Event::DeviceFormat(output, format))
+        });
     }
     pub fn scan(&self, dirs: Vec<String>) {
         let j = self.clone();

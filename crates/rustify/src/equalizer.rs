@@ -330,7 +330,7 @@ fn effect_hint(e: EqEffect) -> &'static str {
         EqEffect::Reverb => tr("Cavernous reverb tail"),
     }
 }
-fn signed(v: f32) -> String {
+pub(crate) fn signed(v: f32) -> String {
     let v = (v * 10.).round() / 10.;
     if v == 0. { "0".into() } else { format!("{v:+}").replace('-', "−") }
 }

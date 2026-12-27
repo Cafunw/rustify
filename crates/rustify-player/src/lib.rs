@@ -14,7 +14,7 @@ use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
-pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Crossfeed, Spectrum};
+pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Crossfeed, Live, Source, Spectrum};
 use rustify_core::catalog::{self, Track};
 use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
 
@@ -138,6 +138,8 @@ pub struct PlayerState {
     pub sample_rate: u32,
     /// What the last track was played through. Empty before the first one.
     pub audio_backend: &'static str,
+    /// What is in the file that is playing.
+    pub source: Option<Source>,
     /// By how many dB the song is louder than its file, while all songs are played at the same loudness.
     pub level: Option<f32>,
     pub dj_level: f32,
@@ -179,6 +181,7 @@ impl Default for PlayerState {
             stream_format: None,
             sample_rate: 0,
             audio_backend: "",
+            source: None,
             level: None,
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
@@ -1154,7 +1157,7 @@ enum ComingStage {
     Fetching,
     Opening(Receiver<Result<(u32, StreamDecoder), String>>),
     /// The output has it. Holds the format label, format number and sample rate.
-    Ready(String, u32, u32),
+    Ready(String, u32, Source),
     /// The current song ends the normal way.
     Failed,
 }
@@ -1347,6 +1350,7 @@ impl Engine {
         self.state.audio_loading = true;
         self.state.format_label = "Finding more music…".into();
         self.state.stream_format = None;
+        self.state.source = None;
         self.state.sample_rate = 0;
         self.publish();
         self.fade_player();
@@ -1373,6 +1377,7 @@ impl Engine {
         self.state.audio_loading = false;
         self.state.format_label.clear();
         self.state.stream_format = None;
+        self.state.source = None;
         self.state.sample_rate = 0;
         self.empty_next();
         true
@@ -1395,6 +1400,7 @@ impl Engine {
                         self.state.position_ms = 0;
                         self.state.format_label.clear();
                         self.state.stream_format = None;
+                        self.state.source = None;
                         self.state.sample_rate = 0;
                         self.autoplay = None;
                         self.publish();
@@ -1408,6 +1414,7 @@ impl Engine {
                             self.state.audio_loading = false;
                             self.state.format_label.clear();
                             self.state.stream_format = None;
+                            self.state.source = None;
                             self.state.sample_rate = 0;
                             return None;
                         }
@@ -1685,11 +1692,11 @@ impl Engine {
             }
             ComingStage::Opening(rx) => match rx.try_recv() {
                 Ok(Ok((format, audio))) => {
-                    let rate = audio.sample_rate();
-                    let label = Self::audio_format_label(format, rate);
+                    let source = audio.source;
+                    let label = Self::audio_format_label(format, source.rate);
                     let audio = audio.transposed(self.transpose.shift(&coming.track)).leveled(level);
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
-                        ComingStage::Ready(label, format, rate)
+                        ComingStage::Ready(label, format, source)
                     } else {
                         ComingStage::Failed
                     };
@@ -1720,7 +1727,7 @@ impl Engine {
         }
         self.state.mixing = mixing;
         let handed_over = coming.is_some();
-        if let Some(ComingSong { track, blend, stage: ComingStage::Ready(format_label, format, sample_rate) }) = coming {
+        if let Some(ComingSong { track, blend, stage: ComingStage::Ready(format_label, format, source) }) = coming {
             self.state.mixing_from = self.state.now_playing.as_ref().filter(|_| mixing).map(|a| (a.uri.clone(), blend));
             self.queue.advance_to(&track.uri);
             self.auto_skips = 0;
@@ -1734,7 +1741,8 @@ impl Engine {
             self.state.ab_repeat_available = self.state.ab_output_available(self.state.duration_ms);
             self.state.format_label = format_label;
             self.state.stream_format = Some(format);
-            self.state.sample_rate = sample_rate;
+            self.state.sample_rate = source.rate;
+            self.state.source = Some(source);
             self.state.error = None;
             self.sync_queue_state();
             changed = true;
@@ -1812,6 +1820,7 @@ impl Engine {
             if rustify_core::local_files::is_local_uri(&track.uri) {
                 self.state.format_label = "Decoding local file…".into();
                 self.state.stream_format = None;
+                self.state.source = None;
                 self.state.sample_rate = 0;
                 self.publish();
                 let decoded = match rustify_core::local_files::path_for_uri(&track.uri) {
@@ -1927,14 +1936,14 @@ impl Engine {
     }
 
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
-        let sample_rate = audio.sample_rate();
+        let source = audio.source;
         let output = AudioOutput::play_decoder(
             audio.transposed(self.transpose.shift(&track)).leveled(self.level(&track).0), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
-        self.start_output(output, track.duration_ms, format, sample_rate);
+        self.start_output(output, track.duration_ms, format, source);
     }
 
-    fn start_output(&mut self, output: Result<AudioOutput, String>, duration_ms: u64, format: u32, sample_rate: u32) {
+    fn start_output(&mut self, output: Result<AudioOutput, String>, duration_ms: u64, format: u32, source: Source) {
         let player = match output {
             Ok(p) => p,
             Err(e) => {
@@ -1963,9 +1972,10 @@ impl Engine {
         // Actual playable outputs share the existing seek API, regardless of source.
         // Spoken DJ transitions are not tracks, and unknown/short durations cannot form A/B.
         self.state.ab_repeat_available = self.state.ab_output_available(duration_ms);
-        self.state.format_label = Self::audio_format_label(format, sample_rate);
+        self.state.format_label = Self::audio_format_label(format, source.rate);
         self.state.stream_format = Some(format);
-        self.state.sample_rate = sample_rate;
+        self.state.sample_rate = source.rate;
+        self.state.source = Some(source);
         self.state.audio_backend = player.backend();
         self.state.level = self.shown_level();
         self.state.error = None;
@@ -2008,6 +2018,7 @@ impl Engine {
         self.state.error = None;
         self.state.format_label.clear();
         self.state.stream_format = None;
+        self.state.source = None;
         self.state.sample_rate = 0;
         self.stop_requested = false;
         self.publish();
@@ -2382,6 +2393,7 @@ impl Engine {
                 self.state.error = None;
                 self.state.format_label.clear();
                 self.state.stream_format = None;
+                self.state.source = None;
                 self.state.sample_rate = 0;
                 self.apply_meta_command(PlayerCommand::Restore {
                     label, uri, tracks, index, position_ms, volume: self.state.volume,
@@ -2432,7 +2444,8 @@ impl Engine {
         level_narration(&mut audio.samples);
         let output = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels,
             self.output.as_deref(), Arc::new(EqShared::new()), self.state.volume, &stream_title(&track));
-        self.start_output(output, track.duration_ms, format, audio.sample_rate);
+        let source = Source { codec: "", rate: audio.sample_rate, channels: audio.channels as u32, ..Default::default() };
+        self.start_output(output, track.duration_ms, format, source);
     }
 
     fn run_active(&mut self, mut duration_ms: u64) {
@@ -2539,6 +2552,7 @@ impl Engine {
                         self.state.position_ms = 0;
                         self.state.format_label.clear();
                         self.state.stream_format = None;
+                        self.state.source = None;
                         self.state.sample_rate = 0;
                         self.state.ab_repeat_available = false;
                         self.state.ab_repeat.clear();
@@ -2718,6 +2732,7 @@ impl Engine {
                     self.state.audio_loading = true;
                     self.state.format_label = "Finding more music…".into();
                     self.state.stream_format = None;
+                    self.state.source = None;
                     self.state.sample_rate = 0;
                     self.publish();
                     self.player = None;
@@ -2741,6 +2756,7 @@ impl Engine {
                     self.state.audio_loading = false;
                     self.state.format_label.clear();
                     self.state.stream_format = None;
+                    self.state.source = None;
                     self.state.sample_rate = 0;
                     self.publish();
                     return;

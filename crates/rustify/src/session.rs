@@ -201,6 +201,7 @@ impl Starts {
             duration_ms: self.track.duration_ms,
             format_label: String::new(),
             stream_format: None,
+            source: None,
             sample_rate: 0,
             error: None,
             ..now.clone()
@@ -1989,6 +1990,7 @@ impl Desk {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
+                Event::DeviceFormat(output, format) => self.took_device_format(output, format),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
                     self.v.market = market;

@@ -1139,6 +1139,7 @@ pub struct View {
     pub more: Rect,
     pub more_has_volume: bool,
     /// What the menu of the key grows out of, and whether that is the button for more controls.
+    pub signal: signal::Shown,
     pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,
     pub key_from_more: bool,
     /// Where that menu begins from the left. It keeps to it.

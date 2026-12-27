@@ -2,7 +2,6 @@
 //! equalizer leaves them alone, as they are about the headphones and the ears, not about the sound.
 use super::*;
 use rustify_player::Crossfeed;
-use ui_kit::*;
 
 /// So near to the middle the balance goes there by itself.
 const MIDDLE: f32 = 0.05;
@@ -10,7 +9,7 @@ const MIDDLE: f32 = 0.05;
 pub fn height(narrow: bool) -> f32 {
     if narrow { 152. } else { 90. }
 }
-fn name(kind: Crossfeed) -> &'static str {
+pub fn name(kind: Crossfeed) -> &'static str {
     match kind {
         Crossfeed::Off => tr("Off"),
         Crossfeed::Light => tr("Light (Jan Meier)"),
@@ -18,7 +17,7 @@ fn name(kind: Crossfeed) -> &'static str {
         Crossfeed::Strong => tr("Strong (Bauer)"),
     }
 }
-fn side(balance: f32) -> String {
+pub fn side(balance: f32) -> String {
     let percent = (balance.abs() * 100.).round().to_string();
     match balance {
         b if b < -0.004 => tf("Left {percent}%", &[("percent", &percent)]),

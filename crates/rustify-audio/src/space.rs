@@ -88,14 +88,14 @@ impl Cross {
 /// The part that runs in the output. Only two channels are two ears.
 pub(crate) struct Spread {
     rate: f64,
-    kind: Crossfeed,
+    pub(crate) kind: Crossfeed,
     cross: Cross,
     wanted: Cross,
     /// For each side: what goes away, what stays, and what came last.
     state: [[f64; 3]; 2],
     crossing: bool,
     sides: [f32; 2],
-    wanted_sides: [f32; 2],
+    pub(crate) wanted_sides: [f32; 2],
     tick: u8,
     step: f64,
     glide: f32,

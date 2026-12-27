@@ -929,7 +929,7 @@ impl Desk {
         }
         // A click on nothing takes the mark off the song that was picked. One that only closes a menu
         // does not.
-        let closes = self.v.menu.is_some() || self.v.search_history_open || self.v.suggest_open || [Self::sort_id(), Self::more_id(), Self::key_menu_id()].iter().any(|id| ctx.popup_open(*id));
+        let closes = self.v.menu.is_some() || self.v.search_history_open || self.v.suggest_open || Self::small_popups().iter().any(|id| ctx.popup_open(*id));
         if ctx.input.pressed && !ctx.any_active() && !closes && !covered && ctx.input.pointer.is_some_and(|p| main.contains(p) && !self.floats(p)) {
             self.v.apple.line = None
         }
@@ -976,6 +976,7 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.signal_path(ctx);
         self.leave_mix(ctx)
     }
 
