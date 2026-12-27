@@ -348,3 +348,267 @@ async fn liked_songs_are_filtered_by_several_things() {
     }
     css::set_skin(Skin::Glass);
 }
+/// A new playlist has this address in the walks.
+const SAVED: &str = "spotify:playlist:saved";
+fn uris(w: &mut Walk, uri: &str) -> Vec<String> {
+    match w.desk().pages.get(&Route::item(uri)).map(AsRef::as_ref) {
+        Some(Page::List(l)) => l.tracks.iter().map(|t| t.uri.clone()).collect(),
+        _ => panic!("no list {uri}"),
+    }
+}
+/// Waits until the playlist was looked after.
+async fn looked(w: &mut Walk) {
+    for _ in 0..200 {
+        w.wait().await;
+        if w.desk().v.smart.rests() && w.desk().pending.is_none() {
+            break;
+        }
+    }
+    w.frames(30);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn playlists_fill_themselves() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let small = size == SMALL;
+            let (mut w, _) = kitchen(skin, size, false).await;
+            let shot = |s: &str| format!("113-smart-{tag}{}-{s}", if small { "-small" } else { "" });
+            let (road, kitchen) = (uris(&mut w, "spotify:playlist:m_road"), uris(&mut w, "spotify:playlist:m_kitchen"));
+            let both: HashSet<&String> = road.iter().chain(&kitchen).collect();
+            // It is made of two playlists together.
+            let Demo(desk, ..) = &mut w.app;
+            desk.popup(&mut w.host.ctx, Menu::Create);
+            w.frames(40);
+            w.save(&shot("create"));
+            w.click("Smart playlist");
+            for n in 1..=30 {
+                w.frames(1);
+                if [4, 9, 30].contains(&n) {
+                    w.save(&shot(&format!("opens-{n:02}")))
+                }
+            }
+            let field = w.host.ctx.access_nodes().iter().rev().find(|n| n.role == Role::TextInput).expect("a field").rect.center();
+            w.press(field);
+            w.text("Road and kitchen");
+            w.frames(4);
+            w.click("Дорога домой");
+            w.click("Kitchen radio");
+            found(&mut w).await;
+            w.save(&shot("from"));
+            assert!(says_there(&w, &format!("{} songs", both.len())), "{tag}: {} together", both.len());
+            // Only what one of them has is one more press.
+            part(&mut w, "In playlists").await;
+            w.click("Liked Songs");
+            w.frames(20);
+            w.click("Liked Songs");
+            w.wait().await;
+            w.save(&shot("not-liked"));
+            w.click("Not Liked Songs");
+            w.frames(20);
+            part(&mut w, "Order: New songs at the end").await;
+            w.click("Newest releases first");
+            w.wait().await;
+            w.save(&shot("order"));
+            w.click("New songs at the end");
+            part(&mut w, "How many songs: All of them").await;
+            w.save(&shot("count"));
+            w.click("25 songs");
+            found(&mut w).await;
+            assert!(says_there(&w, "25 songs"), "{tag}");
+            w.click("All of them");
+            w.wait().await;
+            for _ in 0..6 {
+                w.at(vec2(size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+                w.events(&[E::Scroll(vec2(0., -120.))]);
+                w.frames(12)
+            }
+            w.save(&shot("switches"));
+            w.click("Show the songs");
+            for n in 1..=40 {
+                w.frames(1);
+                if [3, 8, 14, 40].contains(&n) {
+                    w.save(&shot(&format!("songs-{n:02}")))
+                }
+            }
+            w.click("Back");
+            w.frames(30);
+            let empty = PlaylistPage { uri: SAVED.into(), title: "Road and kitchen".into(), owner: "You".into(), ..Default::default() };
+            w.desk().pages.insert(Route::item(SAVED), Arc::new(Page::List(empty)));
+            w.click("Create playlist");
+            looked(&mut w).await;
+            assert_eq!(w.desk().route.uri(), SAVED, "{tag}: it is open");
+            assert_eq!(uris(&mut w, SAVED).iter().collect::<HashSet<_>>(), both, "{tag}");
+            assert_eq!(w.desk().extra.smart.iter().map(|s| (s.uri.as_str(), s.name.as_str())).collect::<Vec<_>>(), [(SAVED, "Road and kitchen")]);
+            w.save(&shot("made"));
+            assert!(says(&w, "Smart playlist created") && undo_button(&w).is_none(), "{tag}: said once, with nothing half to take back");
+            if let Some(Page::Library(l)) = w.desk().pages.get_mut(&Route::library()).map(Arc::make_mut) {
+                l.items.retain(|i| !i.uri.is_empty());
+                l.items.insert(0, LibraryItem { uri: SAVED.into(), name: "Road and kitchen".into(), kind: LibraryKind::Playlist, subtitle: "You".into(), ..Default::default() })
+            }
+
+            // Nothing is new, and nothing is said.
+            w.desk().v.smart.hurry(SAVED);
+            looked(&mut w).await;
+            w.save(&shot("rests"));
+            assert!(!says(&w, "up to date"), "{tag}");
+            // One song leaves the kitchen, and one is taken out by hand.
+            let only = |w: &mut Walk, from: &str, not: &str| {
+                let there = uris(w, not);
+                uris(w, from).into_iter().filter(|u| !there.contains(u)).collect::<Vec<_>>()
+            };
+            let mine = only(&mut w, "spotify:playlist:m_kitchen", "spotify:playlist:m_road");
+            let hand = road[1].clone();
+            for (uri, song) in [("spotify:playlist:m_kitchen", &mine[0]), (SAVED, &hand)] {
+                match w.desk().pages.get_mut(&Route::item(uri)).map(Arc::make_mut) {
+                    Some(Page::List(l)) => {
+                        let at = l.tracks.iter().position(|t| t.uri == *song).expect("the song");
+                        l.tracks.remove(at);
+                        l.uids.remove(at);
+                    }
+                    _ => panic!(),
+                }
+            }
+            w.desk().v.smart.hurry(SAVED);
+            looked(&mut w).await;
+            w.save(&shot("updated"));
+            assert!(says(&w, "“Road and kitchen”: 1 song went"), "{tag}: {:?}", w.host.ctx.toast_texts().collect::<Vec<_>>());
+            let now = uris(&mut w, SAVED);
+            assert!(!now.contains(&mine[0]) && !now.contains(&hand) && now.len() == both.len() - 2, "{tag}");
+            // It can be taken back, and then the song belongs to the listener.
+            w.press(undo_of(&w, "1 song went"));
+            w.frames(60);
+            assert!(uris(&mut w, SAVED).contains(&mine[0]), "{tag}");
+            w.desk().v.smart.hurry(SAVED);
+            looked(&mut w).await;
+            assert!(uris(&mut w, SAVED).contains(&mine[0]), "{tag}: it stays");
+
+            // One that asks waits for a yes.
+            if small {
+                w.scroll_to("Update now", 300.).await
+            }
+            w.press(smart_line(&w));
+            w.frames(40);
+            w.save(&shot("edit"));
+            for _ in 0..12 {
+                w.at(vec2(size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+                w.events(&[E::Scroll(vec2(0., -120.))]);
+                w.frames(8)
+            }
+            w.click("Ask before it changes");
+            w.frames(20);
+            w.save(&shot("asks"));
+            w.click("Save");
+            looked(&mut w).await;
+            assert!(w.desk().extra.smart[0].asks, "{tag}");
+            match w.desk().pages.get_mut(&list("m_kitchen")).map(Arc::make_mut) {
+                Some(Page::List(l)) => {
+                    let at: Vec<usize> = (0..l.tracks.len()).filter(|i| mine[1..4].contains(&l.tracks[*i].uri)).collect();
+                    at.into_iter().rev().for_each(|i| (l.tracks.remove(i), l.uids.remove(i)).1.clear())
+                }
+                _ => panic!(),
+            }
+            w.desk().v.smart.hurry(SAVED);
+            looked(&mut w).await;
+            w.save(&shot("held"));
+            assert_eq!(w.desk().v.smart.held(SAVED), Some("3 songs go"), "{tag}");
+            assert_eq!(uris(&mut w, SAVED).len(), both.len() - 1, "{tag}: nothing was done");
+            let show = w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Show: ")).expect("a way to it").rect.center();
+            w.press(show);
+            found(&mut w).await;
+            w.frames(40);
+            w.save(&shot("changes"));
+            assert!(says_there(&w, "3 songs go"), "{tag}: {:?}", w.app.0.v.sheet.as_ref().map(|s| s.about()));
+            // The page behind the window has one too.
+            let button = w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Update now").expect("a button").rect.center();
+            w.press(button);
+            looked(&mut w).await;
+            assert_eq!(uris(&mut w, SAVED).len(), both.len() - 4, "{tag}");
+            assert_eq!(w.desk().v.smart.held(SAVED), None, "{tag}");
+
+            // It becomes one like all others, and that can be taken back too.
+            if small {
+                w.scroll_to("Update now", 300.).await
+            }
+            w.press(smart_line(&w));
+            w.frames(40);
+            for _ in 0..12 {
+                w.at(vec2(size.0 as f32 * 0.5, size.1 as f32 * 0.5));
+                w.events(&[E::Scroll(vec2(0., -120.))]);
+                w.frames(8)
+            }
+            w.click("Keep it up to date");
+            w.frames(20);
+            w.save(&shot("ends"));
+            w.click("Save");
+            for n in 1..=40 {
+                w.frames(1);
+                if [14, 20, 40].contains(&n) {
+                    w.save(&shot(&format!("ended-{n:02}")))
+                }
+            }
+            assert!(w.desk().extra.smart.is_empty(), "{tag}");
+            w.press(undo_of(&w, "no longer fills"));
+            w.frames(30);
+            assert_eq!(w.desk().extra.smart.len(), 1, "{tag}");
+            if small {
+                continue;
+            }
+
+            // There are other ways to one: the menu of a list, and the filters of it.
+            w.frames(60);
+            w.right_press(w.top("Kitchen radio"));
+            w.frames(40);
+            w.click("Playlist tools");
+            w.frames(40);
+            w.save(&shot("tools"));
+            w.click("Smart playlist from this");
+            found(&mut w).await;
+            assert!(says_there(&w, "30 songs"), "{tag}: {:?}", w.app.0.v.sheet.as_ref().map(|s| s.about()));
+            // The other places that songs can come from.
+            w.click("Songs from: Kitchen radio");
+            w.frames(30);
+            w.click("Kitchen radio");
+            w.click("New releases of artists you follow");
+            found(&mut w).await;
+            w.save(&shot("new"));
+            let new = w.app.0.v.sheet.as_ref().map(|s| s.about()).unwrap_or_default();
+            assert!(new.split(' ').next().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > 5), "{tag}: {new}");
+            w.tap(Key::Escape);
+            w.frames(40);
+            w.go(Route::item(LIKED)).await;
+            open_filters(&mut w);
+            part(&mut w, "Release year").await;
+            w.click("1990–1999");
+            w.wait().await;
+            let some = left(&mut w).len();
+            w.click("Make a playlist");
+            found(&mut w).await;
+            w.save(&shot("of-filters"));
+            assert!(says_there(&w, &format!("{some} songs")), "{tag}: {some}");
+            assert!(w.node("Release year: 1990–1999").is_some(), "{tag}");
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+fn says_there(w: &Walk, words: &str) -> bool {
+    w.app.0.v.sheet.as_ref().is_some_and(|s| s.about().ends_with(words))
+}
+/// The line that says that the playlist fills itself.
+fn smart_line(w: &Walk) -> Vec2 {
+    let a = w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Smart playlist, ")).expect("the line").rect;
+    vec2(a.left() + 40., a.center().y)
+}
+/// The way back out of what a message with these words tells of.
+fn undo_of(w: &Walk, words: &str) -> Vec2 {
+    w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Undo: ") && n.label.contains(words)).unwrap_or_else(|| panic!("no way back: {words}")).rect.center()
+}
+/// Waits until the window knows its songs.
+async fn found(w: &mut Walk) {
+    for _ in 0..200 {
+        w.wait().await;
+        if !w.app.0.v.sheet.as_ref().is_some_and(|s| s.about().ends_with("Looking for the songs…")) {
+            break;
+        }
+    }
+}

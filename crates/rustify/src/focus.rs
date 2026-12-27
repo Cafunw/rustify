@@ -58,10 +58,16 @@ pub struct State {
     back: Option<(u64, Vec<Saved>)>,
     none: Arc<Rules>,
 }
+/// A part of a window that opens for what there is to choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Rule(Kind),
+    Other(&'static str),
+}
 /// How far a window is where rules are chosen.
 #[derive(Default)]
 pub struct Sections {
-    open: Option<Kind>,
+    open: Option<Part>,
     /// When it was opened or got more to say, and how tall it is.
     since: f64,
     tall: f32,
@@ -116,6 +122,29 @@ fn sign(r: &Rule) -> Id {
 }
 
 impl Sections {
+    pub fn at(open: Option<Part>) -> Self {
+        Self { open, ..Default::default() }
+    }
+    /// One of the parts, of which only one is open at a time. `body` also gets what is typed there.
+    pub fn part(&mut self, ui: &mut Ui, part: Part, name: &str, value: &str, body: impl FnOnce(&mut Ui, &mut String)) {
+        let here = self.open == Some(part);
+        let top = ui.next_pos().y;
+        let typed = &mut self.typed;
+        let (pressed, bottom) = fold(ui, ("part", part), name, value, here, |ui| body(ui, typed));
+        if pressed {
+            (self.open, self.since) = ((!here).then_some(part), ui.ctx.time);
+            self.typed.clear();
+            self.tall = 0.
+        } else if here {
+            if bottom - top > std::mem::replace(&mut self.tall, bottom - top) + 1. {
+                self.since = ui.ctx.time
+            }
+            // It is seen as a whole.
+            if ui.ctx.time - self.since < 0.4 {
+                self.below = (bottom - ui.clip.bottom() + 14.).min(top - ui.clip.top() - 6.)
+            }
+        }
+    }
     /// Scrolls the area `id` to the part that was just opened.
     pub fn show(&mut self, ui: &mut Ui, id: &'static str) {
         let below = std::mem::take(&mut self.below);
@@ -249,8 +278,14 @@ impl Desk {
     /// Takes in which songs a list has that is not the listener's own.
     fn know_list(&mut self, uri: &str) {
         let key = Route::item(uri);
-        let Some(page) = self.pages.get(&key).cloned() else { return self.ensure(&key) };
-        let at = Arc::as_ptr(&page) as *const u8 as usize;
+        match self.pages.get(&key).cloned() {
+            Some(page) => self.take_list(uri, &page),
+            None if self.v.focus.lists.contains_key(uri) => (),
+            None => self.ensure(&key),
+        }
+    }
+    pub fn take_list(&mut self, uri: &str, page: &Arc<Page>) {
+        let at = Arc::as_ptr(page) as *const u8 as usize;
         if self.v.focus.lists.get(uri).is_some_and(|l| l.0 == at) {
             return;
         }
@@ -442,7 +477,7 @@ impl Desk {
             }
         }
         self.v.focus.counts = true;
-        let parts = Sections { open: self.v.focus.here(&list).all.last().map(|r| r.test.kind()), ..Default::default() };
+        let parts = Sections::at(self.v.focus.here(&list).all.last().map(|r| Part::Rule(r.test.kind())));
         self.open_sheet(ctx, What::Focus(Open { list, about: String::new(), parts, name: String::new(), typing: false, tall: 600. }))
     }
     /// Draws the window. Returns whether that is all.
@@ -513,14 +548,8 @@ impl Desk {
             }
         }
         if pill(ui, "filter-list", sub(a, a.width() - widths[2], y, widths[2], 38.), labels[2], Some(Icon::Plus), true) {
-            let order = self.playlist_order(l);
-            let songs: Vec<Track> = order.into_iter().filter(|i| fits.has(*i)).map(|i| l.tracks[i].clone()).collect();
-            if songs.is_empty() {
-                ui.ctx.toast(Some(Icon::Info), tr("No song fits these filters"))
-            } else {
-                self.new_list_of(ui.ctx, songs.into(), ellipsize(&rules.label(), 60));
-                done = true
-            }
+            self.new_smart(ui.ctx, vec![smart::Source::of(&o.list, &l.title)], (*rules).clone(), ellipsize(&rules.label(), 60));
+            done = true
         }
         (ui.enabled, ui.opacity) = (enabled, old);
         done
@@ -585,8 +614,7 @@ impl Desk {
     /// these are for.
     pub fn sections(&mut self, ui: &mut Ui, rules: &mut Rules, o: &mut Sections, tracks: &[Track], own: &str) {
         for kind in Kind::ALL {
-            let here = o.open == Some(kind);
-            if here {
+            if o.open == Some(Part::Rule(kind)) {
                 // What it is chosen from may not be there yet.
                 let asks = Rules { all: vec![Rule { test: asked(kind), not: false }], ..Default::default() };
                 if kind != Kind::Lists {
@@ -594,27 +622,12 @@ impl Desk {
                 }
             }
             let told = rules.told(kind);
-            let top = ui.next_pos().y;
-            let mut typed = std::mem::take(&mut o.typed);
-            let (pressed, bottom) = fold(ui, ("rule", kind), kind.label(), &told, here, |ui| self.section(ui, kind, rules, &mut typed, tracks, own));
-            o.typed = typed;
-            if pressed {
-                (o.open, o.since) = ((!here).then_some(kind), ui.ctx.time);
-                o.typed.clear();
-                o.tall = 0.
-            } else if here {
-                if bottom - top > std::mem::replace(&mut o.tall, bottom - top) + 1. {
-                    o.since = ui.ctx.time
-                }
-                // It is seen as a whole.
-                if ui.ctx.time - o.since < 0.4 {
-                    o.below = (bottom - ui.clip.bottom() + 14.).min(top - ui.clip.top() - 6.)
-                }
-            }
+            o.part(ui, Part::Rule(kind), kind.label(), &told, |ui, typed| self.section(ui, kind, rules, typed, tracks, own))
         }
     }
     fn section(&mut self, ui: &mut Ui, kind: Kind, rules: &mut Rules, typed: &mut String, tracks: &[Track], own: &str) {
-        let place = (tracks.as_ptr() as usize, tracks.len());
+        let ends = [tracks.first(), tracks.last()].map(|t| t.map_or(0, |t| mark(&t.uri)));
+        let place = (tracks.as_ptr() as usize, tracks.len(), ends);
         match kind {
             Kind::Years | Kind::Tempo => {
                 let years = kind == Kind::Years;

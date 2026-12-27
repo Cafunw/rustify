@@ -359,6 +359,8 @@ enum Do {
     LoadList,
     /// What can be put right in it.
     Clean(String, String),
+    /// Something about playlists that fill themselves.
+    Smart(smart::Wish),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -756,6 +758,15 @@ impl Desk {
         if own {
             list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
         }
+        if own {
+            let there = self.smart_of(uri).is_some();
+            let label = if there { tr("Edit smart playlist") } else { tr("Make it a smart playlist") };
+            list.push(Entry::new(Icon::Layers, label, Do::Smart(smart::Wish::Edit(uri.to_owned(), name.to_owned()))));
+            if there {
+                list.push(Entry::new(Icon::Repeat, tr("Update now"), Do::Smart(smart::Wish::Now(uri.to_owned()))))
+            }
+        }
+        list.push(Entry::new(Icon::Layers, tr("Smart playlist from this"), Do::Smart(smart::Wish::Of(uri.to_owned(), name.to_owned()))));
         list.push(Entry::new(Icon::Download, tr("Save as a file"), Do::SaveList(uri.to_owned(), name.to_owned())));
         list
     }
@@ -779,6 +790,7 @@ impl Desk {
                         }),
                     ))
                 }
+                list.push(Entry::new(Icon::Layers, tr("Smart playlist"), Do::Smart(smart::Wish::New)));
                 list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider())
             }
             Short(t, by) => {
@@ -2310,6 +2322,7 @@ impl Desk {
                 Do::Paste(u) => self.ask_paste(ctx, u),
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
+                Do::Smart(wish) => self.wish_smart(ctx, wish),
                 Do::Stars(t) => self.open_stars(ctx, vec![*t]),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
                 Do::LoadList => self.ask_list_file(ctx),

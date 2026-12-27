@@ -16,6 +16,7 @@ pub enum What {
     Clean(clean::Clean),
     Stars(stars::Open),
     Focus(focus::Open),
+    Smart(Box<smart::Open>),
 }
 impl What {
     /// What stands above it: a title, what it is about, and how tall the window is.
@@ -25,7 +26,14 @@ impl What {
             What::Clean(c) => c.head(),
             What::Stars(o) => o.head(),
             What::Focus(o) => o.head(deep),
+            What::Smart(o) => o.head(deep),
         }
+    }
+}
+#[cfg(test)]
+impl Sheet {
+    pub fn about(&self) -> String {
+        self.what.head(self.deep).1
     }
 }
 /// How a step further in comes and goes.
@@ -177,6 +185,7 @@ impl Desk {
                 false
             }
             What::Focus(o) => self.focus_sheet(ui, o, &mut s.deep, inner),
+            What::Smart(o) => self.smart_sheet(ui, o, &mut s.deep, inner),
         }
     }
 }

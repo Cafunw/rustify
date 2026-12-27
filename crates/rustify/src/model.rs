@@ -880,6 +880,9 @@ pub struct Extras {
     /// Filters that were kept.
     #[serde(default, deserialize_with = "rules::known")]
     pub filters: Vec<focus::Saved>,
+    /// Playlists that fill themselves.
+    #[serde(default, deserialize_with = "rules::known")]
+    pub smart: Vec<smart::Smart>,
     /// What moves with the music.
     pub beat: beat::Beat,
     #[serde(default)]
@@ -1200,6 +1203,7 @@ pub struct View {
     pub facts: columns::Facts,
     pub stars: stars::Stars,
     pub focus: focus::State,
+    pub smart: smart::State,
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,

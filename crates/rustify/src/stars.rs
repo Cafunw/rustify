@@ -142,6 +142,10 @@ impl Stars {
     pub fn is_empty(&self) -> bool {
         self.songs.is_empty()
     }
+    /// Whether the file was read.
+    pub fn ready(&self) -> bool {
+        self.file.is_none() || self.asks.is_some() && self.coming.is_none()
+    }
     /// Reads the file once.
     pub fn look(&mut self) {
         if let (Some(file), None) = (&self.file, &self.asks) {

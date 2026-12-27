@@ -534,6 +534,7 @@ impl Desk {
             return self.artist_apple(ui, a, &h);
         }
         self.head(ui, &h, order.as_deref());
+        self.smart_line(ui, p);
         self.place_line(ui, p);
         ui.space(if css::apple() { 20. } else { 12. });
         // A playlist has its description in the head there.

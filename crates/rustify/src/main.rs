@@ -46,6 +46,7 @@ mod mixer;
 mod mix_ui;
 mod model;
 mod sheet;
+mod smart;
 mod signal;
 mod sing;
 mod stage;
@@ -630,6 +631,9 @@ impl App for Rustify {
         let away = !self.on_screen();
         if let Some(d) = self.desk.as_mut().filter(|d| d.v.behind) {
             d.finish_behind(ctx, away)
+        }
+        if let Some(d) = self.desk.as_mut().filter(|_| away) {
+            d.smart_tick(ctx)
         }
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {

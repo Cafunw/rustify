@@ -1995,6 +1995,7 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(smart::SHOW) => self.show_smart(ctx),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2020,6 +2021,7 @@ impl Desk {
         self.add_when_known(ctx);
         self.pasted(ctx);
         self.keep_lists(ctx);
+        self.smart_tick(ctx);
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
         } else {
