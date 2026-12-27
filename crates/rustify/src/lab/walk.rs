@@ -32,8 +32,9 @@ const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
 const WIDE: (u32, u32) = (1904, 1026);
 
-/// The app, its glow, and the most zoom its window has room for.
-struct Demo(Desk, ImageId, f32);
+/// The app, its glow, and the most zoom its window has room for. It is boxed, as a test with several windows would
+/// have all of them on its stack.
+struct Demo(Box<Desk>, ImageId, f32);
 impl App for Demo {
     fn zoom(&self) -> f32 {
         zoom(self.0.extra.zoom).min(self.2)
@@ -87,7 +88,7 @@ impl Walk {
         load_fonts(&mut host.ctx);
         fonts(&mut host.ctx, Skin::Glass);
         host.ctx.set_accessibility(true);
-        let mut desk = Desk::new(AuthSession::from_default().await.expect("fixture session"));
+        let mut desk = Box::new(Desk::new(AuthSession::from_default().await.expect("fixture session")));
         desk.v.restore = None;
         desk.news = None;
         desk.player.set_volume(0.);
@@ -7104,7 +7105,7 @@ async fn play_on_sides(w: &mut Walk, album: &str, sides: u16) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn player_bar_columns() {
-    struct Bar(Desk, ImageId, f32);
+    struct Bar(Box<Desk>, ImageId, f32);
     impl App for Bar {
         fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
             background(ctx, self.1, 0x8056fa);
