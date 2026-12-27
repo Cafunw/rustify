@@ -3269,9 +3269,25 @@ async fn apple_words_while_opening() {
     w.desk().extra.zoom = 1;
     w.play("water", 1, 0, true).await;
     let uri = w.desk().audio.now_playing.as_ref().unwrap().uri.clone();
-    w.desk().pages.insert(Route::Lyrics(uri), Arc::new(sung_page()));
+    // Every line is sung until the next one, half a minute and more. The song goes by the clock, however long the
+    // computer draws, and the line that comes next would move them all.
+    let Page::Lyrics(mut page) = sung_page() else { panic!("lyrics") };
+    let mut until = None;
+    for (n, line) in page.lines.iter_mut().enumerate().rev() {
+        let later = 30_000 * n as u64;
+        line.start_ms += later;
+        for s in &mut line.syllables {
+            s.start_ms += later;
+            s.end_ms = s.end_ms.map(|ms| ms + later)
+        }
+        if let Some(s) = line.syllables.last_mut() {
+            s.end_ms = until
+        }
+        until = Some(line.start_ms)
+    }
+    w.desk().pages.insert(Route::Lyrics(uri), Arc::new(Page::Lyrics(page)));
     // Each is opened again when the song is at another line than before.
-    for (big, ms, words) in [(false, 6_350, "Every lamp"), (false, 21_050, "꽃피는"), (true, 6_350, "Every lamp"), (true, 21_050, "꽃피는")] {
+    for (big, ms, words) in [(false, 6_350, "Every lamp"), (false, 111_050, "꽃피는"), (true, 6_350, "Every lamp"), (true, 111_050, "꽃피는")] {
         w.desk().player.seek_ms(ms);
         w.desk().player.send(PlayerCommand::SetPaused(false));
         tokio::time::sleep(Duration::from_millis(80)).await;
@@ -9140,14 +9156,18 @@ async fn covers_land_without_a_jolt() {
             let p = w.host.ctx.access_nodes().iter().find(|n| n.label == name && n.rect.left() > 330.).expect("a card").rect.center();
             w.press(p);
             w.at(Vec2::ZERO);
-            let (mut old, mut landed): (Vec<u8>, _) = (Vec::new(), 0);
+            let (mut old, mut landed, mut aims): (Vec<u8>, _, _) = (Vec::new(), 0, Vec::new());
             for n in 0..90 {
                 w.frames(1);
                 tokio::time::sleep(Duration::from_millis(12)).await;
                 let v = &w.desk_ref().v;
                 let Some(hero) = v.hero_current.as_ref().map(|h| h.1) else { continue };
                 if let Some(to) = v.cover_morph.as_ref().map(|m| m.to) {
-                    assert!((hero.min - to.min).length() < 0.01 && (hero.size() - to.size()).length() < 0.01, "{skin:?} {ppp} {name}: {hero:?} {to:?}");
+                    // A page that came early is itself still on its way there, from the side.
+                    let by = hero.min.x - to.min.x;
+                    let was = aims.last().map_or(19., |a: &(Rect, f32)| a.1);
+                    assert!(by > -0.01 && by < was + 0.01 && (hero.min.y - to.min.y).abs() < 0.01, "{skin:?} {ppp} {name}, frame {n}: {hero:?} {to:?}");
+                    aims.push((to, by))
                 }
                 let now = w.host.pixels();
                 // Within the circle of an artist too.
@@ -9162,7 +9182,13 @@ async fn covers_land_without_a_jolt() {
                     assert!(most.unwrap_or(0) < 40, "{skin:?} {ppp} {name}, frame {n}: a jump of {most:?}")
                 }
             }
-            assert!(landed > 40 && w.desk().v.cover_morph.is_none(), "{skin:?} {ppp} {name}: {landed}")
+            assert!(landed > 40 && w.desk().v.cover_morph.is_none(), "{skin:?} {ppp} {name}: {landed}");
+            // It flew to where the page has it at rest, from the first frame of the page to the last of the flight.
+            let rest = w.desk().v.hero_current.as_ref().unwrap().1;
+            assert!(!aims.is_empty(), "{skin:?} {ppp} {name}: the page was there after the flight");
+            for (to, _) in aims {
+                assert!((rest.min - to.min).length() < 0.01 && (rest.size() - to.size()).length() < 0.01, "{skin:?} {ppp} {name}: {rest:?} {to:?}")
+            }
         }
     }
 }
