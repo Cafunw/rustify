@@ -949,9 +949,10 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut show, mut signal, mut away) = (false, false, false, false, false, false);
+        let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual) = (false, false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
+        let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
@@ -1030,6 +1031,9 @@ impl Desk {
                 self.full_screen();
                 close = true
             }
+            if !self.v.apart && ui.add(MenuItem::new(tr("Visualizer")).icon(Icon::Sparkles).shortcut(&shapes)).clicked() {
+                (close, visual) = (true, true)
+            }
             let out = self.v.beside.aside.on;
             if self.can_stand_aside() && ui.add(MenuItem::new(tr("Player in its own window")).icon(Icon::Window).shortcut(&own).checked(out)).clicked() {
                 self.show_aside(!out);
@@ -1038,6 +1042,9 @@ impl Desk {
         });
         if close {
             ctx.set_popup(id, false)
+        }
+        if visual {
+            self.open_visual(ctx)
         }
         if show {
             self.show_playing(ctx)

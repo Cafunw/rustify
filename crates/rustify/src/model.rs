@@ -13,6 +13,8 @@ pub enum Route {
     Recents(u64),
     /// What was listened to on this computer.
     Stats,
+    /// From one song to another.
+    Journey,
     Files,
     Themes,
     /// One theme, by the name of its file. Without a name it is the usual colors.
@@ -48,7 +50,7 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats)
+        matches!(self, Self::Settings | Self::Themes | Self::Theme(_) | Self::Stats | Self::Journey)
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -882,6 +884,8 @@ pub struct Extras {
     pub no_past: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
+    /// The picture that fills the window.
+    pub visual: visual::Choice,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -1218,6 +1222,8 @@ pub struct View {
     pub here: places::Here,
     pub jump: jump::Jump,
     pub feel: beat::Feel,
+    pub visual: visual::Visual,
+    pub journey: journey::Journey,
     pub fresh: fresh::Record,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,

@@ -526,7 +526,7 @@ fn build(r: &Route) -> Option<Page> {
             recent_artists: ARTISTS.iter().take(6).map(artist_card).collect(),
             ..Default::default()
         })),
-        Route::Files | Route::Themes | Route::Theme(_) | Route::Stats => None,
+        Route::Files | Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey => None,
     }
 }
 /// A few lines of the list of AutoEq, and filters as its files have them.

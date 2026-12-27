@@ -12,6 +12,8 @@
 //! a small meter moves redraws the meter. Set `RUST_GLASS_FULL_REDRAW=1` to
 //! draw every frame in full.
 
+mod canvas;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -1065,6 +1067,7 @@ pub struct Renderer {
     atlas_turn: u64,
     images: HashMap<u32, (wgpu::Texture, wgpu::BindGroup)>,
     next_image: u32,
+    canvases: canvas::Canvases,
     targets: Option<Targets>,
     /// Since when there are backdrops without glass.
     spare_since: Option<std::time::Instant>,
@@ -1076,7 +1079,7 @@ pub struct Renderer {
     grid: Grid,
     damage: Damage,
     bed: Bed,
-    /// Goes up with every picture of a video, which keeps its number.
+    /// Goes up with every picture of a video or a canvas, which keep their number.
     video_turn: u64,
     full_redraw: bool,
     /// Draws the inside of large blurred glass at half resolution.
@@ -1434,6 +1437,7 @@ impl Renderer {
             atlas_turn: like.map_or(0, |r| r.atlas_turn),
             images: HashMap::new(),
             next_image: 0,
+            canvases: Default::default(),
             targets: None,
             spare_since: None,
             probes,
@@ -1503,6 +1507,9 @@ impl Renderer {
     }
 
     pub(crate) fn upload_image(&mut self, u: crate::context::ImageUpload) {
+        if let Some((shader, data)) = u.shader {
+            return self.paint_canvas(u.id.0, (u.w, u.h), shader, &data);
+        }
         let Some(data) = u.nv12 else {
             // A renderer that takes the place of another goes on with its numbers.
             self.next_image = u.id.0;
@@ -1579,6 +1586,7 @@ impl Renderer {
     pub fn remove_image(&mut self, id: ImageId) {
         if id.0 != 0 {
             self.images.remove(&id.0);
+            self.canvases.forget(id.0);
         }
     }
 
@@ -1720,9 +1728,10 @@ impl Renderer {
             Item::Glass(_) => None,
         });
         let hashes = shapes.flat_map(|(shapes, image)| {
-            // As in `Damage::find`, and a video shows something else under the same number.
+            // As in `Damage::find`, and a video or a canvas shows something else under the same number.
+            let lives = |t: &wgpu::Texture| t.format() == wgpu::TextureFormat::R8Unorm || t.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT);
             let seen = match images.get(&image.0) {
-                Some((t, _)) if t.format() == wgpu::TextureFormat::R8Unorm => (image.0 as u64) << 32 ^ turn,
+                Some((t, _)) if lives(t) => (image.0 as u64) << 32 ^ turn,
                 Some(_) => image.0 as u64,
                 None => ANY_IMAGE.0 as u64,
             };

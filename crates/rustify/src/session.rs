@@ -645,7 +645,7 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
-        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats) {
+        if matches!(r, Route::Themes | Route::Theme(_) | Route::Stats | Route::Journey) {
             return;
         }
         if r == Route::Settings {
@@ -716,6 +716,7 @@ impl Desk {
         let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
         self.v.menu = None;
         self.v.cover_view = None;
+        self.v.visual.open = false;
         self.v.selecting = false;
         self.v.selected_tracks.clear();
         self.v.selection_uri.clear();
@@ -2433,6 +2434,7 @@ impl Desk {
                 Event::BackupTo(folder) => self.save_backup(folder),
                 Event::Backup(news) => self.backup_news(ctx, news),
                 Event::Care(news) => self.care_news(ctx, news),
+                Event::Journey(news) => self.journey_news(ctx, news),
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }

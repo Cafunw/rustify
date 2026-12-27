@@ -17,6 +17,7 @@ pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod room;
+mod scope;
 mod space;
 mod spectrum;
 mod speech;
@@ -27,6 +28,7 @@ mod wasapi;
 pub use bands::{Bands, BANDS};
 pub use compare::Listen;
 pub use correct::{Correction, Filter, Shape, Unusable};
+pub use scope::{Scope, Tones, TONES};
 pub use space::Crossfeed;
 pub use spectrum::Spectrum;
 
