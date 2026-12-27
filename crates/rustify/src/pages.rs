@@ -503,7 +503,7 @@ impl Desk {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);
             sort_setting = Some(sort);
-            order = Some(playlist_sort_order(&l.tracks, sort));
+            order = Some(self.song_order(&l.tracks, sort));
             if liked_list {
                 self.want_moods(&l.tracks);
                 // Play and Shuffle take those that are shown.
@@ -514,6 +514,9 @@ impl Desk {
             order = self.album_order(a)
         }
         let Some(mut h) = Head::of(p) else { return };
+        if let Page::Track(t) = p {
+            h.facts.extend(self.own_plays_line(t))
+        }
         if let (Page::List(l), true) = (p, css::apple()) {
             // Spotify writes the account there, which has a name of its own.
             let name = match self.pages.get(&Route::Profile).map(AsRef::as_ref) {
@@ -585,10 +588,10 @@ impl Desk {
                     // The button next to the search field has the orders there.
                     self.playlist_sort_for(&l.uri, liked_list)
                 } else {
-                    self.playlist_sort_control(ui, &l.uri, liked_list)
+                    self.playlist_sort_control(ui, &l.uri, liked_list, &l.tracks)
                 };
                 if Some(picked) != sort_setting {
-                    order = Some(playlist_sort_order(&l.tracks, picked));
+                    order = Some(self.song_order(&l.tracks, picked));
                     if liked_list {
                         order = order.map(|o| self.in_mood(&l.tracks, o))
                     }
@@ -607,7 +610,7 @@ impl Desk {
                 if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
                     self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
                     if out < 1. {
-                        let old = playlist_sort_order(&l.tracks, sort);
+                        let old = self.song_order(&l.tracks, sort);
                         order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
                     }
                 }
@@ -647,11 +650,11 @@ impl Desk {
         }
         Some((old, out, inn))
     }
-    fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool) -> PlaylistSortSetting {
+    fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool, tracks: &[Track]) -> PlaylistSortSetting {
         let current = self.playlist_sort_for(uri, liked);
-        let mut choices = if liked { LIKED_SORTS.to_vec() } else { PLAYLIST_SORTS.to_vec() };
+        let mut choices = self.song_sorts(liked, tracks);
         if !choices.contains(&current.key) {
-            // Chosen in the Apple Music version, which has more of them.
+            // Of songs that are not in the list any more.
             choices.push(current.key)
         }
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();

@@ -1,6 +1,7 @@
 use super::*;
 use actions::{PlaylistPosition as Position, RootlistPosition as Root};
 use changes::Change;
+use columns::Column;
 use rust_glass::{geometry::smoothstep, widgets::popup::{place, Bubble}};
 
 pub struct MenuExit {
@@ -50,8 +51,9 @@ pub enum Menu {
     },
     /// What the page shows, and in which order.
     Sorting(Sorted),
-    /// Which columns a list of songs has, or an album. `last` tells whether there is anything for the last one.
-    Columns { album: bool, last: bool },
+    /// Which columns a list of songs has, or an album. `of` are those there is something for, and whether each is
+    /// there by itself.
+    Columns { album: bool, of: Vec<(Column, bool)> },
     /// The rare controls of the player.
     Controls,
     /// How fast a podcast is played.
@@ -367,8 +369,10 @@ enum Do {
     /// The name at Spotify, and the one to show.
     Person(String, String, PersonChange),
     Order(Sorted, OrderPick),
-    /// Shows or hides a column of songs, see [`Extras::song_hidden`].
-    Column(bool, usize),
+    /// Shows or hides a column of songs, on albums or elsewhere, which is there by itself or not.
+    Column(bool, Column, bool),
+    /// Shows the columns again that are there by themselves.
+    UsualColumns(bool),
     /// Show only the songs that are liked, or all of them again.
     Loved(bool),
     SongOptions,
@@ -558,8 +562,10 @@ impl Desk {
             Sorted::Songs { uri, liked, plays } => {
                 use PlaylistSort::*;
                 let now = self.playlist_sort_for(uri, *liked).key;
-                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Duration, Title] {
-                    if key == Custom && *liked || key == Plays && !*plays {
+                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Mine, Duration, Title, Released, Tempo, PlaylistSort::Key] {
+                    // All songs of a record came out on one day.
+                    let record = uri.starts_with("spotify:album:");
+                    if key == Custom && *liked || key == Plays && !*plays || record && key == Released {
                         continue;
                     }
                     let label = if key == Duration { tr("Time") } else { playlist_sort_label(key, *liked) };
@@ -1288,11 +1294,16 @@ impl Desk {
                     list.push(if n == 0 && !list.is_empty() { show.divider() } else { show })
                 }
             }
-            Columns { album, last } => {
-                let names = if *album { ["Artist", "Plays"] } else { ["Album", "Date added"] };
+            Columns { album, of } => {
+                let choice = &self.extra.columns[*album as usize];
                 list.push(Entry::heading(tr("Columns")));
-                for (n, name) in names.into_iter().enumerate().take(1 + *last as usize) {
-                    list.push(Entry::mark(tr(name), !self.extra.song_hidden[*album as usize][n], Do::Column(*album, n)))
+                // As in the menu of orders, what everybody knows comes first.
+                let (rare, usual): (Vec<_>, Vec<_>) = of.iter().copied().partition(|c| matches!(c.0, Column::Tempo | Column::Key));
+                for (c, usual) in usual.into_iter().chain(rare) {
+                    list.push(Entry::mark(c.label(), choice.wants(c, usual), Do::Column(*album, c, usual)))
+                }
+                if !choice.untouched() {
+                    list.push(Entry::mark(tr("Reset"), false, Do::UsualColumns(*album)).divider())
                 }
             }
             Pace => {
@@ -2136,9 +2147,13 @@ impl Desk {
                     self.new_list_of(ctx, tracks)
                 }
             }
-        } else if let Some(Do::Column(album, n)) = selected {
+        } else if let Some(Do::Column(..) | Do::UsualColumns(_)) = selected {
             // It stays open, so that one can see what the list looks like and go on.
-            self.extra.song_hidden[album as usize][n] ^= true;
+            match selected {
+                Some(Do::Column(album, c, usual)) => self.extra.columns[album as usize].toggle(c, usual),
+                Some(Do::UsualColumns(album)) => self.extra.columns[album as usize] = Default::default(),
+                _ => (),
+            }
             self.save();
             self.v.menu = Some(m);
             ctx.request_repaint()
@@ -2158,7 +2173,7 @@ impl Desk {
                 Do::Pin(u, on) => self.change(ctx, Change::Pin(u, on)),
                 Do::Next(menu) => self.popup_from(ctx, menu, self.v.menu_anchor),
                 Do::Order(what, pick) => self.set_order(&what, pick),
-                Do::Column(..) => (),
+                Do::Column(..) | Do::UsualColumns(_) => (),
                 Do::Loved(on) => {
                     self.v.apple.loved = on;
                     if on {

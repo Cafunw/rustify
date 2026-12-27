@@ -4,6 +4,7 @@
 //! look at [`css::apple`] where they differ.
 use super::*;
 use changes::Change;
+use columns::Column;
 use library::{Rows, PLATE_ART, PLATE_TEXT};
 use menus::Menu;
 use pages::{is_liked, Head};
@@ -3297,14 +3298,19 @@ impl Desk {
             (_, _, true) => Columns::Dated,
             _ => Columns::List,
         };
+        let room = self.v.apple.room;
+        let ends_w = room.ends(w);
+        // What the listener wants behind them. Without room the last of the usual ones goes first, then the other one.
+        let (more, taken) = if named { self.more_columns(ui, &list, ends_w, 145. + lead, |e| room.between(e)) } else { (Vec::new(), [0.; 2]) };
         // The heart is in front of the time.
-        let free = time - 90. - lead;
+        let free = time - 90. - lead - more.iter().map(|c| c.w * c.shown).sum::<f32>();
         // How much is there of the second and of the third column, which come and go while the sheet moves.
         // The last one goes first.
-        let room = self.v.apple.room;
-        let has = |least: f32| if named { room.at(w, |w| (w - 145. - lead >= least) as u8 as f32) } else { 0. };
+        let has = |least: f32| if named { room.between([0, 1].map(|e| (ends_w[e] - 145. - lead - taken[e] >= least) as u8 as f32)) } else { 0. };
         // And how much of them the listener wants, which a right click on their names asks for.
-        let hidden = self.extra.song_hidden[record as usize];
+        let choice = &self.extra.columns[record as usize];
+        let names = if record { [Column::Artist, Column::Plays] } else { [Column::Album, Column::Added] };
+        let hidden = names.map(|c| !choice.wants(c, true));
         let wanted = [0, 1].map(|n| ui.ctx.animate_bool(Id::new(("song-column", record, n)), !hidden[n], SHEET).clamp(0., 1.));
         // The third one needs what its longest words take, with the gaps on both sides.
         let words = match kind {
@@ -3356,17 +3362,13 @@ impl Desk {
         if named {
             let a = row(ui, 28.);
             // Anywhere in this line, also next to the names.
-            let columns = Menu::Columns { album: record, last };
-            self.v.right_targets.push((a, columns.clone()));
-            if ui.ctx.input.secondary_clicked && self.over(ui, a) {
-                self.popup(ui.ctx, columns)
-            }
+            let columns = Menu::Columns { album: record, of: self.table_offers(&list).into_iter().filter(|c| last || c.0 != names[1]).collect() };
+            self.columns_button(ui, a, vec2(a.left() + w - 31., a.top() + 12.), &columns);
             let old = ui.opacity;
             use PlaylistSort as By;
             let names = if record { [("Song", By::Title), ("Artist", By::Artist), ("Plays", By::Plays)] } else { [("Title", By::Title), ("Album", By::Album), ("Date added", By::Added)] };
             let liked = matches!(list.uri, LIKED | LIKED_SONGS_URI);
-            let sorts = ts.len() > 1 && (liked || record || matches!(self.pages.get(&self.route).map(AsRef::as_ref), Some(Page::List(l)) if l.uri == list.uri));
-            let sort = Some(self.playlist_sort_for(list.uri, liked)).filter(|_| sorts);
+            let sort = self.table_sort(&list);
             // The first column is that of the artists too where they have none.
             let artists = !(record && shown > 0.5) && sort.is_some_and(|s| s.key == By::Artist);
             let names = [(lead, title_w), by, third].into_iter().zip(names).enumerate();
@@ -3393,6 +3395,12 @@ impl Desk {
                 self.column_edge(ui, a, x, n, kind, (lead, free, words))
             }
             ui.opacity = old;
+            let line = self.v.apple.line.clone();
+            self.head_names(ui, &list, Rect { min: vec2(a.left() + lead + free, a.top()), max: vec2(a.right(), a.top() + 24.) }, &more, sort);
+            if sort != self.table_sort(&list) && self.v.apple.mark.is_none() {
+                self.v.apple.mark = line.filter(|l| l.0 == list.uri).map(|l| (l.0, l.1));
+                self.v.apple.line = None
+            }
             right(ui, sub(a, time - 60., 0., 60., 24.), tr("Time"), 11., Weight::Semibold, MUTED);
             ui.painter().fill(sub(a, 0., 27., w, 1.), 0., Color::white(0.1))
         }
@@ -3426,6 +3434,7 @@ impl Desk {
         let even = discs.is_empty();
         let first = if even { ((ui.clip.top() - area.top()) / h).floor().max(0.) as usize } else { 0 };
         let last = if even { (((ui.clip.bottom() - area.top()) / h).ceil().max(0.) as usize).min(n) } else { n };
+        self.want_facts(ui, &list, &more, first..last);
         let opacity = ui.opacity;
         // Only albums have discs, and nothing is moved in those.
         let on_way = self.row_places(ui, &list, area, h, n, first..last);
@@ -3577,6 +3586,7 @@ impl Desk {
                 text(ui, sub(b, third.0, 0., third.1, h), &format_count(count), 13., Weight::Regular, muted)
             }
             ui.opacity = old;
+            self.song_cells(ui, id, Rect { min: vec2(b.left() + lead + free, b.top()), max: b.max }, t, &more, muted);
             self.heart_apple(ui, id.with("like"), Rect::from_center_size(vec2(b.left() + time - 66., mid), vec2(26., 30.)), t, hover, 14., blue.then_some(Color::WHITE), true);
             right(ui, sub(b, time - 50., 0., 50., h), &if t.duration_ms == 0 { "–".into() } else { format_ms(t.duration_ms) }, 13., Weight::Regular, muted);
             let dots = glyph(ui, id.with("dots"), vec2(b.left() + w - 31., mid), 19., Icon::Ellipsis, tr("Song options"), 0.7, false).clicked();
@@ -3976,7 +3986,10 @@ impl Desk {
         self.want_moods(&l.tracks);
         self.mood_chips(ui);
         let sort = self.playlist_sort_for(&l.uri, true);
-        let sorted = remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort));
+        let sorted = match sort.key {
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key => Rc::new(self.song_order(&l.tracks, sort)),
+            _ => remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort)),
+        };
         let order = self.in_mood(&l.tracks, sorted.to_vec());
         let order = self.found_in_page(ui.ctx, &l.tracks, Some(&order)).unwrap_or(order);
         self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, limit: usize::MAX, art: true })

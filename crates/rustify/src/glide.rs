@@ -46,6 +46,9 @@ pub struct Glide {
     since: u64,
     /// What the songs were filtered by when they were drawn last.
     sieve: find::Sieve,
+    /// The order they were in, and which songs that were.
+    order: Vec<usize>,
+    songs: (usize, usize),
 }
 /// How far a row still is from its place, and how much of it is there.
 #[derive(Clone, Copy)]
@@ -265,6 +268,25 @@ impl Desk {
                 g.start(&old, &new[..n.min(new.len())], track, step, view.clone(), ui.ctx.theme.reduce_motion)
             }
         }
+        // Sorted anew, or by something that came only now. Glass fades from one order that was chosen to the next.
+        let songs = (list.tracks.as_ptr() as usize, list.tracks.len());
+        let order = list.order.unwrap_or_default();
+        if g.order != order {
+            let was = std::mem::replace(&mut g.order, order.to_vec());
+            if g.songs == songs && g.was.is_none() && g.since != g.frame && self.v.list_old.is_none() {
+                let uids = list.own.map_or(&[][..], |l| &l.uids);
+                let whole: Vec<usize>;
+                let sorted = |o: Vec<usize>| if o.is_empty() { (0..list.tracks.len()).collect() } else { o };
+                let was = sorted(was);
+                whole = sorted(order.to_vec());
+                let (old, new) = (keys(list.tracks, uids, Some(&was)), keys(list.tracks, uids, Some(&whole)));
+                g.moved.clear();
+                g.laid = false;
+                g.since = g.frame;
+                g.start(&old, &new[..n.min(new.len())], |o| list.tracks.get(*was.get(o)?).cloned(), step, view.clone(), ui.ctx.theme.reduce_motion)
+            }
+        }
+        g.songs = songs;
         if let Some(Page::List(was)) = g.was.take().as_deref() {
             let order = self.shown_order(ui.ctx, was);
             let old = keys(&was.tracks, &was.uids, Some(&order));

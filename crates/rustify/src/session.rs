@@ -248,8 +248,8 @@ impl Desk {
     }
     /// The order of the songs of a record, where the listener picked one.
     pub fn album_order(&self, a: &AlbumPage) -> Option<Vec<usize>> {
-        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| css::apple() && s.key != PlaylistSort::Custom)?;
-        Some(playlist_sort_order(&a.tracks, sort))
+        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| s.key != PlaylistSort::Custom)?;
+        Some(self.song_order(&a.tracks, sort))
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
         self.extra.show_sort.get(uri).copied().unwrap_or_default()
@@ -274,7 +274,7 @@ impl Desk {
     }
     pub fn playlist_order(&self, l: &PlaylistPage) -> Vec<usize> {
         let liked = l.uri == LIKED;
-        playlist_sort_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+        self.song_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
     }
     pub fn playlist_tracks_ordered(&self, l: &PlaylistPage) -> Vec<Track> {
         let order = self.playlist_order(l);
@@ -316,6 +316,7 @@ impl Desk {
         if std::mem::take(&mut extra.no_sweep) {
             extra.lyric_mode = LyricMode::Line;
         }
+        columns::convert(&mut extra);
         themes::convert(&mut extra);
         let discord_migrated = extra.migrate_discord_default();
         let search_history_migrated = !extra.search_history_v2;
@@ -1871,6 +1872,10 @@ impl Desk {
                 l.uri.clone(),
                 self.playlist_tracks_ordered(l),
             )),
+            Some(Page::Album(a)) if self.album_order(a).is_some() => {
+                let songs = self.album_order(a).into_iter().flatten().filter_map(|i| a.tracks.get(i).cloned());
+                Some((a.title.clone(), a.uri.clone(), songs.collect()))
+            }
             Some(Page::Episode(e)) => {
                 let t = e.as_track();
                 Some((t.title.clone(), t.uri.clone(), vec![t]))

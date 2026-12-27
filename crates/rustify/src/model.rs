@@ -585,12 +585,17 @@ pub enum PlaylistSort {
     Album,
     Added,
     Duration,
-    /// How often everybody played it. Only the Apple Music version offers it.
+    /// How often everybody played it.
     Plays,
+    /// How often it was played on this computer.
+    Mine,
+    Released,
+    Tempo,
+    Key,
 }
 impl PlaylistSort {
     pub fn default_desc(self) -> bool {
-        matches!(self, Self::Added | Self::Plays)
+        matches!(self, Self::Added | Self::Plays | Self::Mine | Self::Released)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -671,6 +676,10 @@ pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
         PlaylistSort::Added => tr("Added to playlist"),
         PlaylistSort::Duration => tr("Duration"),
         PlaylistSort::Plays => tr("Plays"),
+        PlaylistSort::Mine => tr("Your plays"),
+        PlaylistSort::Released => tr("Release date"),
+        PlaylistSort::Tempo => tr("BPM"),
+        PlaylistSort::Key => tr("Key"),
     }
 }
 #[test]
@@ -726,6 +735,8 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
                     (a, b) => b.is_some().cmp(&a.is_some()),
                 };
             }
+            // Nobody knows them from the song alone, see [`Desk::song_order`].
+            PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key => std::cmp::Ordering::Equal,
         };
         if desc {
             cmp.reverse()
@@ -774,8 +785,12 @@ pub struct Extras {
     /// Where the columns of songs end in the Apple Music version, as shares of their room: those of a
     /// list, and those of an album. 0 is the usual place.
     pub song_columns: [[f32; 2]; 2],
-    /// Which of these columns are hidden, in a list and on an album: the one behind the title, and the last.
+    /// From before all versions had the same columns: which ones were hidden, in a list and on an album. The one
+    /// behind the title, and the last. [`Desk::new`] turns it into `columns`.
+    #[serde(skip_serializing)]
     pub song_hidden: [[bool; 2]; 2],
+    /// Which columns of songs the listener wants, in a list and on an album.
+    pub columns: [columns::Choice; 2],
     /// Width the listener gave the column of the artists in the Apple Music version. 0 is the usual one.
     pub artists_width: f32,
     /// Width the listener gave the library. 0 is the usual one.
@@ -1139,6 +1154,7 @@ pub struct View {
     pub key_at: Option<f32>,
     pub local_filter: String,
     pub meter: stats::Meter,
+    pub facts: columns::Facts,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

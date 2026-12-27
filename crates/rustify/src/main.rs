@@ -5,6 +5,7 @@ mod artist_modal;
 #[cfg(windows)]
 mod autostart;
 mod chrome;
+mod columns;
 mod connect;
 mod cover_cache;
 mod cover_view;

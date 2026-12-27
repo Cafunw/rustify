@@ -112,12 +112,14 @@ pub struct Meter {
     run: Option<Run>,
     /// Another number for each line that was added.
     lines: u64,
+    /// How often each song was played, once somebody wants to know that.
+    pub own: columns::Own,
 }
 impl Default for Meter {
     fn default() -> Self {
         // Tests play songs too.
         let file = (!cfg!(test)).then(|| rustify_core::user_data::data_dir().join("listening.jsonl"));
-        Self { file, run: None, lines: 0 }
+        Self { file, run: None, lines: 0, own: Default::default() }
     }
 }
 impl Meter {
@@ -181,9 +183,25 @@ impl Meter {
         // It is tried again with the next piece.
         if add().is_some() {
             r.written = r.heard;
+            self.own.add(&r.piece.uri, r.piece.play, self.lines);
             r.piece.play = false;
             self.lines += 1
         }
+    }
+    /// Reads how often each song was played, on a thread, when that is not known yet or something else has written
+    /// to the file. To be called again until it is there.
+    pub fn count_songs(&mut self) {
+        let file = self.file.clone();
+        self.own.look(self.lines, move || {
+            let mut own = (HashMap::new(), None::<i64>);
+            for p in pieces(file) {
+                own.1 = Some(own.1.map_or(p.day, |d| d.min(p.day)));
+                if p.play {
+                    *own.0.entry(columns::mark(&p.uri)).or_default() += 1
+                }
+            }
+            own
+        })
     }
     /// Forgets everything. What plays now is counted from here on.
     pub fn clear(&mut self) -> bool {
@@ -193,7 +211,8 @@ impl Meter {
                 r.written = r.heard;
                 r.piece.play = false
             }
-            self.lines += 1
+            self.lines += 1;
+            self.own = Default::default()
         }
         gone
     }
@@ -327,10 +346,13 @@ fn sums(pieces: impl Iterator<Item = Piece>, today: i64) -> Sums {
     Sums { periods, since }
 }
 fn read(file: Option<PathBuf>, today: i64) -> Sums {
+    sums(pieces(file), today)
+}
+/// The lines of the file.
+fn pieces(file: Option<PathBuf>) -> impl Iterator<Item = Piece> {
     let lines = file.and_then(|f| std::fs::File::open(f).ok()).map(|f| std::io::BufReader::new(f).split(b'\n'));
     // A line that was cut off by a crash is left out.
-    let pieces = lines.into_iter().flatten().map_while(Result::ok).filter_map(|l| serde_json::from_slice(&l).ok());
-    sums(pieces, today)
+    lines.into_iter().flatten().map_while(Result::ok).filter_map(|l| serde_json::from_slice(&l).ok())
 }
 
 /// The page while it is open.
@@ -404,6 +426,7 @@ impl Desk {
     /// Counts what plays on this computer, also while the window is away.
     pub fn count_listening(&mut self) {
         self.v.meter.follow(&self.local, Instant::now(), session::now_ms() / 1000);
+        self.know_songs();
         let open = |r: Option<&Route>| r == Some(&Route::Stats);
         if self.v.stats.data.is_some() && !open(Some(&self.route)) && !open(self.v.prev_route.as_ref()) {
             self.v.stats = Board { period: self.v.stats.period, ..Default::default() }
@@ -705,7 +728,7 @@ mod tests {
     fn a_song_counts_once_it_was_heard_for_a_while() {
         let dir = std::env::temp_dir().join(format!("rustify-stats-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
-        let mut m = Meter { file: Some(dir.join("listening.jsonl")), run: None, lines: 0 };
+        let mut m = Meter { file: Some(dir.join("listening.jsonl")), run: None, lines: 0, own: Default::default() };
         let start = Instant::now();
         let mut a = PlayerState { now_playing: Some(Piece { uri: "a".into(), title: "A".into(), len: 180_000, ..Default::default() }.track(0)), playing: true, playback_generation: 1, ..Default::default() };
         let mut now = 0;
