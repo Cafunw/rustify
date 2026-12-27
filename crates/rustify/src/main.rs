@@ -64,6 +64,7 @@ mod clips;
 mod landing;
 mod library;
 mod line_start;
+mod make_room;
 mod memory;
 mod menus;
 mod motion;

@@ -505,6 +505,9 @@ impl Desk {
             return;
         }
         let b = sub(a, 36., 1., a.width() - 36., 32.);
+        let (chosen, slider) = (v, ui.make_id("volume-slider"));
+        let id = ui.ctx.get(slider);
+        v = self.heard_volume(ui, b, id, v);
         let changed = ui
             .in_rect("volume", b, |ui| {
                 let r = ui.add_enabled(!locked, |ui| {
@@ -517,12 +520,13 @@ impl Desk {
                     )
                 });
                 ui.ctx.access_label(r.id, tr("Volume"));
+                ui.ctx.set(slider, Some(r.id));
                 let mut changed = r.changed();
                 if !locked {
                     let wheel = ui.scroll_wheel(ui.make_id("volume-wheel"), b, false, true);
                     if wheel.y != 0.0 {
-                        let next = (v + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
-                        if next != v {
+                        let next = (chosen + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
+                        if next != chosen {
                             v = next;
                             changed = true;
                         }
@@ -647,12 +651,14 @@ impl Desk {
             let reserve = TEMPO_GAP + b.width;
             show_heart = can_like && a.width() >= 72. + GAP + reserve + GAP + HEART;
             let room = (a.width() - reserve - if show_heart { GAP + HEART } else { 0. }).max(0.);
-            a.max.x = a.left() + natural(ui, &t).min(room);
+            let column = natural(ui, &t);
+            a.max.x = a.left() + self.with_room(ui, column, by_size).min(room);
         } else {
             show_heart = a.width() >= 72. + GAP + HEART && can_like;
             if show_heart {
                 // artist_links lays out each name and separator independently.
                 let column = natural(ui, &t);
+                let column = self.with_room(ui, column, by_size);
                 a.max.x = (a.left() + column).min(a.right() - GAP - HEART);
             }
         }
@@ -717,6 +723,10 @@ impl Desk {
         if r.clicked() {
             self.expand_player()
         }
+        let (opacity, enabled) = (ui.opacity, ui.enabled);
+        let said = self.room_line(ui, low, by_size);
+        ui.opacity *= 1. - said;
+        ui.enabled &= said < 0.5;
         let low = if t.explicit {
             explicit_badge(ui, sub(low, 0., 0., 17., low.height()));
             sub(low, 24., 0., (low.width() - 24.).max(0.), low.height())
@@ -725,7 +735,9 @@ impl Desk {
         };
         let clip = ui.clip;
         ui.clip = clip.intersect(a);
-        let menu = self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
+        // Links that nobody sees would lie over that line.
+        let menu = said < 1. && self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
+        (ui.opacity, ui.enabled) = (opacity, enabled);
         if let (Some((line, _)), Some(fr)) = (format_line.as_ref(), format_rect) {
             self.signal_line(ui, fr, line, size * 0.74)
         }

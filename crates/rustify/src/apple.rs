@@ -1076,6 +1076,7 @@ impl Desk {
         let s = ctx.screen;
         let mut channel = |n: u8, v: f32| ctx.animate(Id::new(("apple-tint", n)), v, Tuning::SMOOTH);
         let tint = Color::rgb(channel(0, to.r), channel(1, to.g), channel(2, to.b));
+        let tint = tint.lerp(Color::BLACK, 0.3 * self.moved_back(ctx, "page"));
         let was = ctx.set_negative(false);
         // Of the page only two fifths reach the sidebar, as in Music.
         ctx.background().fill(Rect { min: vec2(SIDE, s.top() - 64.), max: s.max + vec2(64., 64.) }, 0., tint);
@@ -1989,7 +1990,9 @@ impl Desk {
                 self.away_pressed(ui, r.rect, r.clicked())
             }
             let line = rect(b.left() + 16. + away, mid - 4., w - 58. - away, 8.);
-            let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), self.audio.volume, tr("Volume"), |_| line, None);
+            let slider = Some(ui.make_id("volume"));
+            let shown = self.heard_volume(ui, line, slider, self.audio.volume);
+            let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), shown, tr("Volume"), |_| line, None);
             ui.opacity = opacity;
             let mut to = to;
             if ui.ctx.shows_focus(ui.make_id("volume")) {
@@ -2082,6 +2085,7 @@ impl Desk {
         ui.enabled &= was < 0.5;
         let art = rect(a.left() + left, a.top() + 10., 34., 34.);
         self.now_cover(ui, art);
+        self.dim_cover(ui, art);
         let (r, h) = hit(ui, "expand", art, tr("Expand player"));
         on_color(ui, |ui| {
             ui.painter().fill(art, cover_radius(34.), Color::black(0.5 * h));
@@ -2172,6 +2176,14 @@ impl Desk {
             self.heart_apple(ui, "like", Rect::from_center_size(vec2(top.right() + mark + 11., top.center().y), vec2(20., 20.)), t, shown, 13., None, false)
         }
         let low = sub(a, 0., line + 1., a.width(), line);
+        let (opacity, enabled) = (ui.opacity, ui.enabled);
+        let said = self.room_line(ui, low, small);
+        if said >= 1. {
+            // Links that nobody sees would lie over that line.
+            return;
+        }
+        ui.opacity *= 1. - said;
+        ui.enabled &= said < 0.5;
         self.artist_line_in(ui, ui.make_id("by"), low, t, small, Weight::Regular, MUTED);
         // An episode has its podcast in both places.
         if let Some(al) = t.album.as_ref().filter(|al| !al.name.is_empty() && !rustify_player::is_speech(t)) {
@@ -2187,6 +2199,7 @@ impl Desk {
                 }
             }
         }
+        (ui.opacity, ui.enabled) = (opacity, enabled)
     }
     /// The sheet that slides over the page from the right. The page below it is blurred, and two fifths
     /// of that are seen, as in Music.
@@ -2491,6 +2504,10 @@ impl Desk {
                 self.haze_on(ctx, layer, face, &next.art, there, false)
             }
         }
+        let dark = self.moved_back(ctx, "stage");
+        if dark > 0.002 {
+            ctx.painter(layer, far).fill(face, 0., Color::black(0.45 * dark))
+        }
         Ui::new(ctx, layer, id, s).in_rect("all", s, |ui| {
             let a = ui.available();
             let (w, h) = (a.width(), a.height());
@@ -2510,6 +2527,7 @@ impl Desk {
             if !beside || split {
                 if song.is_some() {
                     self.now_art(ui, art);
+                    self.dim_cover(ui, art)
                 } else {
                     ui.painter().fill(art, 12., Color::white(0.14));
                     app_mark(ui, Rect::from_center_size(art.center(), Vec2::splat((z * 0.42).round())));
@@ -2589,12 +2607,14 @@ impl Desk {
             }
             let track = rect(vol_pill.left() + 14. + away, vol_pill.center().y - 2.5, vol_w - 50. - away, 5.);
             let vol_hit = rect(track.left() - 6., vol_pill.top(), track.width() + 12., vol_pill.height());
-            let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, self.audio.volume, tr("Volume"), |_| track, None);
+            let slider = Some(ui.make_id("stage-volume"));
+            let shown = self.heard_volume(ui, vol_hit, slider, self.audio.volume);
+            let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, shown, tr("Volume"), |_| track, None);
             if let Some(v) = to {
                 self.set_volume_active(v)
             }
             // Crisp white pill thumb on the volume slider, matching Apple Music.
-            let knob_x = track.left() + track.width() * self.audio.volume.clamp(0., 1.);
+            let knob_x = track.left() + track.width() * shown.clamp(0., 1.);
             let knob_w = lerp(18., 20., vh);
             let knob_h = lerp(11., 12., vh);
             let knob_cx = knob_x.clamp(track.left() + knob_w * 0.5, track.right() - knob_w * 0.5);

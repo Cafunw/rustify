@@ -575,7 +575,10 @@ impl Desk {
         if loud {
             x -= room;
             self.volume(ui, sub(a, x, 23., room - 6., 34.));
-            self.away_words(ui, sub(a, x + 34., 57., room - 40., 14.));
+            let low = sub(a, x + 34., 57., room - 40., 14.);
+            if !self.room_name(ui, low) {
+                self.away_words(ui, low)
+            }
             if away > 0. {
                 x -= away;
                 self.away_button(ui, sub(a, x, 23., 34., 34.))

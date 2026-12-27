@@ -2075,6 +2075,7 @@ impl Desk {
             self.set_exclusive(!alone)
         }
         self.unplugged_setting(ui);
+        self.room_setting(ui);
         self.line_start_setting(ui);
         self.on_beat_setting(ui);
         self.awake_setting(ui);

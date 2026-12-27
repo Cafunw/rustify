@@ -379,6 +379,7 @@ impl Desk {
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SetVolumes(extra.output_volumes.clone()));
         player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
+        player.send(make_room::command(&extra));
         player.send(awake::watch(&extra));
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
@@ -1501,6 +1502,7 @@ impl Desk {
                     if self.audio.is_playing() {
                         self.pause_active();
                     }
+                    self.stay_paused();
                     ended = true;
                 } else {
                     self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
@@ -2027,6 +2029,7 @@ impl Desk {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
+            Some(make_room::UNDO) => self.room_again(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
