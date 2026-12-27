@@ -79,6 +79,7 @@ mod shell;
 mod shortcuts;
 mod sidebar;
 mod skin;
+mod skips;
 mod sparks;
 #[cfg(test)]
 mod smoke;

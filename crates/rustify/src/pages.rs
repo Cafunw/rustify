@@ -892,7 +892,8 @@ impl Desk {
                     if on {
                         self.toggle_shuffle_active()
                     } else if flat && self.mixes(uri) {
-                        self.request_mix_action(mixer::MixAction::ShuffleList(name.into(), uri.into(), ts.to_vec(), self.anywhere(ts)), ui.ctx);
+                        let at = self.anywhere(uri, ts);
+                        self.request_mix_action(mixer::MixAction::ShuffleList(name.into(), uri.into(), ts.to_vec(), at), ui.ctx);
                     } else {
                         self.start_shuffled(name, uri, ts)
                     }

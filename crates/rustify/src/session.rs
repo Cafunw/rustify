@@ -1670,6 +1670,7 @@ impl Desk {
         let tracks = self.radio_order(label, uri, tracks, start);
         self.expect_start(label, uri, &tracks[start], ms);
         let first = tracks[start].uri.clone();
+        self.send_rules(uri);
         self.player
             .play_context(label.into(), uri.into(), tracks, start);
         if ms > 0 {
@@ -2013,6 +2014,7 @@ impl Desk {
         self.count_listening();
         self.tell_song();
         self.follow_heard();
+        self.follow_rules();
         self.follow_queue(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));

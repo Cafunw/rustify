@@ -862,6 +862,10 @@ pub struct Extras {
     pub plain_shuffle: bool,
     /// Songs heard within this many days come last, or not at all. 0 for all of them.
     pub spare_days: u32,
+    /// The kinds of songs that are passed over, as [`rustify_player::Kinds`], and whether also in the listener's
+    /// own playlists.
+    pub skip_kinds: u16,
+    pub skip_own: bool,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
@@ -1189,6 +1193,8 @@ pub struct View {
     pub jump: jump::Jump,
     pub feel: beat::Feel,
     pub fresh: fresh::Record,
+    /// Which songs the player passes over.
+    pub skips: skips::Told,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,
     /// What was cleared in it, while it goes out of sight.

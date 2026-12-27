@@ -1397,6 +1397,7 @@ impl Desk {
         if !context.is_empty() {
             self.queue_group(ui, "queue-context", &label, &mut context, None);
         }
+        self.queue_skipped(ui);
         if !after.is_empty() {
             self.queue_more(ui);
             let after_what = tf("After {label}", &[("label", &audio.context_label)]);
