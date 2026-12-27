@@ -356,7 +356,7 @@ impl Desk {
     pub fn signal_button(&mut self, ui: &mut Ui, a: Rect) -> Rect {
         let Some(light) = self.signal_light() else { return a };
         let label = tr("Signal path");
-        let w = button_width(ui, label, 13., 15., 0.) + 14.;
+        let w = button_width(ui, label, 13., 26. + 14., 0.);
         let b = sub(a, a.width() - w, (a.height() - 28.) * 0.5, w, 28.);
         let (r, hot) = hit(ui, "signal-button", b, label);
         ui.painter().fill(b, Corner::Capsule, Color::white(0.08 + 0.08 * hot));
