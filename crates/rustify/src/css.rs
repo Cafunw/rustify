@@ -206,8 +206,6 @@ impl CustomTheme {
             button_bg: Some(Color::white(0.12)),
             button_hover_bg: Some(Color::white(0.2)),
             button_border: clear,
-            button_active_bg: white,
-            button_active_color: black,
             play_bg: white,
             play_color: black,
             icon_hover_bg: Some(Color::white(0.12)),
