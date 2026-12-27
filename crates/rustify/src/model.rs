@@ -874,6 +874,9 @@ pub struct Extras {
     pub hide_ai: bool,
     #[serde(default)]
     pub ai_allowed: Vec<String>,
+    /// What is heard is passed on to these.
+    pub listenbrainz: bool,
+    pub lastfm: bool,
     /// The records that were saved before they came out, for a word on that day.
     #[serde(default)]
     pub pre_saved: Vec<coming::Waiting>,
@@ -1421,6 +1424,8 @@ pub struct View {
     pub tables: tables::Tables,
     /// The server for other programs.
     pub api: api::Api,
+    /// What tells ListenBrainz and Last.fm about songs.
+    pub scrobble: scrobble::Scrobbler,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.
     pub like_waits: Option<(Track, bool, bool)>,
     pub like_told: Option<Track>,

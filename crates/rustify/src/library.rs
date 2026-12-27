@@ -2491,6 +2491,8 @@ impl Desk {
                 self.save()
             }
         }
+        if !searching { group(ui, tr("Scrobbling")); }
+        self.scrobble_settings(ui, &q);
         if !searching { group(ui, tr("Discord Rich Presence")); }
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;

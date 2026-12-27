@@ -74,6 +74,7 @@ mod playback;
 mod proxy;
 mod queue;
 mod repeats;
+mod scrobble;
 mod session;
 mod shows;
 #[cfg(windows)]

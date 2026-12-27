@@ -426,3 +426,135 @@ async fn records_that_come_are_found() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Both services are signed in to from the settings, get what is heard, and say how it goes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn plays_are_sent_to_other_services() {
+    use crate::scrobble::{fake, State, Trouble};
+    const LISTENBRAINZ: &str = "Send plays to ListenBrainz";
+    const LASTFM: &str = "Send plays to Last.fm";
+    /// Frames go on until the services have answered.
+    async fn until(w: &mut Walk, what: &str, is: impl Fn(&[crate::scrobble::Line; 2]) -> bool) {
+        for _ in 0..800 {
+            if is(&w.desk().v.scrobble.lines()) {
+                w.wait().await;
+                return w.frames(40);
+            }
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(10)).await
+        }
+        panic!("{what}: {:?}", w.desk().v.scrobble.lines())
+    }
+    fn fill(w: &mut Walk, field: &str, text: &str) {
+        w.click(field);
+        w.text(text);
+        w.frames(4)
+    }
+    fn heard(w: &mut Walk, title: &str) {
+        let by = vec![("spotify:artist:juno".into(), "Juno Vale".into())];
+        w.desk().v.meter.through = Some(stats::Piece { at: 1_800_000_000, uri: "spotify:track:water1".into(), title: title.into(), by, len: 200_000, ..Default::default() });
+        w.frames(1)
+    }
+    let opened = |w: &mut Walk| {
+        w.host.ctx.host_commands.drain(..).find_map(|c| match c {
+            HostCommand::OpenUrl(url) => Some(url),
+            _ => None,
+        })
+    };
+    // Walks have a proxy that leads nowhere. The services of this one are on this computer.
+    std::env::set_var("NO_PROXY", "127.0.0.1");
+    for (skin, tag) in skins() {
+        for (size, name) in [(NORMAL, "normal"), (SMALL, "small")] {
+            let (mut w, _) = kitchen(skin, size, false).await;
+            let normal = size == NORMAL;
+            let shot = |s: &str| format!("104-scrobble-{tag}-{name}-{s}");
+            let (root, seen) = fake::start();
+            w.desk().v.scrobble.roots = [root.clone(), root];
+            w.go(Route::Settings).await;
+            w.scroll_to(LISTENBRAINZ, 170.).await;
+            assert!(!w.desk().extra.listenbrainz && !w.desk().extra.lastfm && w.find("User token").is_none(), "{tag}: both are off");
+            w.save(&shot("off"));
+            let y = w.top(LISTENBRAINZ).y;
+            let part = rect(400., y - 20., 560., 330.);
+            w.click(LISTENBRAINZ);
+            if normal {
+                w.strip(&shot("strip-open"), part, 30, 3);
+            }
+            w.frames(40);
+            assert!(w.desk().extra.listenbrainz && w.find("User token").is_some(), "{tag}");
+            w.click(LASTFM);
+            w.frames(40);
+            w.save(&shot("forms"));
+
+            // What is wrong is said, and what is right says who it is.
+            fill(&mut w, "User token", "not-a-token");
+            w.tap(Key::Enter);
+            until(&mut w, "a wrong token", |l| l[0].trouble == Some(Trouble::Wrong)).await;
+            w.save(&shot("wrong"));
+            fill(&mut w, "User token", fake::TOKEN);
+            assert!(w.host.ctx.access_nodes().iter().all(|n| !format!("{n:?}").contains(fake::TOKEN)), "{tag}: the token can be read on the screen");
+            w.click("Sign in to ListenBrainz");
+            until(&mut w, "signed in", |l| l[0].state == State::In("listener".into())).await;
+            assert!(opened(&mut w).is_none());
+            fill(&mut w, "API key", fake::KEY);
+            fill(&mut w, "Shared secret", fake::SECRET);
+            w.click("Sign in to Last.fm");
+            until(&mut w, "the browser", |l| matches!(l[1].state, State::Browser(_))).await;
+            let door = opened(&mut w).expect("a page to say yes on");
+            assert_eq!(door, "https://www.last.fm/api/auth/?api_key=made-up-key&token=made-up-door");
+            w.frames(20);
+            assert!(opened(&mut w).is_none(), "{tag}: once");
+            w.save(&shot("browser"));
+            w.click("Open again");
+            assert_eq!(opened(&mut w), Some(door), "{tag}");
+            seen.lock().unwrap().yes = true;
+            until(&mut w, "signed in to both", |l| l[1].state == State::In("listener_fm".into())).await;
+            w.save(&shot("in"));
+
+            heard(&mut w, "Low Tide");
+            until(&mut w, "sent", |l| l.iter().all(|l| l.sent == "Low Tide" && l.waits == 0)).await;
+            assert!(seen.lock().unwrap().plays.iter().all(|p| *p == ["Low Tide"]), "{tag}");
+            w.save(&shot("sent"));
+            seen.lock().unwrap().down = true;
+            heard(&mut w, "High Tide");
+            until(&mut w, "waits", |l| l.iter().all(|l| l.waits == 1 && l.trouble == Some(Trouble::Away))).await;
+            w.save(&shot("away"));
+            seen.lock().unwrap().down = false;
+            w.click("Try again, ListenBrainz");
+            until(&mut w, "the first of them", |l| l[0].waits == 0 && l[1].waits == 1).await;
+            seen.lock().unwrap().thrown_out = true;
+            w.click("Try again, Last.fm");
+            until(&mut w, "thrown out", |l| l[1].trouble == Some(Trouble::Refused)).await;
+            assert!(w.host.ctx.toast_texts().any(|t| t == "Last.fm no longer accepts your sign-in. Your plays wait here."), "{tag}");
+            w.save(&shot("refused"));
+
+            // Signing out can be taken back.
+            seen.lock().unwrap().thrown_out = false;
+            w.click("Sign out of ListenBrainz");
+            until(&mut w, "out", |l| l[0].state == State::Out).await;
+            w.save(&shot("out"));
+            w.click("Undo: Signed out of ListenBrainz");
+            until(&mut w, "back", |l| l[0].state == State::In("listener".into())).await;
+            w.click(LASTFM);
+            if normal {
+                w.strip(&shot("strip-close"), rect(part.left(), y - 20., part.width(), 460.), 30, 3);
+            }
+            w.frames(40);
+            assert!(w.find("API key").is_none(), "{tag}");
+            let asked = seen.lock().unwrap().requests;
+            w.click(LISTENBRAINZ);
+            heard(&mut w, "Nobody Hears This");
+            w.frames(40);
+            assert!(seen.lock().unwrap().requests == asked && w.find("Sign out of ListenBrainz").is_none(), "{tag}: off is off");
+            if normal {
+                w.desk().v.settings_query = "scrobble".into();
+                w.wait().await;
+                w.frames(20);
+                w.save(&shot("search"));
+                assert!(w.node(LASTFM).is_some(), "{tag}")
+            }
+        }
+    }
+    css::set_skin(Skin::Glass);
+}

@@ -84,9 +84,10 @@ impl Part {
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
 /// others in.
-const STAYS: [&str; 20] = [
+const STAYS: [&str; 22] = [
     "last_volume", "history", "played", "discord_migrated", "side_open", "device_names", "output", "quality_split", "control", "control_port",
     "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "playlist_covers", "download_dir", "custom", "pre_saved",
+    "listenbrainz", "lastfm",
 ];
 /// The same for the settings of the player, all of which are among the settings.
 const PLAYER: [&str; 3] = ["auto_advance", "autoplay", "audio_cache_limit_mb"];

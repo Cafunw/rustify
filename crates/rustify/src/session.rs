@@ -2007,6 +2007,7 @@ impl Desk {
             Some(places::BACK) => self.place_back(),
             Some(tables::SHOW) => self.show_tables(),
             Some(coming::OPEN) => self.open_told(),
+            Some(scrobble::BACK) => self.signed_in_again(),
             Some(edit) => self.undo(ctx, Some(edit)),
             None => {}
         }
@@ -2031,6 +2032,7 @@ impl Desk {
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.tell_coming(Some(ctx));
+        self.scrobble_tick(ctx);
         self.add_when_known(ctx);
         self.pasted(ctx);
         self.keep_lists(ctx);
