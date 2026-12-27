@@ -73,6 +73,11 @@ fn level(volume: &IAudioEndpointVolume) -> Option<f32> {
         Some(factor(volume.GetMasterVolumeLevel().ok()?))
     }
 }
+pub(crate) fn system_volume(id: Option<&str>) -> Option<f32> {
+    let _com = Com::new();
+    let volume = volume_of(&device(id).ok()?)?;
+    level(&volume)
+}
 fn factor(db: f32) -> f32 {
     10f32.powf(db.min(0.) / 20.)
 }

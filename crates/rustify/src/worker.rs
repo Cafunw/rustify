@@ -34,7 +34,7 @@ pub enum ExportOutcome {
 
 pub enum Event {
     Outputs(Vec<(String, String)>),
-    DeviceFormat(Option<String>, Option<signal::DeviceFormat>),
+    DeviceFormat(Option<String>, Option<signal::DeviceFormat>, Option<f32>),
     Headphones(headphones::News),
     Account(String, String),
     Saved(String, u64, bool),
@@ -511,12 +511,13 @@ impl Jobs {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Outputs(Player::outputs())));
     }
-    /// Asks what the system plays to an output.
+    /// Asks what the system plays to an output, and how loud.
     pub fn device_format(&self, output: Option<String>) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || {
             let format = signal::device_format(output.as_deref());
-            j.send(Event::DeviceFormat(output, format))
+            let volume = rustify_player::system_volume(output.as_deref());
+            j.send(Event::DeviceFormat(output, format, volume))
         });
     }
     pub fn scan(&self, dirs: Vec<String>) {

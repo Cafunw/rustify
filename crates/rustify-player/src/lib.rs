@@ -33,7 +33,7 @@ pub use transpose::{Transpose, MAX_TRANSPOSE};
 use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
-pub use rustify_audio::{outline, StreamDecoder};
+pub use rustify_audio::{outline, system_volume, StreamDecoder};
 #[cfg(feature = "lab")]
 pub use rustify_audio::outputs::pretend;
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};

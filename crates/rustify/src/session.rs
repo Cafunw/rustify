@@ -2093,7 +2093,7 @@ impl Desk {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
-                Event::DeviceFormat(output, format) => self.took_device_format(output, format),
+                Event::DeviceFormat(output, format, volume) => self.took_device_format(output, format, volume),
                 Event::Headphones(news) => self.headphone_news(ctx, news),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
