@@ -6,9 +6,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-#[cfg(not(test))]
+#[cfg_attr(test, allow(dead_code))]
 const SSDP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 250), 1900);
-#[cfg(not(test))]
+#[cfg_attr(test, allow(dead_code))]
 const MDNS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
 /// How long an answer is waited for, and when it is asked once more: such packets get lost.
 const LASTS: Duration = Duration::from_millis(4200);
