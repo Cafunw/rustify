@@ -80,6 +80,8 @@ struct Run {
     /// How much of that is in the file already.
     written: Duration,
     played: bool,
+    /// Others know that it counts as played.
+    told: bool,
     /// Whether it sounded at the last look at it, when that was, where it was then, and when it sounded last.
     on: bool,
     seen: Instant,
@@ -114,10 +116,9 @@ fn mark(p: &Piece) -> Mark {
 static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Everything that was counted, for another computer. Files of this one stay out of it.
-pub fn pieces(file: &std::path::Path) -> Vec<Piece> {
-    let lines = std::fs::read(file).unwrap_or_default();
-    let all = lines.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice::<Piece>(l).ok());
-    all.filter(|p| p.uri.starts_with("spotify:") && !local_files::is_local_uri(&p.uri))
+pub fn for_others(file: &std::path::Path) -> Vec<Piece> {
+    pieces(Some(file.to_owned()))
+        .filter(|p| p.uri.starts_with("spotify:") && !local_files::is_local_uri(&p.uri))
         .map(|p| Piece { art: Some(p.art).filter(|a| a.starts_with("https://")).unwrap_or_default(), ..p })
         .collect()
 }
@@ -129,7 +130,9 @@ pub fn merge(file: &std::path::Path, new: Vec<Piece>) -> std::io::Result<Vec<Mar
     // A line that was cut off by a crash must not take the next one with it.
     let mut text = if old.last().is_some_and(|b| *b != b'\n') { String::from("\n") } else { String::new() };
     let mut added = Vec::new();
-    for p in new.into_iter().filter(|p| p.uri.starts_with("spotify:")) {
+    // Sums and charts go wrong with what no day can have.
+    let days = 0..=day_of(session::now_ms() / 1000) + 1;
+    for p in new.into_iter().filter(|p| p.uri.starts_with("spotify:") && p.ms <= 24 * 3_600_000 && days.contains(&p.day)) {
         if there.insert(mark(&p)) {
             text += &serde_json::to_string(&p)?;
             text.push('\n');
@@ -161,12 +164,16 @@ pub struct Meter {
     run: Option<Run>,
     /// Another number for each line that was added.
     lines: u64,
+    /// How often each song was played, once somebody wants to know that.
+    pub own: columns::Own,
+    /// The song that counts as played since the last look.
+    pub counted: Option<Piece>,
 }
 impl Default for Meter {
     fn default() -> Self {
         // Tests play songs too.
         let file = (!cfg!(test)).then(|| rustify_core::user_data::data_dir().join("listening.jsonl"));
-        Self { file, run: None, lines: 0 }
+        Self { file, run: None, lines: 0, own: Default::default(), counted: None }
     }
 }
 impl Meter {
@@ -189,13 +196,14 @@ impl Meter {
                 begun = if song.is_some() && on { gone.min(Duration::from_millis(a.position_ms)) } else { Duration::ZERO };
                 r.add((gone - begun).min(Duration::from_millis(r.piece.len.saturating_sub(r.position))))
             }
+            self.tell();
             self.write();
             self.run = None
         }
         let Some(t) = song else { return };
         if self.run.is_none() && on {
             let piece = Piece { at, ..Piece::of(t) };
-            let mut r = Run { piece, generation: a.playback_generation, heard: Duration::ZERO, written: Duration::ZERO, played: false, on: false, seen: now, position: a.position_ms, rested: now };
+            let mut r = Run { piece, generation: a.playback_generation, heard: Duration::ZERO, written: Duration::ZERO, played: false, told: false, on: false, seen: now, position: a.position_ms, rested: now };
             r.add(begun);
             self.run = Some(r)
         }
@@ -208,8 +216,16 @@ impl Meter {
         if on {
             r.rested = now
         }
+        self.tell();
+        let Some(r) = &self.run else { return };
         if r.heard - r.written >= PIECE || !on && now.saturating_duration_since(r.rested) >= RESTS {
             self.write()
+        }
+    }
+    fn tell(&mut self) {
+        if let Some(r) = self.run.as_mut().filter(|r| r.played && !r.told) {
+            r.told = true;
+            self.counted = Some(r.piece.clone())
         }
     }
     /// Writes down what was heard since the last time.
@@ -231,6 +247,7 @@ impl Meter {
         // It is tried again with the next piece.
         if add().is_some() {
             r.written = r.heard;
+            self.own.add(&r.piece.uri, r.piece.play, self.lines);
             r.piece.play = false;
             self.lines += 1
         }
@@ -238,6 +255,21 @@ impl Meter {
     /// The file has other lines than before.
     pub fn grew(&mut self) {
         self.lines += 1
+    }
+    /// Reads how often each song was played, on a thread, when that is not known yet or something else has written
+    /// to the file. To be called again until it is there.
+    pub fn count_songs(&mut self) {
+        let file = self.file.clone();
+        self.own.look(self.lines, move || {
+            let mut own = (HashMap::new(), None::<i64>);
+            for p in pieces(file) {
+                own.1 = Some(own.1.map_or(p.day, |d| d.min(p.day)));
+                if p.play {
+                    *own.0.entry(columns::mark(&p.uri)).or_default() += 1
+                }
+            }
+            own
+        })
     }
     /// Forgets everything. What plays now is counted from here on.
     pub fn clear(&mut self) -> bool {
@@ -247,7 +279,8 @@ impl Meter {
                 r.written = r.heard;
                 r.piece.play = false
             }
-            self.lines += 1
+            self.lines += 1;
+            self.own = Default::default()
         }
         gone
     }
@@ -381,10 +414,13 @@ fn sums(pieces: impl Iterator<Item = Piece>, today: i64) -> Sums {
     Sums { periods, since }
 }
 fn read(file: Option<PathBuf>, today: i64) -> Sums {
+    sums(pieces(file), today)
+}
+/// The lines of the file.
+fn pieces(file: Option<PathBuf>) -> impl Iterator<Item = Piece> {
     let lines = file.and_then(|f| std::fs::File::open(f).ok()).map(|f| std::io::BufReader::new(f).split(b'\n'));
     // A line that was cut off by a crash is left out.
-    let pieces = lines.into_iter().flatten().map_while(Result::ok).filter_map(|l| serde_json::from_slice(&l).ok());
-    sums(pieces, today)
+    lines.into_iter().flatten().map_while(Result::ok).filter_map(|l| serde_json::from_slice(&l).ok())
 }
 
 /// The page while it is open.
@@ -442,6 +478,10 @@ fn iso(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
     format!("{y:04}-{m:02}-{d:02}")
 }
+/// The day of today where the listener is.
+pub fn today() -> String {
+    iso(day_of(session::now_ms() / 1000))
+}
 /// The surface of a part of the page.
 fn card(ui: &mut Ui, a: Rect) {
     let (color, round) = match css::skin() {
@@ -457,7 +497,9 @@ const HEAD: f32 = 40.;
 impl Desk {
     /// Counts what plays on this computer, also while the window is away.
     pub fn count_listening(&mut self) {
+        self.keep_place();
         self.v.meter.follow(&self.local, Instant::now(), session::now_ms() / 1000);
+        self.know_songs();
         let open = |r: Option<&Route>| r == Some(&Route::Stats);
         if self.v.stats.data.is_some() && !open(Some(&self.route)) && !open(self.v.prev_route.as_ref()) {
             self.v.stats = Board { period: self.v.stats.period, ..Default::default() }
@@ -759,7 +801,7 @@ mod tests {
     fn a_song_counts_once_it_was_heard_for_a_while() {
         let dir = std::env::temp_dir().join(format!("rustify-stats-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
-        let mut m = Meter { file: Some(dir.join("listening.jsonl")), run: None, lines: 0 };
+        let mut m = Meter { file: Some(dir.join("listening.jsonl")), run: None, lines: 0, own: Default::default(), counted: None };
         let start = Instant::now();
         let mut a = PlayerState { now_playing: Some(Piece { uri: "a".into(), title: "A".into(), len: 180_000, ..Default::default() }.track(0)), playing: true, playback_generation: 1, ..Default::default() };
         let mut now = 0;
@@ -775,6 +817,8 @@ mod tests {
         plays(&mut m, &a, 40);
         a.paused = false;
         plays(&mut m, &a, 20);
+        let told = m.counted.take().expect("told as soon as it counts");
+        assert!(told.uri == "a" && (1_800_000_000..1_800_000_080).contains(&told.at), "at {}", told.at);
         // Skipped soon, and the next one at once.
         a.now_playing = Some(Piece { uri: "b".into(), title: "B".into(), len: 180_000, ..Default::default() }.track(0));
         a.playback_generation = 2;
@@ -782,6 +826,7 @@ mod tests {
         a.now_playing = Some(Piece { uri: "c".into(), title: "C".into(), len: 180_000, ..Default::default() }.track(0));
         a.playback_generation = 3;
         plays(&mut m, &a, 1);
+        assert!(m.counted.is_none());
         // The same song again.
         a.now_playing = Some(Piece { uri: "a".into(), title: "A".into(), len: 180_000, ..Default::default() }.track(0));
         for generation in [4, 5] {

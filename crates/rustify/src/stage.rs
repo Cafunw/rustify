@@ -116,7 +116,7 @@ impl Desk {
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
             if !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
-                self.open(ui.ctx, &uri)
+                if rustify_core::dj::is_uri(&uri) { self.open(ui.ctx, &uri) } else { self.show_playing(ui.ctx) }
             }
             let (b, gap, narrow) = columns(a);
             let (w, h) = (b.width(), b.height());
@@ -188,6 +188,9 @@ impl Desk {
     }
     /// The Canvas of the current track when it has one and it is wanted, otherwise its cover.
     pub fn now_art(&mut self, ui: &mut Ui, a: Rect) {
+        if let Some(c) = self.audio.now_playing.as_ref().and_then(|t| self.art.color(&t.art)) {
+            beat::light(ui, a, Corner::Radius(cover_radius(a.width())), glow_color(c))
+        }
         let video = self.extra.canvas && !self.movie.frames.is_empty() && self.audio.now_playing.as_ref().is_some_and(|t| t.uri == self.movie.uri);
         if video {
             let clip = Rect::from_center_size(a.center(), vec2(a.height() * worker::VW as f32 / worker::VH as f32, a.height()));

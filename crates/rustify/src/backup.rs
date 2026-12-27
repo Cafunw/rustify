@@ -15,7 +15,7 @@ const FORMAT: u64 = 1;
 const MOST: u64 = 64 << 20;
 const MOST_CSS: usize = 1 << 20;
 /// The number of the message that takes back what was loaded. Edits count up from one.
-pub const UNDO: u64 = u64::MAX;
+pub const UNDO: u64 = u64::MAX - 1;
 /// Height of a part in the sheet.
 const PART: f32 = 42.;
 
@@ -52,7 +52,7 @@ impl Part {
             Equalizer => "Equalizer",
             Keys => "Keyboard shortcuts",
             Mixes => "Mixes and song keys",
-            Library => "Sort orders, blocked artists, podcast progress",
+            Library => "Sort orders, blocked artists, where you left off",
             Stats => "Listening stats",
         })
     }
@@ -62,17 +62,17 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin",
+                "no_furigana", "lyric_latin", "plain_shuffle", "spare_days", "no_places",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
-                "song_hidden", "artists_width", "spotify_panel", "side_width", "zoom", "plain", "custom_css", "shapes", "theme",
-                "theme_background", "colors", "glass", "record_grid",
+                "columns", "artists_width", "spotify_panel", "side_width", "zoom", "plain", "custom_css", "shapes", "theme",
+                "theme_background", "colors", "glass", "record_grid", "beat",
             ],
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
             Mixes => &["mixes", "transpose", "mix_effects"],
-            Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists"],
+            Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "places"],
             Stats => &[],
         }
     }
@@ -103,7 +103,9 @@ fn scrub(v: &mut Value) {
             all.values_mut().for_each(scrub)
         }
         Value::Array(all) => {
-            all.retain(|v| v.as_str().is_none_or(travels));
+            // Half an entry is worth nothing.
+            let whole = |v: &Value| v.as_object().is_none_or(|o| o.values().filter_map(Value::as_str).all(travels));
+            all.retain(|v| v.as_str().is_none_or(travels) && whole(v));
             all.iter_mut().for_each(scrub)
         }
         _ => (),
@@ -167,6 +169,8 @@ fn tidy(e: &mut Extras) {
     let width = |w: f32| if w.is_finite() { w.clamp(0., 2000.) } else { 0. };
     e.lyric_size = e.lyric_size.min(2);
     e.offset = e.offset.clamp(-5000, 5000);
+    e.places.truncate(places::KEPT);
+    e.spare_days = e.spare_days.min(365);
     e.zoom = e.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
     (e.library_width, e.side_width, e.artists_width) = (width(e.library_width), width(e.side_width), width(e.artists_width));
     e.song_columns.iter_mut().flatten().for_each(|c| *c = if c.is_finite() { c.clamp(0., 1.) } else { 0. });
@@ -274,7 +278,7 @@ fn whole(mut fields: Map<String, Value>, css: &Path, stats: Option<&Path>) -> Va
         look["css"] = css.into()
     }
     look["themes"] = themes::own().into_iter().map(|(id, css)| (id, Value::String(css))).collect();
-    if let Some(all) = stats.map(stats::pieces).filter(|a| !a.is_empty()) {
+    if let Some(all) = stats.map(stats::for_others).filter(|a| !a.is_empty()) {
         fields.insert(Stats.key().into(), json!(all));
     }
     fields.insert("rustify".into(), FORMAT.into());
@@ -481,6 +485,10 @@ impl Desk {
                 Keys => {}
             }
         }
+        if parts.contains(&Stats) {
+            self.forget_heard();
+            self.read_heard()
+        }
         if parts.contains(&Settings) {
             if self.extra.no_connect != alone {
                 self.sync_devices(alone)
@@ -488,6 +496,7 @@ impl Desk {
             if (self.extra.discord, self.extra.discord_source) != shared {
                 self.discord_changed()
             }
+            self.send_freshness(true);
             self.set_artwork(ctx, self.extra.artwork)
         }
         if parts.contains(&Look) {
@@ -517,10 +526,10 @@ mod tests {
         std::fs::write(&at, &text).unwrap();
         let added = stats::merge(&at, vec![piece(4, "spotify:track:b"), piece(1, "spotify:track:a")]).unwrap();
         assert_eq!(added, [(4, "spotify:track:b".to_owned(), 5000)]);
-        let all = stats::pieces(&at);
+        let all = stats::for_others(&at);
         assert!(all.len() == 3 && all.iter().all(|p| p.art.is_empty()), "covers of this computer stay here");
         stats::unmerge(&at, added);
-        assert_eq!(stats::pieces(&at).iter().map(|p| p.at).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(stats::for_others(&at).iter().map(|p| p.at).collect::<Vec<_>>(), [1, 2]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -542,6 +551,8 @@ mod tests {
         e.mixes.entry("spotify:playlist:a".into()).or_default().on = true;
         e.mixes.entry("file:///SECRET".into()).or_default().on = true;
         e.blocked_artists = vec!["spotify:artist:x".into()];
+        let place = |song: &str| places::Place { list: "spotify:playlist:a".into(), song: song.into(), ..Default::default() };
+        e.places = vec![place("spotify:track:a"), place("spotify:local:SECRET")];
         e.eq_gains[0] = 4.;
         e.hotkeys = true;
         let p = user_data::Preferences {
@@ -586,7 +597,7 @@ mod tests {
         assert_eq!((mine.connect_id.as_str(), mine.output.as_deref(), mine.control), ("mine", Some("mine"), false));
         unpack(&mut mine, &mut prefs, &Part::ALL, &found.file);
         assert_eq!((mine.zoom, mine.skin, mine.hotkeys), (1, Some(Skin::Spotify), true));
-        assert_eq!((mine.transpose.songs.len(), mine.mixes.len()), (1, 1));
+        assert_eq!((mine.transpose.songs.len(), mine.mixes.len(), mine.places.len()), (1, 1, 1));
         unpack(&mut mine, &mut prefs, &Part::ALL, &before);
         assert_eq!(pack(&mine, &prefs), before, "as it was");
     }

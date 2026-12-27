@@ -431,7 +431,8 @@ impl Desk {
                     self.player.send(PlayerCommand::MuteClip(f.muted))
                 }
                 let heard = !f.muted && self.player_clip().is_some();
-                bars_in(ui, vec2(full.right() - PAD - 43., y), 17., heard, Color::white(if heard { 0.95 } else { 0.5 }));
+                let at = vec2(full.right() - PAD - 43., y);
+                if heard { bars_in(ui, at, 17., true, Color::white(0.95)) } else { beat::mute_bars(ui, at, 17., Color::white(0.5)) }
                 for (key, i, up, label, step) in [("before", Icon::ChevronUp, 42., tr("Previous track"), -1isize), ("after", Icon::ChevronDown, 0., tr("Next track"), 1)] {
                     let there = f.at.checked_add_signed(step).is_some_and(|n| n < f.songs.len());
                     let at = vec2(full.right() - PAD, full.bottom() - PAD - up);
