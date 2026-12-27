@@ -15,6 +15,7 @@ use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::Theme as WinitTheme;
 use winit::window::{CursorIcon, CustomCursor, Window, WindowId};
 
+use crate::beside::{Screen, WindowInfo, WindowPlace, WindowSpec};
 use crate::clipboard::Clipboard;
 use crate::color::Color;
 use crate::context::{Context, Cursor, HostCommand, Waker};
@@ -22,6 +23,8 @@ use crate::geometry::{Rect, vec2};
 pub use crate::gpu::{FrameStats, Quality};
 use crate::gpu::{Gpu, Renderer};
 use crate::input::{Event, Key, Modifiers};
+
+mod sides;
 
 /// Timings of recent frames, passed to [`App::update`].
 ///
@@ -136,6 +139,23 @@ pub trait App {
     /// Describes the whole interface for this frame. Runs only when something
     /// changed or an animation is running.
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo);
+    /// The windows that the application wants beside its main one. One with a new key opens, and one whose
+    /// key is gone closes. Asked after every frame, wake and [`Self::minimized_update`], so it has to be
+    /// quick. `screens` looks up the monitors, for a window that needs a place.
+    ///
+    /// They are drawn while the main window is minimized or hidden too. There are none where the
+    /// processor draws, see [`Context::software_renderer`].
+    fn windows(&mut self, _screens: &dyn Fn() -> Vec<Screen>) -> Vec<WindowSpec> { Vec::new() }
+    /// Describes the window `key` of [`Self::windows`] for this frame, as [`Self::update`] does for the
+    /// main one. It has a [`Context`] of its own, with the fonts and images of the main window.
+    fn update_window(&mut self, _key: &'static str, _ctx: &mut Context, _info: &WindowInfo<'_>) {}
+    /// How much larger than usual the window `key` is drawn.
+    fn window_zoom(&self, _key: &'static str) -> f32 { 1.0 }
+    /// The window `key` was moved or got another size, by the person or the system.
+    fn window_moved(&mut self, _key: &'static str, _place: WindowPlace) {}
+    /// The person closes the window `key`, for example with Alt+F4. It goes once [`Self::windows`] does
+    /// not name it any more.
+    fn window_closed(&mut self, _key: &'static str) {}
     /// Called when a file is dropped on the window.
     fn file_dropped(&mut self, _ctx: &mut Context, _path: &std::path::Path) {}
     /// Called when the user closes the window. Return `false` to keep the
@@ -253,14 +273,26 @@ pub(crate) fn run_ui(
     time: f64,
     events: &[Event],
 ) {
+    run_frames(ctx, size, ppp, time, events, &mut |ctx| app.update(ctx, info));
+}
+
+/// The same for whatever draws the interface.
+pub(crate) fn run_frames(
+    ctx: &mut Context,
+    size: crate::geometry::Vec2,
+    ppp: f32,
+    time: f64,
+    events: &[Event],
+    draw: &mut dyn FnMut(&mut Context),
+) {
     ctx.begin_frame(size, ppp, time, events);
-    app.update(ctx, info);
+    draw(ctx);
     ctx.end_frame();
     let mut tries = 0;
     while ctx.wants_relayout() && tries < 3 {
         tries += 1;
         ctx.begin_frame(size, ppp, time, &[]);
-        app.update(ctx, info);
+        draw(ctx);
         ctx.end_frame();
     }
     if ctx.wants_relayout() {
@@ -363,7 +395,7 @@ const SLEEP_AFTER: Duration = Duration::from_secs(4);
 const LOADING: Duration = Duration::from_millis(150);
 
 /// Hands new images and glyphs to the renderer, and takes away those that were removed.
-fn send_images(renderer: &mut Renderer, ctx: &mut Context) {
+pub(crate) fn send_images(renderer: &mut Renderer, ctx: &mut Context) {
     for u in ctx.uploads.drain(..) {
         renderer.upload_image(u);
     }
@@ -467,6 +499,13 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    /// The windows beside the main one.
+    sides: Vec<sides::Side>,
+    /// What drew the last one that closed, for the next one like it: format and whether the desktop shows
+    /// through. Its shaders are ready.
+    spare: Option<(wgpu::TextureFormat, bool, Renderer)>,
+    /// Those that could not be opened, until the app stops asking for them.
+    failed: Vec<&'static str>,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -503,6 +542,9 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        sides: Vec::new(),
+        spare: None,
+        failed: Vec::new(),
     };
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
@@ -646,6 +688,8 @@ impl<A: App> Host<A> {
     /// Replaces a graphics device that is gone, for example after a driver update, and all that was
     /// made with it. A driver that restarts takes a moment, so this tries for some seconds.
     fn restore(&mut self) -> bool {
+        self.sides.clear();
+        self.spare = None;
         let Some(live) = self.live.take() else { return false };
         let Live { window, access, gpu, surface, renderer, cursor, hand, ime, .. } = live;
         // The window takes a new surface only when the old one is gone.
@@ -718,6 +762,7 @@ impl<A: App> Host<A> {
             _ => return,
         };
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        self.spare = None;
         self.asleep = true;
         self.ctx.forget_drawing();
         self.app.sleep(&mut self.ctx);
@@ -954,23 +999,7 @@ impl<A: App> Host<A> {
                 live.window.set_cursor_visible(live.cursor == Cursor::Hidden)
             }
             live.cursor = self.ctx.cursor;
-            let icon = match live.cursor {
-                Cursor::Default | Cursor::Hidden => CursorIcon::Default,
-                Cursor::Pointer => CursorIcon::Pointer,
-                Cursor::Text => CursorIcon::Text,
-                Cursor::Grab => CursorIcon::Default,
-                Cursor::Grabbing if cfg!(windows) => CursorIcon::Default,
-                Cursor::Grabbing => CursorIcon::Grabbing,
-                Cursor::ResizeHorizontal => CursorIcon::EwResize,
-                Cursor::ResizeVertical => CursorIcon::NsResize,
-                Cursor::ResizeNwSe => CursorIcon::NwseResize,
-                Cursor::ResizeNeSw => CursorIcon::NeswResize,
-                Cursor::NotAllowed => CursorIcon::NotAllowed,
-            };
-            match live.hand.clone().filter(|_| live.cursor == Cursor::Grabbing) {
-                Some(hand) => live.window.set_cursor(hand),
-                None => live.window.set_cursor(icon),
-            }
+            show_cursor(&live.window, live.cursor, live.hand.as_ref())
         }
         self.was_animating = self.ctx.wants_repaint();
         self.redraw |= self.was_animating;
@@ -1031,7 +1060,8 @@ impl<A: App> Host<A> {
                     self.away = None;
                     self.reopen(el);
                     // The first picture is there before the window is.
-                    if self.wake() {
+                    let empty = self.live.as_ref().is_some_and(|l| l.renderer.is_some() && l.config.width <= 1);
+                    if self.wake() || empty {
                         let begun = Instant::now();
                         self.frame();
                         // macOS may keep back the frames of a window that nobody sees.
@@ -1052,54 +1082,188 @@ impl<A: App> Host<A> {
         }
     }
 
-    fn key(&mut self, k: &WKey, physical: PhysicalKey) -> Option<Key> {
-        Some(match k {
-            WKey::Named(n) => match n {
-                NamedKey::Enter => Key::Enter,
-                NamedKey::Escape => Key::Escape,
-                NamedKey::Tab => Key::Tab,
-                NamedKey::Space => Key::Space,
-                NamedKey::Backspace => Key::Backspace,
-                NamedKey::Delete => Key::Delete,
-                NamedKey::ArrowLeft => Key::Left,
-                NamedKey::ArrowRight => Key::Right,
-                NamedKey::ArrowUp => Key::Up,
-                NamedKey::ArrowDown => Key::Down,
-                NamedKey::Home => Key::Home,
-                NamedKey::End => Key::End,
-                NamedKey::PageUp => Key::PageUp,
-                NamedKey::PageDown => Key::PageDown,
-                NamedKey::F1 => Key::F(1),
-                NamedKey::F2 => Key::F(2),
-                NamedKey::F3 => Key::F(3),
-                NamedKey::F4 => Key::F(4),
-                NamedKey::F5 => Key::F(5),
-                NamedKey::F6 => Key::F(6),
-                NamedKey::F7 => Key::F(7),
-                NamedKey::F8 => Key::F(8),
-                NamedKey::F9 => Key::F(9),
-                NamedKey::F10 => Key::F(10),
-                NamedKey::F11 => Key::F(11),
-                NamedKey::F12 => Key::F(12),
-                NamedKey::F13 => Key::F(13),
-                NamedKey::F14 => Key::F(14),
-                NamedKey::F15 => Key::F(15),
-                NamedKey::F16 => Key::F(16),
-                NamedKey::F17 => Key::F(17),
-                NamedKey::F18 => Key::F(18),
-                NamedKey::F19 => Key::F(19),
-                NamedKey::F20 => Key::F(20),
-                NamedKey::F21 => Key::F(21),
-                NamedKey::F22 => Key::F(22),
-                NamedKey::F23 => Key::F(23),
-                NamedKey::F24 => Key::F(24),
-                _ => return None,
-            },
-            WKey::Character(s) => Key::Char(shortcut_letter(s.chars().next()?, physical)),
-            // With Option some letters of macOS wait for the one they are an accent of.
-            WKey::Dead(_) => Key::Char(letter(physical).or_else(|| place(physical))?),
+}
+
+fn key(k: &WKey, physical: PhysicalKey) -> Option<Key> {
+    Some(match k {
+        WKey::Named(n) => match n {
+            NamedKey::Enter => Key::Enter,
+            NamedKey::Escape => Key::Escape,
+            NamedKey::Tab => Key::Tab,
+            NamedKey::Space => Key::Space,
+            NamedKey::Backspace => Key::Backspace,
+            NamedKey::Delete => Key::Delete,
+            NamedKey::ArrowLeft => Key::Left,
+            NamedKey::ArrowRight => Key::Right,
+            NamedKey::ArrowUp => Key::Up,
+            NamedKey::ArrowDown => Key::Down,
+            NamedKey::Home => Key::Home,
+            NamedKey::End => Key::End,
+            NamedKey::PageUp => Key::PageUp,
+            NamedKey::PageDown => Key::PageDown,
+            NamedKey::F1 => Key::F(1),
+            NamedKey::F2 => Key::F(2),
+            NamedKey::F3 => Key::F(3),
+            NamedKey::F4 => Key::F(4),
+            NamedKey::F5 => Key::F(5),
+            NamedKey::F6 => Key::F(6),
+            NamedKey::F7 => Key::F(7),
+            NamedKey::F8 => Key::F(8),
+            NamedKey::F9 => Key::F(9),
+            NamedKey::F10 => Key::F(10),
+            NamedKey::F11 => Key::F(11),
+            NamedKey::F12 => Key::F(12),
+            NamedKey::F13 => Key::F(13),
+            NamedKey::F14 => Key::F(14),
+            NamedKey::F15 => Key::F(15),
+            NamedKey::F16 => Key::F(16),
+            NamedKey::F17 => Key::F(17),
+            NamedKey::F18 => Key::F(18),
+            NamedKey::F19 => Key::F(19),
+            NamedKey::F20 => Key::F(20),
+            NamedKey::F21 => Key::F(21),
+            NamedKey::F22 => Key::F(22),
+            NamedKey::F23 => Key::F(23),
+            NamedKey::F24 => Key::F(24),
             _ => return None,
-        })
+        },
+        WKey::Character(s) => Key::Char(shortcut_letter(s.chars().next()?, physical)),
+        // With Option some letters of macOS wait for the one they are an accent of.
+        WKey::Dead(_) => Key::Char(letter(physical).or_else(|| place(physical))?),
+        _ => return None,
+    })
+}
+
+/// Takes what the person does to a window. `held` are the modifiers of the last frame. Returns `false` for
+/// what the interface has no use for.
+fn take_input(ev: WindowEvent, ppp: f32, events: &mut Vec<Event>, held: Modifiers, paste: &mut dyn FnMut() -> Option<String>) -> bool {
+    let ppp = f64::from(ppp);
+    match ev {
+        WindowEvent::CursorMoved { position, .. } => {
+            let p = position.to_logical::<f32>(ppp);
+            events.push(Event::PointerMoved(vec2(p.x, p.y)));
+        }
+        WindowEvent::CursorLeft { .. } => events.push(Event::PointerLeft),
+        WindowEvent::MouseInput { state, button, .. } => match (state, button) {
+            (ElementState::Pressed, MouseButton::Left) => events.push(Event::PointerDown),
+            (ElementState::Released, MouseButton::Left) => events.push(Event::PointerUp),
+            (ElementState::Pressed, MouseButton::Right) => events.push(Event::SecondaryDown),
+            (ElementState::Pressed, MouseButton::Back) => events.push(Event::Back),
+            (ElementState::Pressed, MouseButton::Forward) => events.push(Event::Forward),
+            _ => return false,
+        },
+        WindowEvent::Touch(t) => {
+            let p = t.location.to_logical::<f32>(ppp);
+            events.push(Event::PointerMoved(vec2(p.x, p.y)));
+            match t.phase {
+                winit::event::TouchPhase::Started => events.push(Event::PointerDown),
+                winit::event::TouchPhase::Moved => {}
+                winit::event::TouchPhase::Ended => {
+                    events.push(Event::PointerUp);
+                    events.push(Event::PointerLeft);
+                }
+                winit::event::TouchPhase::Cancelled => {
+                    events.push(Event::PointerCanceled);
+                    events.push(Event::PointerLeft);
+                }
+            }
+        }
+        WindowEvent::MouseWheel { delta, .. } => {
+            let d = match delta {
+                MouseScrollDelta::LineDelta(x, y) => vec2(x, y) * 56.0,
+                MouseScrollDelta::PixelDelta(p) => {
+                    let p = p.to_logical::<f32>(ppp);
+                    vec2(p.x, p.y)
+                }
+            };
+            events.push(Event::Scroll(d));
+        }
+        WindowEvent::ModifiersChanged(m) => {
+            let s = m.state();
+            events.push(Event::Modifiers(Modifiers {
+                shift: s.shift_key(),
+                ctrl: s.control_key(),
+                alt: s.alt_key(),
+                command: if cfg!(target_os = "macos") { s.super_key() } else { s.control_key() },
+                system: !cfg!(target_os = "macos") && s.super_key(),
+            }));
+        }
+        WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            // A whole chord may arrive between redraws. Use the most
+            // recent queued modifiers, not just the previous frame.
+            let m = events.iter().rev().find_map(|e| match e {
+                Event::Modifiers(m) => Some(*m),
+                _ => None,
+            }).unwrap_or(held);
+            if let Some(k) = key(&event.logical_key, event.physical_key) {
+                if let Some(c) = place(event.physical_key) {
+                    events.push(Event::Place(c));
+                }
+                if k == Key::Char('v') && m.command && !m.alt {
+                    if let Some(t) = paste() {
+                        events.push(Event::Paste(t));
+                    }
+                }
+                events.push(if event.repeat { Event::Repeat(k) } else { Event::Key(k) });
+            }
+            if !m.command
+                && let Some(t) = &event.text
+                && !t.chars().all(char::is_control)
+            {
+                events.push(Event::Text(t.to_string()));
+            }
+        }
+        WindowEvent::Ime(Ime::Commit(t)) => {
+            events.push(Event::Preedit(String::new(), None));
+            events.push(Event::Text(t));
+        }
+        WindowEvent::Ime(Ime::Preedit(t, c)) => events.push(Event::Preedit(t, c)),
+        WindowEvent::Ime(Ime::Disabled) => events.push(Event::Preedit(String::new(), None)),
+        WindowEvent::Focused(f) => events.push(Event::Focus(f)),
+        _ => return false,
+    }
+    true
+}
+
+fn paste(el: &ActiveEventLoop, clipboard: &mut Option<Clipboard>) -> Option<String> {
+    if clipboard.is_none() {
+        *clipboard = Clipboard::new(el)
+    }
+    clipboard.as_mut().and_then(Clipboard::text)
+}
+
+/// Takes what a screen reader asks of the window that `ctx` describes.
+fn hear(ev: &accesskit_winit::WindowEvent, ctx: &mut Context, events: &mut Vec<Event>) {
+    use accesskit_winit::WindowEvent as W;
+    match ev {
+        W::InitialTreeRequested => ctx.set_accessibility(true),
+        W::ActionRequested(req) => {
+            if let Some((id, a)) = crate::accessibility::from_accesskit(req, ctx.access_nodes()) {
+                events.push(Event::Access(id, a));
+            }
+        }
+        W::AccessibilityDeactivated => ctx.set_accessibility(false),
+    }
+}
+
+/// `hand` is the closed one, where the system has none.
+fn show_cursor(window: &Window, cursor: Cursor, hand: Option<&CustomCursor>) {
+    let icon = match cursor {
+        Cursor::Default | Cursor::Hidden => CursorIcon::Default,
+        Cursor::Pointer => CursorIcon::Pointer,
+        Cursor::Text => CursorIcon::Text,
+        Cursor::Grab => CursorIcon::Default,
+        Cursor::Grabbing if cfg!(windows) => CursorIcon::Default,
+        Cursor::Grabbing => CursorIcon::Grabbing,
+        Cursor::ResizeHorizontal => CursorIcon::EwResize,
+        Cursor::ResizeVertical => CursorIcon::NsResize,
+        Cursor::ResizeNwSe => CursorIcon::NwseResize,
+        Cursor::ResizeNeSw => CursorIcon::NeswResize,
+        Cursor::NotAllowed => CursorIcon::NotAllowed,
+    };
+    match hand.filter(|_| cursor == Cursor::Grabbing) {
+        Some(hand) => window.set_cursor(hand.clone()),
+        None => window.set_cursor(icon),
     }
 }
 
@@ -1193,7 +1357,6 @@ fn shortcut_letters_follow_non_latin_key_positions() {
 
 impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn user_event(&mut self, el: &ActiveEventLoop, ev: HostEvent) {
-        use accesskit_winit::WindowEvent as W;
         let ev = match ev {
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
@@ -1203,19 +1366,17 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 return;
             }
         };
-        match ev.window_event {
-            W::InitialTreeRequested => self.ctx.set_accessibility(true),
-            W::ActionRequested(req) => {
-                if let Some((id, a)) = crate::accessibility::from_accesskit(&req, self.ctx.access_nodes()) {
-                    self.events.push(Event::Access(id, a));
-                }
-            }
-            W::AccessibilityDeactivated => self.ctx.set_accessibility(false),
+        if self.live.as_ref().is_some_and(|l| l.window.id() == ev.window_id) {
+            hear(&ev.window_event, &mut self.ctx, &mut self.events);
+            self.redraw = true;
+        } else {
+            self.side_access(ev.window_id, &ev.window_event)
         }
-        self.redraw = true;
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.sides.clear();
+        self.spare = None;
         self.clipboard = None;
     }
 
@@ -1247,8 +1408,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         // The app has shut down, or this is the rest of a window that was destroyed to hide it.
-        if el.exiting() || self.live.as_ref().is_none_or(|l| l.window.id() != id) {
+        if el.exiting() {
             return;
+        }
+        if self.live.as_ref().is_none_or(|l| l.window.id() != id) {
+            return self.side_event(el, id, ev);
         }
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
@@ -1258,7 +1422,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
         let ppp = self.live.as_ref().map_or(1.0, |l| {
             let (size, scale) = (l.window.inner_size(), l.window.scale_factor());
-            pixels_per_point(size, scale, self.app.zoom(), self.options.min_size).into()
+            pixels_per_point(size, scale, self.app.zoom(), self.options.min_size)
         });
         let mut dirty = true;
         let label = match &ev {
@@ -1284,90 +1448,6 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.frame();
                 dirty = false;
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                let p = position.to_logical::<f32>(ppp);
-                self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
-            }
-            WindowEvent::CursorLeft { .. } => self.events.push(Event::PointerLeft),
-            WindowEvent::MouseInput { state, button, .. } => match (state, button) {
-                (ElementState::Pressed, MouseButton::Left) => self.events.push(Event::PointerDown),
-                (ElementState::Released, MouseButton::Left) => self.events.push(Event::PointerUp),
-                (ElementState::Pressed, MouseButton::Right) => self.events.push(Event::SecondaryDown),
-                (ElementState::Pressed, MouseButton::Back) => self.events.push(Event::Back),
-                (ElementState::Pressed, MouseButton::Forward) => self.events.push(Event::Forward),
-                _ => dirty = false,
-            },
-            WindowEvent::Touch(t) => {
-                let p = t.location.to_logical::<f32>(ppp);
-                self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
-                match t.phase {
-                    winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
-                    winit::event::TouchPhase::Moved => {}
-                    winit::event::TouchPhase::Ended => {
-                        self.events.push(Event::PointerUp);
-                        self.events.push(Event::PointerLeft);
-                    }
-                    winit::event::TouchPhase::Cancelled => {
-                        self.events.push(Event::PointerCanceled);
-                        self.events.push(Event::PointerLeft);
-                    }
-                }
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let d = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => vec2(x, y) * 56.0,
-                    MouseScrollDelta::PixelDelta(p) => {
-                        let p = p.to_logical::<f32>(ppp);
-                        vec2(p.x, p.y)
-                    }
-                };
-                self.events.push(Event::Scroll(d));
-            }
-            WindowEvent::ModifiersChanged(m) => {
-                let s = m.state();
-                self.events.push(Event::Modifiers(Modifiers {
-                    shift: s.shift_key(),
-                    ctrl: s.control_key(),
-                    alt: s.alt_key(),
-                    command: if cfg!(target_os = "macos") { s.super_key() } else { s.control_key() },
-                    system: !cfg!(target_os = "macos") && s.super_key(),
-                }));
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                // A whole chord may arrive between redraws. Use the most
-                // recent queued modifiers, not just the previous frame.
-                let m = self.events.iter().rev().find_map(|e| match e {
-                    Event::Modifiers(m) => Some(*m),
-                    _ => None,
-                }).unwrap_or(self.ctx.input.modifiers);
-                if let Some(k) = self.key(&event.logical_key, event.physical_key) {
-                    if let Some(c) = place(event.physical_key) {
-                        self.events.push(Event::Place(c));
-                    }
-                    if k == Key::Char('v') && m.command && !m.alt {
-                        if self.clipboard.is_none() {
-                            self.clipboard = Clipboard::new(el);
-                        }
-                        if let Some(t) = self.clipboard.as_mut().and_then(Clipboard::text) {
-                            self.events.push(Event::Paste(t));
-                        }
-                    }
-                    self.events.push(if event.repeat { Event::Repeat(k) } else { Event::Key(k) });
-                }
-                if !m.command
-                    && let Some(t) = &event.text
-                    && !t.chars().all(char::is_control)
-                {
-                    self.events.push(Event::Text(t.to_string()));
-                }
-            }
-            WindowEvent::Ime(Ime::Commit(t)) => {
-                self.events.push(Event::Preedit(String::new(), None));
-                self.events.push(Event::Text(t));
-            }
-            WindowEvent::Ime(Ime::Preedit(t, c)) => self.events.push(Event::Preedit(t, c)),
-            WindowEvent::Ime(Ime::Disabled) => self.events.push(Event::Preedit(String::new(), None)),
-            WindowEvent::Focused(f) => self.events.push(Event::Focus(f)),
             WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
             WindowEvent::Moved(_) => {
                 self.look_at = Instant::now();
@@ -1377,7 +1457,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             | WindowEvent::ScaleFactorChanged { .. }
             | WindowEvent::Occluded(false)
             | WindowEvent::ThemeChanged(_) => self.exposed = true,
-            _ => dirty = false,
+            ev => {
+                let clipboard = &mut self.clipboard;
+                dirty = take_input(ev, ppp, &mut self.events, self.ctx.input.modifiers, &mut || paste(el, clipboard))
+            }
         }
         self.redraw |= dirty;
         if dirty
@@ -1397,7 +1480,21 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if el.exiting() {
             return;
         }
+        self.sync_sides(el);
         let now = Instant::now();
+        let until = self.pace(now);
+        let sides = self.pace_sides(now);
+        el.set_control_flow(match [until, sides].into_iter().flatten().min() {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
+    }
+}
+
+impl<A: App> Host<A> {
+    /// Asks for a frame of the main window when one is due, and looks after it while it is out of sight.
+    /// Returns when to do so again.
+    fn pace(&mut self, now: Instant) -> Option<Instant> {
         let hidden = match &self.live {
             Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
             None => self.parked.is_some(),
@@ -1421,15 +1518,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.away = Some((since, true));
                 self.rest();
             }
-            if closed && !self.asleep && now.duration_since(since) >= SLEEP_AFTER {
+            if closed && !self.asleep && self.sides.is_empty() && now.duration_since(since) >= SLEEP_AFTER {
                 self.sleep();
             }
             self.was_animating = false;
             self.redraw = true;
-            el.set_control_flow(ControlFlow::WaitUntil(self.last + dt));
-            return;
+            return Some(self.last + dt);
         }
-        let Some(live) = &mut self.live else { return el.set_control_flow(ControlFlow::Wait) };
+        let live = self.live.as_mut()?;
         if self.wake_at.is_some_and(|at| at <= now) {
             self.wake_at = None;
             self.redraw = true;
@@ -1438,8 +1534,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced, self.info.refresh_hz) {
                 let ready = self.last + dt;
                 if now < ready {
-                    el.set_control_flow(ControlFlow::WaitUntil(ready));
-                    return;
+                    return Some(ready);
                 }
             }
             let rest_at = *self.asked.get_or_insert(now) + REST_AFTER;
@@ -1449,8 +1544,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.unseen = true;
                 self.rest();
             }
-            el.set_control_flow(if self.unseen { ControlFlow::Wait } else { ControlFlow::WaitUntil(rest_at) });
-            return;
+            return (!self.unseen).then_some(rest_at);
         }
         // Nothing to draw, but measurements may still be on their way.
         let mut until = self.wake_at;
@@ -1463,10 +1557,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             let soon = now + Duration::from_millis(8);
             until = Some(until.map_or(soon, |at| at.min(soon)));
         }
-        el.set_control_flow(match until {
-            Some(at) => ControlFlow::WaitUntil(at),
-            None => ControlFlow::Wait,
-        });
+        until
     }
 }
 

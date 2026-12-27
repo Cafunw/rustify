@@ -401,7 +401,7 @@ impl Desk {
         if ctx.input.take_key(Key::Char('n')) || ctx.input.take_key(Key::Char('N')) {
             self.pick_visual(ctx, Pick::Next)
         }
-        self.shortcuts_among(ctx, |a| {
+        self.pressed_among(ctx, |a| {
             matches!(a, Play | Previous | Next | SeekBack | SeekAhead | Louder | Quieter | Mute | Shuffle | Repeat | Like | SingAlong | Lyrics | FullScreen | Visualizer)
         })
     }

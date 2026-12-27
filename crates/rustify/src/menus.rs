@@ -421,6 +421,7 @@ enum Do {
     Sing,
     Mini,
     FullScreen,
+    OwnWindow,
 }
 use Menu::*;
 
@@ -1441,6 +1442,9 @@ impl Desk {
                 if self.can_mini_player() {
                     list.push(Entry::new(Icon::MiniPlayer, tr("Mini player"), Do::Mini))
                 }
+                if self.can_stand_aside() {
+                    list.push(Entry::switch(Icon::Window, tr("Player in its own window"), self.v.beside.aside.on, Do::OwnWindow))
+                }
                 if self.movie.available == Some(true) {
                     list.push(Entry::switch(Icon::Photo, tr("Canvas video"), self.extra.canvas, Do::Canvas))
                 }
@@ -2371,6 +2375,7 @@ impl Desk {
                 Do::Skip => self.skip(1),
                 Do::Mini => self.v.mini_requested = true,
                 Do::FullScreen => self.full_screen(),
+                Do::OwnWindow => self.show_aside(!self.v.beside.aside.on),
                 Do::Edit(u) => {
                     if let Some(Page::List(p)) = self.pages.get(&Route::item(&u)).map(AsRef::as_ref)
                     {

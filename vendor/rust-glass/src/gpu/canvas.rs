@@ -140,7 +140,7 @@ impl Renderer {
                 let view = t.create_view(&Default::default());
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("canvas"),
-                    layout: &self.image_layout,
+                    layout: &self.layouts.image,
                     entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
                 });
                 (t, view, group)

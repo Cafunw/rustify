@@ -348,6 +348,9 @@ pub struct Context {
     tilt: Vec2,
     scroll_energy: f32,
     toasts: Vec<crate::widgets::toast::ToastState>,
+    /// Set in a frame of a window beside the main one, it gives the messages of that frame to the main
+    /// window. For one that is too small for them.
+    pub toasts_in_main: bool,
     pub(crate) toast_pressed: Option<u64>,
     open_popups: HashMap<Id, bool>,
     /// The popup that the press going on now has closed.
@@ -392,12 +395,43 @@ impl Default for Context {
 impl Context {
     /// Creates the state of a window with the default theme.
     pub fn new() -> Self {
+        Self::with(TextEngine::new())
+    }
+
+    /// The state of another window, which has text and images only while [`Self::trade`] lends them.
+    pub(crate) fn beside(main: &Self) -> Self {
+        let mut ctx = Self::with(TextEngine::hollow());
+        ctx.graphics = main.graphics.clone();
+        ctx.waker = main.waker.clone();
+        ctx.paint.software = main.paint.software;
+        ctx.follow(main);
+        ctx
+    }
+
+    /// Takes over the appearance of the main window.
+    pub(crate) fn follow(&mut self, main: &Self) {
+        if self.theme != main.theme {
+            self.theme = main.theme.clone()
+        }
+        self.quality = main.quality;
+        self.retention = main.retention;
+    }
+
+    /// Lends fonts, glyphs and the numbers of images to another window. The same call takes them back.
+    pub(crate) fn trade(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.text, &mut other.text);
+        std::mem::swap(&mut self.uploads, &mut other.uploads);
+        std::mem::swap(&mut self.removed_images, &mut other.removed_images);
+        std::mem::swap(&mut self.next_image, &mut other.next_image);
+    }
+
+    fn with(text: TextEngine) -> Self {
         Self {
             input: Input::new(),
             theme: Theme::default(),
             paint: Paint::default(),
             graphics: String::new(),
-            text: TextEngine::new(),
+            text,
             time: 0.0,
             dt: 0.0,
             frame: 0,
@@ -436,6 +470,7 @@ impl Context {
             tilt: Vec2::ZERO,
             scroll_energy: 0.0,
             toasts: Vec::new(),
+            toasts_in_main: false,
             toast_pressed: None,
             open_popups: HashMap::new(),
             dismissed: None,
@@ -574,7 +609,9 @@ impl Context {
             Some((id, frames)) if frames > 0 => Some((id, frames - 1)),
             _ => None,
         };
-        crate::widgets::toast::show_toasts(self);
+        if !self.toasts_in_main {
+            crate::widgets::toast::show_toasts(self)
+        }
         if self.input.released || !self.input.down {
             self.dismissed = None;
             self.active = None;

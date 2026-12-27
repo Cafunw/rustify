@@ -1,12 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod api;
 mod apple;
+mod aside;
 mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
 mod backup;
 mod beat;
+mod beside;
 mod chrome;
 mod columns;
 mod connect;
@@ -66,6 +68,7 @@ mod native;
 mod notices;
 mod offline;
 mod orders;
+mod overlay;
 mod pace;
 mod pages;
 mod picking;
@@ -95,6 +98,7 @@ mod transpose;
 mod tray;
 mod ui_kit;
 mod updater;
+mod upnext;
 mod versions;
 mod visual;
 mod worker;
@@ -102,7 +106,7 @@ mod worker;
 use motion::Move;
 use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
 use model::*;
-use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect};
+use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect, Screen, WindowInfo, WindowPlace, WindowSpec};
 use rustify_core::{
     actions, canvas,
     catalog::*,
@@ -197,7 +201,7 @@ impl Rustify {
         let front = there && self.window.as_ref().is_some_and(|w| w.has_focus());
         if let Some(d) = self.desk.as_mut() {
             d.v.behind = !front;
-            d.v.mini_there = there && self.mini.active()
+            d.v.mini_there = there && self.mini.active() || d.v.beside.aside.on
         }
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
@@ -222,6 +226,18 @@ impl Rustify {
                 tray::Command::Previous => {
                     if let Some(d) = self.desk.as_mut() {
                         d.skip(-1)
+                    }
+                }
+                tray::Command::Lyrics => {
+                    if let Some(d) = self.desk.as_mut() {
+                        d.show_overlay(!d.extra.desk_lyrics);
+                        d.save()
+                    }
+                }
+                tray::Command::LockLyrics => {
+                    if let Some(d) = self.desk.as_mut() {
+                        d.lock_overlay(!d.extra.desk_lyrics_locked);
+                        d.save()
                     }
                 }
             }
@@ -503,6 +519,22 @@ impl Rustify {
     fn skin(&self) -> Option<Skin> {
         self.desk.as_ref().map_or(self.stored_skin, |d| d.extra.skin)
     }
+    /// How large the interface is, for the size of the version and what the listener chose.
+    fn usual_zoom(&self) -> f32 {
+        // Spotify's 100 % is about a step smaller than the glass layout's usual size.
+        let usual = match self.skin() {
+            Some(Skin::Spotify) => USUAL * 0.9,
+            // As large as everything else on a Mac.
+            Some(Skin::Apple) => 1.,
+            _ => USUAL,
+        };
+        usual
+            * self.display.unwrap_or(1.)
+            * self
+                .desk
+                .as_ref()
+                .map_or_else(|| zoom(self.stored_zoom), |d| zoom(d.extra.zoom))
+    }
     fn apply_skin(&self, ctx: &mut Context) {
         let skin = self.skin().unwrap_or_default();
         css::set_skin(skin);
@@ -517,22 +549,10 @@ fn chosen_limit(d: &Desk) -> Option<Duration> {
 impl App for Rustify {
     fn zoom(&self) -> f32 {
         // The mini player is small whatever the size of everything else.
-        if self.mini.active() {
-            return 1.;
-        }
-        // Spotify's 100 % is about a step smaller than the glass layout's usual size.
-        let usual = match self.skin() {
-            Some(Skin::Spotify) => USUAL * 0.9,
-            // As large as everything else on a Mac.
-            Some(Skin::Apple) => 1.,
-            _ => USUAL,
-        };
-        usual
-            * self.display.unwrap_or(1.)
-            * self
-                .desk
-                .as_ref()
-                .map_or_else(|| zoom(self.stored_zoom), |d| zoom(d.extra.zoom))
+        if self.mini.active() { 1. } else { self.usual_zoom() }
+    }
+    fn window_zoom(&self, key: &'static str) -> f32 {
+        if key == beside::PLAYER { self.usual_zoom() } else { 1. }
     }
     fn decorations(&self) -> bool {
         !chrome::OWN_FRAME
@@ -563,9 +583,12 @@ impl App for Rustify {
             if let Some(media) = &mut d.media {
                 d.v.media_error = media.sync(&a).is_err();
             }
-            if d.v.connect_remote.is_empty() {
+            // A window beside this one follows the player itself, or it would miss that the song is another.
+            if d.v.connect_remote.is_empty() && !d.v.beside.any {
                 d.audio = a;
             }
+            // The last of them has closed, and nobody sees what arrives.
+            d.art.away |= !d.v.beside.any;
             d.sleep_poll(None);
             d.count_listening();
             d.tell_song();
@@ -577,8 +600,34 @@ impl App for Rustify {
     }
     fn rest(&mut self, ctx: &mut Context) {
         if let Some(d) = &mut self.desk {
-            d.movie.release_video(ctx);
+            if !d.v.beside.aside.shows_cover() {
+                d.movie.release_video(ctx)
+            }
             d.art.rest(ctx);
+        }
+    }
+    fn windows(&mut self, screens: &dyn Fn() -> Vec<Screen>) -> Vec<WindowSpec> {
+        let mut all = self.desk.as_mut().map_or_else(Vec::new, |d| d.windows_beside(screens));
+        if let Some(s) = all.iter_mut().find(|s| s.key == beside::PLAYER) {
+            // What it has to have room for grows with everything else.
+            let z = self.usual_zoom();
+            s.min_size = (s.min_size.0 * z, s.min_size.1 * z)
+        }
+        all
+    }
+    fn update_window(&mut self, key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>) {
+        if let (Some(d), Some(glow)) = (self.desk.as_mut(), self.glow) {
+            d.draw_beside(key, ctx, info, glow)
+        }
+    }
+    fn window_moved(&mut self, key: &'static str, place: WindowPlace) {
+        if let Some(d) = &mut self.desk {
+            d.moved_beside(key, place)
+        }
+    }
+    fn window_closed(&mut self, key: &'static str) {
+        if let Some(d) = &mut self.desk {
+            d.closed_beside(key)
         }
     }
     fn sleep(&mut self, ctx: &mut Context) {
@@ -673,6 +722,7 @@ impl App for Rustify {
         let used = i.down || i.delta != Vec2::ZERO || i.scroll != Vec2::ZERO || !i.keys.is_empty() || !i.text.is_empty();
         self.tidy.tick(ctx.time, used || self.loading());
         if let Some(d) = self.desk.as_mut() {
+            d.v.beside.main_draws(ctx);
             d.pump_hotkeys(ctx);
             let limit = chosen_limit(d);
             d.pace.feed(info, limit, ctx.time);
