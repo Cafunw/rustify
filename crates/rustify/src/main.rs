@@ -686,6 +686,7 @@ impl App for Rustify {
             d.v.app_icons = None;
             d.movie.release_video(ctx);
             d.v.mini_artwork.clear(ctx);
+            d.v.visual.sleep();
             d.art.sleep();
         }
         memory::give_back()

@@ -194,8 +194,8 @@ impl Desk {
     }
     /// The Canvas of the current track when it has one and it is wanted, otherwise its cover.
     pub fn now_art(&mut self, ui: &mut Ui, a: Rect) {
-        if let Some(c) = self.audio.now_playing.as_ref().and_then(|t| self.art.color(&t.art)) {
-            beat::light(ui, a, Corner::Radius(cover_radius(a.width())), glow_color(c))
+        if let Some(c) = self.audio.now_playing.as_ref().and_then(|t| self.art.palette(&t.art)) {
+            beat::light(ui, a, Corner::Radius(cover_radius(a.width())), cover_light(c))
         }
         let video = self.extra.canvas && !self.movie.frames.is_empty() && self.audio.now_playing.as_ref().is_some_and(|t| t.uri == self.movie.uri);
         if video {

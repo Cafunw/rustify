@@ -291,8 +291,7 @@ impl Desk {
     }
     fn open_setting(&mut self, name: &str) {
         self.v.expanded = false;
-        self.go(Route::Settings);
-        self.v.settings_query = name.to_owned()
+        self.show_setting(name)
     }
     /// Does what its button says. Returns whether there is nothing more to see after that.
     fn change_reason(&mut self, ctx: &mut Context, r: &Reason) -> bool {

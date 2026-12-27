@@ -106,12 +106,13 @@ async fn headphones_leave_and_come_back() {
     css::set_skin(Skin::Glass);
 }
 
-/// The same card in a small window, over the big player and in a long language, and sent away by hand.
+/// The same card in a small window, over the big player, over the visualizer and in a long language, and sent away by
+/// hand.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn headphones_leave_a_small_window() {
     for (skin, tag) in skins() {
-        for (size, name, device) in [(SMALL, "small", "Headphones"), (NORMAL, "stage", "Headphones"), (SMALL, "long", "Headphones of Mira (Hands-Free AG Audio)")] {
+        for (size, name, device) in [(SMALL, "small", "Headphones"), (NORMAL, "stage", "Headphones"), (NORMAL, "picture", "Headphones"), (SMALL, "long", "Headphones of Mira (Hands-Free AG Audio)")] {
             pretend::plug(device, true);
             let mut w = Walk::new(size).await;
             w.app.0.set_skin(&mut w.host.ctx, skin);
@@ -120,10 +121,29 @@ async fn headphones_leave_a_small_window() {
                 w.desk().expand_player();
                 w.wait().await;
             }
+            if name == "picture" {
+                w.tap(Key::Char('v'));
+                w.wait().await;
+                w.frames(60);
+                assert!(w.desk().v.visual.covers(), "{tag}")
+            }
             pretend::unplug(device);
             until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
             w.wait().await;
             w.save(&format!("unplugged-{tag}-{name}"));
+            if name == "picture" {
+                // It stays in sight while the visualizer goes, and lies on top of it.
+                w.tap(Key::Char('v'));
+                w.strip(&format!("unplugged-{tag}-over"), Rect { min: vec2(NORMAL.0 as f32 - 460., 0.), max: vec2(NORMAL.0 as f32, NORMAL.1 as f32) }, 40, 5);
+                w.wait().await;
+                w.save(&format!("unplugged-{tag}-picture-gone"));
+                w.tap(Key::Char('v'));
+                w.wait().await;
+                w.frames(60);
+                w.click("Play here");
+                until(&mut w, "the music goes on", |d| d.audio.is_playing()).await;
+                continue;
+            }
             for label in ["Play here", "Always go on"] {
                 let a = w.node(label).unwrap_or_else(|| panic!("{tag} {name}: no {label}")).rect;
                 assert!(w.host.ctx.screen.contains(a.min) && w.host.ctx.screen.contains(a.max), "{tag} {name}: {label} at {a:?}");

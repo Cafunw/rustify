@@ -112,6 +112,8 @@ async fn signal_path() {
                 // Music has no room for it on its bar.
                 w.click("More controls");
                 w.wait().await;
+                w.click("Sound");
+                w.wait().await;
                 w.save(&format!("sound-path-{tag}-menu"));
                 w.click("Signal path");
             }
@@ -136,8 +138,12 @@ async fn signal_path() {
             w.wait().await;
             assert!(w.desk().route == Route::Settings && !w.host.ctx.popup_open(Desk::signal_id()));
             w.save(&format!("sound-path-{tag}-settings"));
+            // It leads to this one setting, and the next visit has all of them again.
+            assert_eq!(w.desk().v.settings_query, "Equalizer");
+            w.go(Route::item("spotify:album:water")).await;
+            w.go(Route::Settings).await;
+            assert!(w.desk().v.settings_query.is_empty(), "{tag}");
             // The same button is in the settings, next to what plays.
-            w.desk().v.settings_query.clear();
             w.scroll_to("Signal path", 300.).await;
             w.click("Signal path");
             w.wait().await;
@@ -146,6 +152,12 @@ async fn signal_path() {
             w.tap(Key::Escape);
             w.wait().await;
             assert!(!w.host.ctx.popup_open(Desk::signal_id()));
+            // The words before it are longer here, and the page is narrower beside a panel.
+            i18n::set(i18n::Language::Spanish);
+            w.desk().v.pane = Pane::Queue;
+            w.wait().await;
+            w.save(&format!("sound-path-{tag}-narrow"));
+            i18n::set(i18n::Language::English);
         }
     }
     // A song from Spotify that was made smaller, and nothing at all.
@@ -182,6 +194,8 @@ async fn the_next_room() {
                     w.click(label)
                 } else {
                     w.click("More controls");
+                    w.frames(40);
+                    w.click("Sound");
                     w.frames(40);
                     w.click("Distance")
                 }

@@ -372,7 +372,8 @@ impl Desk {
             Action::Shuffle | Action::Repeat if self.audio.context_uri == rustify_core::dj::URI => (),
             Action::Shuffle => self.toggle_shuffle_active(),
             Action::Repeat => self.cycle_repeat_active(),
-            Action::Lyrics if self.v.visual.open => self.visual_words(),
+            // It fills the main window. The player's own window keeps its own lyrics and its own full screen.
+            Action::Lyrics if self.v.visual.open && !self.v.apart => self.visual_words(),
             Action::Lyrics if self.v.expanded => self.show_mode(if self.v.stage.mode == 1 { 0 } else { 1 }),
             Action::Lyrics => self.flip(Pane::Lyrics),
             Action::Queue => self.flip(Pane::Queue),
@@ -394,7 +395,7 @@ impl Desk {
                 ctx.close_popups();
                 self.history_forward()
             }
-            Action::FullScreen if self.v.visual.open => self.visual_full(),
+            Action::FullScreen if self.v.visual.open && !self.v.apart => self.visual_full(),
             Action::FullScreen => {
                 ctx.close_popups();
                 self.full_screen()

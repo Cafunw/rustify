@@ -366,11 +366,11 @@ impl Desk {
         draw_light(ui, vec2(a.left() + 4., a.center().y), 6. + hot, color);
         text(ui, sub(a, 13., 0., (a.width() - 13.).max(0.), a.height()), line, size, Weight::Regular, muted_color().lerp(WHITE, hot))
     }
-    /// The button at the end of a line in the settings.
-    pub fn signal_button(&mut self, ui: &mut Ui, a: Rect) {
-        let Some(light) = self.signal_light() else { return };
+    /// The button at the end of a line in the settings. Returns what is left of the line before it.
+    pub fn signal_button(&mut self, ui: &mut Ui, a: Rect) -> Rect {
+        let Some(light) = self.signal_light() else { return a };
         let label = tr("Signal path");
-        let w = button_width(ui, label, 13., 15., 0.) + 14.;
+        let w = button_width(ui, label, 13., 26. + 14., 0.);
         let b = sub(a, a.width() - w, (a.height() - 28.) * 0.5, w, 28.);
         let (r, hot) = hit(ui, "signal-button", b, label);
         ui.painter().fill(b, Corner::Capsule, Color::white(0.08 + 0.08 * hot));
@@ -382,6 +382,7 @@ impl Desk {
             // The bar would take it over.
             self.v.signal.elsewhere = true
         }
+        Rect { max: vec2(b.left() - 12., a.bottom()), ..a }
     }
 
     pub fn signal_path(&mut self, ctx: &mut Context) {
@@ -467,8 +468,7 @@ impl Desk {
         });
         if let Some(setting) = goes {
             ctx.set_popup(id, false);
-            self.go(Route::Settings);
-            self.v.settings_query = tr(setting).to_owned()
+            self.show_setting(tr(setting))
         }
     }
 }

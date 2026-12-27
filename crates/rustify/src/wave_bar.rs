@@ -24,15 +24,29 @@ const WIDE: f32 = 2.;
 
 /// How high each part of a song is, up to 255.
 pub type Shape = Arc<[u8; PARTS]>;
-/// The wave of a song. Nothing if it has none, and then whether Spotify has said so.
-pub struct News(String, Result<Shape, bool>);
+/// The wave of a song, or why there is none.
+pub struct News(String, Result<Shape, Without>);
+/// Where a song has no wave, so that nobody looks there again: Spotify has said so, or all of the song was read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Without {
+    asked: bool,
+    read: bool,
+}
 
 enum Known {
     /// The work on it ends when this is dropped.
     Asked(#[allow(dead_code)] Arc<()>),
     Is(Shape),
-    /// Since when, and whether Spotify has said that there is none.
-    Missing(f64, bool),
+    /// Since when.
+    Missing(f64, Without),
+}
+/// Whether to look for the wave of a song at `now`, and then whether to ask Spotify and whether to read the song.
+fn looks(known: Option<&Known>, now: f64) -> Option<(bool, bool)> {
+    match known {
+        None => Some((true, true)),
+        Some(Known::Missing(at, w)) if !(w.asked && w.read) && now - at > AGAIN => Some((!w.asked, !w.read)),
+        _ => None,
+    }
 }
 
 pub struct Wave {
@@ -132,8 +146,9 @@ pub fn clear() -> std::io::Result<()> {
 }
 
 impl Jobs {
-    /// Finds the wave of a song: where it was kept, at Spotify if `ask`, or in the song itself if that is on the disk.
-    fn wave(&self, uri: String, grid: Option<Arc<Grid>>, ask: bool, wanted: std::sync::Weak<()>) {
+    /// Finds the wave of a song: where it was kept, at Spotify if `ask`, or if `read` in the song itself, once that is on
+    /// the disk.
+    fn wave(&self, uri: String, grid: Option<Arc<Grid>>, (ask, read): (bool, bool), wanted: std::sync::Weak<()>) {
         let j = self.clone();
         let sp = rustify_core::SpClient::new(self.api.clone());
         tokio::spawn(async move {
@@ -146,20 +161,25 @@ impl Jobs {
             });
             let Ok((mut found, name)) = found.await else { return };
             let old = found.is_some();
-            let mut none = local;
+            let ask = ask && uri.starts_with("spotify:track:");
+            let mut asked = !ask;
             #[cfg(feature = "lab")]
             let grid = if lab::fixture::active() { Some(Arc::new(lab::fixture::song(&uri))) } else { grid };
-            if found.is_none() && ask && uri.starts_with("spotify:track:") {
+            if found.is_none() && ask {
                 let grid = match grid {
                     Some(grid) => Ok(grid),
                     None => sp.grid(&uri).await.map(Arc::new),
                 };
-                none = grid.is_ok();
+                asked = grid.is_ok();
                 found = grid.ok().and_then(|g| shape(&loud(&g)))
             }
             let song = uri.clone();
             let found = tokio::task::spawn_blocking(move || {
+                let mut done = !read;
                 let found = found.or_else(|| {
+                    if done {
+                        return None;
+                    }
                     let song = match local {
                         true => StreamDecoder::file(&file?).ok()?,
                         // There every song is on the disk, and silent.
@@ -167,14 +187,17 @@ impl Jobs {
                         false if lab::fixture::active() => return None,
                         false => StreamDecoder::cached(AudioCache::default_dir().open(&song)?.1).ok()?,
                     };
-                    shape(&outline(song, || wanted.strong_count() > 0)?)
+                    let loud = outline(song, || wanted.strong_count() > 0);
+                    // To read all of it once more takes as long and finds the same.
+                    done = wanted.strong_count() > 0;
+                    shape(&loud?)
                 });
                 if let Some(shape) = found.as_ref().filter(|_| !old) {
                     keep(&folder(), name, shape)
                 }
-                found
+                found.ok_or(Without { asked, read: done })
             });
-            j.send(Event::Wave(News(uri, found.await.ok().flatten().ok_or(none))))
+            j.send(Event::Wave(News(uri, found.await.unwrap_or(Err(Without { asked, read: true })))))
         });
     }
 }
@@ -257,7 +280,7 @@ impl Desk {
         let known = &mut self.v.wave.known;
         // Nobody waits for it any more if it is not there.
         if let Some(k) = known.get_mut(&uri) {
-            *k = found.map_or_else(|none| Known::Missing(ctx.time, none), Known::Is);
+            *k = found.map_or_else(|w| Known::Missing(ctx.time, w), Known::Is);
             ctx.request_repaint()
         }
     }
@@ -315,15 +338,11 @@ impl Desk {
         w.awake = ctx.animate_bool(Id::new("wave-awake"), a.playing && !a.paused, tuning).clamp(0., 1.2)
     }
     fn want_wave(&mut self, ctx: &Context, uri: &str) {
-        let ask = match self.v.wave.known.get(uri) {
-            None => true,
-            Some(Known::Missing(at, none)) if ctx.time - at > AGAIN => !none,
-            _ => return,
-        };
+        let Some(how) = looks(self.v.wave.known.get(uri), ctx.time) else { return };
         let wanted = Arc::new(());
         // The mix has it already for some.
         let grid = self.mixer.grids.get(uri).cloned().flatten();
-        self.jobs.wave(uri.into(), grid, ask, Arc::downgrade(&wanted));
+        self.jobs.wave(uri.into(), grid, how, Arc::downgrade(&wanted));
         self.v.wave.known.insert(uri.into(), Known::Asked(wanted));
     }
     pub fn wave_settings(&mut self, ui: &mut Ui) {
@@ -342,6 +361,15 @@ impl Desk {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_song_is_not_read_twice_for_nothing() {
+        let after = |asked, read, seconds: f64| looks(Some(&Known::Missing(100., Without { asked, read })), 100. + seconds);
+        assert_eq!(looks(None, 100.), Some((true, true)));
+        assert_eq!(after(true, false, AGAIN + 1.), Some((false, true)), "it may have come to the disk by now");
+        assert_eq!(after(false, true, AGAIN + 1.), Some((true, false)), "there was no answer");
+        assert_eq!(after(true, true, 9_000.), None);
+        assert_eq!(after(false, false, AGAIN - 1.), None, "not at once");
+    }
     #[test]
     fn a_song_has_a_shape() {
         // A quiet beginning, a loud middle that is louder at its end, and silence.

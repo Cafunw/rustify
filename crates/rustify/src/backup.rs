@@ -524,9 +524,7 @@ impl Desk {
                         i18n::set(language);
                         self.v.lang_at = ctx.time.max(0.001);
                     }
-                    e.tell(&self.player);
-                    self.player.set_auto_advance(self.prefs.auto_advance);
-                    self.player.set_autoplay(self.prefs.autoplay);
+                    session::tell_player(&self.player, e, &self.prefs);
                     if e.audio_quality != quality {
                         rustify_core::spclient::set_audio_quality(e.audio_quality);
                         self.player.reload_audio()

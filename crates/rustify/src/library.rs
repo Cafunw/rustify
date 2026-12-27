@@ -2158,10 +2158,11 @@ impl Desk {
                 ui.ctx.request_repaint()
             }
             let ease = t * t * (3. - 2. * t);
-            // Both notes share one slot, so "Downloads" never moves when the line changes.
+            // Both notes share one slot, so nothing below them moves when the line changes.
             let fallback = tr("Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium.");
             let fallback_layout = ui.layout_text(fallback, &TextStyle::new(14.).wrap(ui.available_width()));
             let a = row(ui, fallback_layout.size.y.max(28.));
+            let left = if self.v.stream_note.is_some() { self.signal_button(ui, a) } else { a };
             let draw_note = |ui: &mut Ui, note: &Option<(String, Option<&'static str>)>, alpha: f32| {
                 if alpha <= 0.002 {
                     return;
@@ -2173,14 +2174,16 @@ impl Desk {
                     }
                     Some((name, badge)) => {
                         let line = tf("Currently playing: {format}", &[("format", name)]);
-                        let l = ui.layout_text(&line, &TextStyle::new(14.));
+                        let badge = badge.map(|badge| ui.layout_text(badge, &TextStyle::new(11.5).weight(Weight::Semibold)));
+                        // The badge is short and says it too, so the words give way.
+                        let room = left.width() - badge.as_ref().map_or(0., |bl| bl.size.x + 32.);
+                        let style = snug(ui, &line, TextStyle::new(14.), room);
+                        let short = fitted(ui, &line, &style, room);
+                        let l = ui.layout_text(short.as_ref().map_or(&line, |s| s), &style);
                         let y = (a.center().y - l.size.y * 0.5).round();
                         ui.painter().text(vec2(a.left().round(), y), &l, muted_color().fade(alpha));
-                        if let Some(badge) = badge {
-                            let bl = ui.layout_text(badge, &TextStyle::new(11.5).weight(Weight::Semibold));
-                            let badge_w = bl.size.x + 22.;
-                            let bx = (a.left() + l.size.x + 10.).min((a.right() - badge_w).max(a.left()));
-                            let b = rect(bx, a.center().y - 11., badge_w, 22.);
+                        if let Some(bl) = badge {
+                            let b = rect(a.left() + l.size.x + 10., a.center().y - 11., bl.size.x + 22., 22.);
                             ui.painter().fill(b, Corner::Capsule, Color::hex(0x3b82f6).fade(alpha));
                             let ink = if css::apple() { always_white(ui.ctx) } else { WHITE };
                             ui.painter().text(
@@ -2192,9 +2195,6 @@ impl Desk {
                     }
                 }
             };
-            if self.v.stream_note.is_some() {
-                self.signal_button(ui, a)
-            }
             if self.v.stream_note_at > 0. && t < 1. {
                 draw_note(ui, &self.v.stream_note_prev, 1. - ease);
             }
@@ -2203,6 +2203,73 @@ impl Desk {
         self.level_setting(ui);
         self.quiet_setting(ui);
         self.transpose_settings(ui);
+        let enabled = ui.enabled;
+        if self.audio.context_uri == rustify_core::dj::URI {
+            note(ui, tr("DJ controls the order of this set. Your playback settings return when you play something else."));
+            ui.enabled = false;
+        }
+        let mut mode = match self.audio.repeat {
+            RepeatMode::Off => 0,
+            RepeatMode::Context => 1,
+            RepeatMode::Track => 2,
+        };
+        if let Some(b) = self.setting(ui, tr("Repeat")) {
+            let repeat_labels = [tr("Off"), tr("All"), tr("One")];
+            if ui
+                .in_rect("rep", b, |ui| {
+                    ui.add(Segmented::new(&mut mode, &repeat_labels).width(b.width()))
+                })
+                .changed()
+            {
+                self.set_repeat_active(
+                    [RepeatMode::Off, RepeatMode::Context, RepeatMode::Track][mode],
+                )
+            }
+        }
+        if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
+            self.flip_shuffle()
+        }
+        self.fresh_settings(ui);
+        self.skip_settings(ui);
+        self.ai_settings(ui);
+        if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
+            self.player.set_auto_advance(!self.audio.auto_advance)
+        }
+        ui.enabled = enabled;
+        if self.setting_switch(ui, tr("Remember my place in lists"), !self.extra.no_places) {
+            self.extra.no_places ^= true;
+            self.save()
+        }
+        note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
+        self.taste_settings(ui);
+        if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
+            self.extra.no_keys ^= true;
+            self.save()
+        }
+        if !self.extra.no_keys {
+            note(
+                ui,
+                if self.media.is_some() && !self.v.media_error {
+                    tr("Media session ready")
+                } else {
+                    tr("Media session unavailable. Toggle to retry.")
+                },
+            )
+        }
+        if self.setting_switch(ui, tr("Spotify Connect (beta)"), !self.extra.no_connect) {
+            self.sync_devices(self.extra.no_connect)
+        }
+        if !self.extra.no_connect {
+            note(ui, tr(&self.connect.status()));
+            if self.extra.private_session() {
+                note(
+                    ui,
+                    tr("Connect uses a private Spotify session, so Discord shows only Rustify."),
+                );
+            }
+        } else {
+            note(ui, tr("Rustify plays on its own"))
+        }
         if !searching { group(ui, tr("Downloads")); }
         if let Some(b) = self.setting(ui, tr("Download quality")) {
             let mut quality = self.extra.download_quality.index();
@@ -2259,84 +2326,6 @@ impl Desk {
                 settings_mark();
             }
             self.equalizer(ui);
-        }
-        let enabled = ui.enabled;
-        if self.audio.context_uri == rustify_core::dj::URI {
-            note(ui, tr("DJ controls the order of this set. Your playback settings return when you play something else."));
-            ui.enabled = false;
-        }
-        let mut mode = match self.audio.repeat {
-            RepeatMode::Off => 0,
-            RepeatMode::Context => 1,
-            RepeatMode::Track => 2,
-        };
-        if let Some(b) = self.setting(ui, tr("Repeat")) {
-            let repeat_labels = [tr("Off"), tr("All"), tr("One")];
-            if ui
-                .in_rect("rep", b, |ui| {
-                    ui.add(Segmented::new(&mut mode, &repeat_labels).width(b.width()))
-                })
-                .changed()
-            {
-                self.set_repeat_active(
-                    [RepeatMode::Off, RepeatMode::Context, RepeatMode::Track][mode],
-                )
-            }
-        }
-        if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
-            self.flip_shuffle()
-        }
-        self.fresh_settings(ui);
-        self.skip_settings(ui);
-        self.ai_settings(ui);
-        if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
-            self.player.set_auto_advance(!self.audio.auto_advance)
-        }
-        ui.enabled = enabled;
-        if self.setting_switch(ui, tr("Remember my place in lists"), !self.extra.no_places) {
-            self.extra.no_places ^= true;
-            self.save()
-        }
-        note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
-        self.taste_settings(ui);
-        self.wave_settings(ui);
-        self.worn_settings(ui);
-        self.past_settings(ui);
-        if self.setting_switch(ui, tr("Recommended songs below my playlists"), !self.extra.no_suggestions) {
-            self.extra.no_suggestions ^= true;
-            self.save()
-        }
-        if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
-            self.extra.canvas ^= true;
-            self.save()
-        }
-        if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
-            self.extra.no_keys ^= true;
-            self.save()
-        }
-        if !self.extra.no_keys {
-            note(
-                ui,
-                if self.media.is_some() && !self.v.media_error {
-                    tr("Media session ready")
-                } else {
-                    tr("Media session unavailable. Toggle to retry.")
-                },
-            )
-        }
-        if self.setting_switch(ui, tr("Spotify Connect (beta)"), !self.extra.no_connect) {
-            self.sync_devices(self.extra.no_connect)
-        }
-        if !self.extra.no_connect {
-            note(ui, tr(&self.connect.status()));
-            if self.extra.private_session() {
-                note(
-                    ui,
-                    tr("Connect uses a private Spotify session, so Discord shows only Rustify."),
-                );
-            }
-        } else {
-            note(ui, tr("Rustify plays on its own"))
         }
         if !searching { group(ui, tr("Appearance")); }
         if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "Liquid Glass", "interface", "Color themes"]) {
@@ -2404,6 +2393,17 @@ impl Desk {
                 ArtworkQuality::Highest => tr("Loads the original of large covers, up to 700 KB each."),
             },
         );
+        self.wave_settings(ui);
+        self.worn_settings(ui);
+        self.past_settings(ui);
+        if self.setting_switch(ui, tr("Recommended songs below my playlists"), !self.extra.no_suggestions) {
+            self.extra.no_suggestions ^= true;
+            self.save()
+        }
+        if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
+            self.extra.canvas ^= true;
+            self.save()
+        }
         let fps_labels = [tr("60 fps"), tr("90 fps"), tr("Adaptive")];
         if let Some(b) = self.setting_of(ui, tr("Frame rate limit"), &fps_labels) {
             let mut limit = match self.extra.fps_limit {
@@ -2910,8 +2910,7 @@ impl Desk {
             .button_bg
             .unwrap_or(if spotify { Color::hex(0x2a2a2a) } else { Color::hex(0x4a4163) });
         let button_text = base.button_color.unwrap_or(text);
-        let active_buttons = base.button_active_bg.unwrap_or(Color::BLUE);
-        let active_button_text = base.button_active_color.unwrap_or(WHITE);
+        let [active_buttons, _, active_button_text] = main_button(&base, false);
         let play_button = base.play_bg.unwrap_or(if spotify { Color::hex(0x1ed760) } else { text });
         let play_icon = base.play_color.unwrap_or(ink);
         let names = [

@@ -4,10 +4,12 @@
 //! a control that loses its name fails them.
 use super::*;
 pub(crate) mod audit;
+mod away;
 mod care;
 mod columns;
 mod finds;
 mod flow;
+mod folded;
 mod marks;
 mod order;
 mod output;
@@ -7927,6 +7929,8 @@ async fn glass_layout() {
         assert!(w.node("Mini player").is_none() && w.node("Full screen").is_none(), "{tag}: they are in the menu");
         w.click("More controls");
         w.wait().await;
+        w.click("Window");
+        w.wait().await;
         w.click("Mini player");
         assert!(w.desk().v.mini_requested);
     }
@@ -8075,7 +8079,7 @@ async fn menus_read_without_blur() {
         w.wait().await;
         w.save(&format!("99-{tag}-menu"));
         // The names of the songs below lie under the empty ends of these lines.
-        let lines = w.node("Move up").expect("the menu of a song").rect.union(w.node("Move down").expect("its end").rect);
+        let lines = w.node("Go to album").expect("the menu of a song").rect.union(w.node("Move").expect("its end").rect);
         let (pixels, wide) = (w.host.pixels(), w.size.0 as usize);
         let inside = (lines.top() as usize..lines.bottom() as usize).flat_map(|y| (lines.left() as usize + 145..lines.right() as usize - 40).map(move |x| (x, y)));
         let light = inside.map(|(x, y)| pixels[(y * wide + x) * 4 + 1]).max().unwrap();
@@ -9376,6 +9380,8 @@ async fn a_song_goes_into_another_key() {
         w.desk().mixer.tempos.clear();
         w.click(tr("More controls"));
         w.wait().await;
+        w.click(tr("Sound"));
+        w.wait().await;
         w.click(tr("Key"));
         w.wait().await;
         w.save(&format!("key-{tag}-4"));
@@ -9400,6 +9406,8 @@ async fn apple_key() {
         w.wait().await;
         w.click(tr("More controls"));
         w.wait().await;
+        w.click(tr("Sound"));
+        w.wait().await;
         w.save(&format!("am-key-{tag}-0-menu"));
         w.click(tr("Key"));
         w.frames(5);
@@ -9414,6 +9422,8 @@ async fn apple_key() {
         w.wait().await;
         assert!(w.node(tr("For all songs")).is_none(), "{tag}: it goes away");
         w.click(tr("More controls"));
+        w.wait().await;
+        w.click(tr("Sound"));
         w.wait().await;
         w.save(&format!("am-key-{tag}-3-shown"));
         w.click(tr("Key"));

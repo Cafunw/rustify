@@ -1,7 +1,7 @@
 //! The lyrics over the windows of other programs: the line that is sung, and what comes after it. The window
 //! stays on top and where the listener put it, and lets the pointer through once it is locked.
 use super::*;
-use beside::{settle, tool, Place, LYRICS};
+use beside::{below_the_edge, settle, tool, Place, LYRICS};
 use rust_glass::{animation::Spring, context::Cursor, geometry::lerp, text::TextLayout, Screen, WindowInfo, WindowPlace, WindowSpec};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -48,6 +48,8 @@ pub struct Over {
     at: Option<(i32, i32)>,
     /// The window has just opened.
     fresh: bool,
+    /// It has another height. Where the screens end is only known a moment later.
+    resized: bool,
     /// What there was when nothing was left to show. The window stays away until that is something else.
     rests: Option<u64>,
     /// Counts how often the listener asked for it, and what of that was drawn.
@@ -170,12 +172,23 @@ impl Desk {
         let place = self.extra.desk_lyrics_place;
         let size = place.map_or([WIDTH, tall(size)], |p| p.size);
         if !st.open {
-            (st.open, st.fresh, st.played) = (true, true, false);
+            (st.open, st.fresh, st.resized, st.played) = (true, true, true, false);
             st.at = settle(&screens(), place, size, |s, [w, h]| {
                 let up = (48. * s.scale) as i32;
                 (s.free_at.0 + (s.free_size.0 as i32 - w) / 2, s.free_at.1 + s.free_size.1 as i32 - h - up)
             })
         }
+        if let Some(at) = st.at.filter(|_| std::mem::take(&mut st.resized)) {
+            let lower = below_the_edge(Place { at: at.into(), size }, &screens()).at;
+            if lower != <[i32; 2]>::from(at) {
+                st.at = Some(lower.into());
+                if let Some(p) = &mut self.extra.desk_lyrics_place {
+                    p.at = lower
+                }
+                self.v.beside.moved = Some(Instant::now())
+            }
+        }
+        let st = &self.v.beside.lyrics;
         Some(WindowSpec {
             key: LYRICS,
             title: format!("Rustify: {}", tr("Lyrics")),
@@ -204,7 +217,8 @@ impl Desk {
         self.extra.desk_lyrics_place = Some(new);
         true
     }
-    /// Makes the letters larger or smaller, and the window as high as they need. Its lower edge stays.
+    /// Makes the letters larger or smaller, and the window as high as they need. Its lower edge stays, unless there is no
+    /// room above it.
     fn resize_overlay(&mut self, info: &WindowInfo<'_>, by: i8) {
         let was = self.extra.desk_lyrics_size;
         let steps = (was + by).clamp(-USUAL, SIZES.len() as i8 - 1 - USUAL);
@@ -218,7 +232,7 @@ impl Desk {
         let size = [old[0], tall(letters(steps)).max(LEAST.1)];
         let up = (size[1] - old[1]) as f64 * info.window.map_or(1., |w| w.scale_factor());
         let at = (at.0, at.1 - up.round() as i32);
-        st.at = Some(at);
+        (st.at, st.resized) = (Some(at), true);
         self.extra.desk_lyrics_place = Some(Place { at: at.into(), size });
         self.save()
     }
