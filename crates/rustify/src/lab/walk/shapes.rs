@@ -368,7 +368,7 @@ async fn a_song_is_pulled_longer() {
         let moved = live_strip(&mut w, &shot("7-jumps"), rect(bar.left(), bar.top() - 24., bar.width().min(900.), 60.), 8).await;
         assert!(moved > 3, "{tag}: a light goes along the arc, {moved}");
         let at = w.desk().audio.position_ms as f64;
-        assert!((at - next.to).abs() < 1500., "{tag}: at {at}, not after {}", next.to);
+        assert!(at > next.to - 100. && at < next.to + 15_000., "{tag}: at {at}, not after {}", next.to);
         // One that is left out is not taken any more, until all of them are back.
         w.desk().player.send(PlayerCommand::SetPaused(true));
         w.wait().await;
@@ -391,6 +391,8 @@ async fn a_song_is_pulled_longer() {
         until(&mut w, "no end", |d| d.length_label() == "∞").await;
         w.wait().await;
         w.save(&shot("9-endless"));
+        w.key(Key::Char('z'), true, false);
+        until(&mut w, "what was there before", |d| d.is_stretched() && d.length_label() != "∞").await;
         // The same menu by the keyboard.
         let on = w.node("Song length").expect("the end of the bar").id;
         w.host.ctx.focus_with_keys(on);

@@ -49,6 +49,8 @@ pub struct Stretch {
     /// The end that was let go: how far out it was, and when.
     back: Option<(f32, f64)>,
     without: Vec<Leap>,
+    /// The number of the last change, for Undo, and what was there before it.
+    before: Option<(u64, Option<Length>, Vec<Leap>)>,
     /// Another number for every new plan, so its arcs grow again.
     plan: u64,
     /// The jump that is played now, and since when.
@@ -232,8 +234,29 @@ impl Desk {
     }
     /// Makes the song as long as that, from where it is now. `None` gives it back its own length.
     pub fn set_song_length(&mut self, ctx: &mut Context, length: Option<Length>) {
+        self.change_length(ctx, length, self.v.stretch.without.clone())
+    }
+    fn change_length(&mut self, ctx: &mut Context, length: Option<Length>, without: Vec<Leap>) {
+        let old = (self.audio.longer.as_ref().map(|l| l.length), std::mem::replace(&mut self.v.stretch.without, without));
+        if self.apply_length(ctx, length) && (old.0 != length || old.1 != self.v.stretch.without) {
+            self.v.stretch.before = Some((self.v.undo_number, old.0, old.1));
+            self.v.undo_number += 1
+        }
+    }
+    /// The number of the last change of the length, while it can be taken back.
+    pub fn length_deed(&self) -> Option<u64> {
+        self.v.stretch.before.as_ref().filter(|_| self.can_stretch()).map(|b| b.0)
+    }
+    pub fn undo_length(&mut self, ctx: &mut Context, number: u64) -> bool {
+        let Some((_, length, without)) = self.v.stretch.before.take_if(|b| b.0 == number) else { return false };
+        self.v.stretch.without = without;
+        self.apply_length(ctx, length);
+        true
+    }
+    /// `false` if it is not to be, or has to wait.
+    fn apply_length(&mut self, ctx: &mut Context, length: Option<Length>) -> bool {
         if !self.can_stretch() {
-            return;
+            return false;
         }
         // From another length to a new one the time the pointer would need is over too.
         self.v.stretch.shown = ctx.time + 2.5;
@@ -241,14 +264,15 @@ impl Desk {
         let duration = self.audio.duration_ms;
         let longer = length.map(|l| !matches!(l, Length::Ms(ms) if ms < duration));
         if let Some(why) = longer.and_then(|longer| self.never(longer)) {
-            return ctx.toast(Some(Icon::Warning), why);
+            ctx.toast(Some(Icon::Warning), why);
+            return false;
         }
         let Found::There(places) = &self.v.stretch.found else {
             self.v.stretch.wanted = length;
             if length.is_some() {
                 self.look_for_places(ctx)
             }
-            return;
+            return false;
         };
         let places = places.clone();
         let length = length.map(|l| match l {
@@ -263,19 +287,19 @@ impl Desk {
             self.v.stretch.without.clear()
         }
         self.v.stretch.plan += 1;
-        self.player.send(PlayerCommand::SetLength { generation: self.audio.playback_generation, places, length, without: self.v.stretch.without.clone() })
+        self.player.send(PlayerCommand::SetLength { generation: self.audio.playback_generation, places, length, without: self.v.stretch.without.clone() });
+        true
     }
     /// What a listener does with one of the jumps.
     pub fn hear_leap(&mut self, leap: Leap) {
         self.player.send(PlayerCommand::HearLeap { generation: self.audio.playback_generation, leap })
     }
     pub fn leave_out_leap(&mut self, ctx: &mut Context, leap: Leap) {
-        self.v.stretch.without.push(leap);
-        self.set_song_length(ctx, self.audio.longer.as_ref().map(|l| l.length))
+        let without = self.v.stretch.without.iter().copied().chain([leap]).collect();
+        self.change_length(ctx, self.audio.longer.as_ref().map(|l| l.length), without)
     }
     pub fn bring_back_leaps(&mut self, ctx: &mut Context) {
-        self.v.stretch.without.clear();
-        self.set_song_length(ctx, self.audio.longer.as_ref().map(|l| l.length))
+        self.change_length(ctx, self.audio.longer.as_ref().map(|l| l.length), Vec::new())
     }
     pub fn left_out_leaps(&self) -> bool {
         !self.v.stretch.without.is_empty()

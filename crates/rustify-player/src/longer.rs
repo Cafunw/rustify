@@ -201,18 +201,53 @@ pub(super) mod tests {
         LocalFile { uri: URI.into(), path, title: "long".into(), artist: String::new(), album: String::new(), duration_ms: 24_000, playable: true, disk: None }
     }
 
+    fn beats() -> Vec<(u32, bool)> {
+        (0..96).map(|n| (n * 250, n % 4 == 0)).collect()
+    }
+    fn long() -> Track {
+        Track { uri: URI.into(), title: "long".into(), playable: true, duration_ms: 24_000, ..Default::default() }
+    }
+    /// The places of that song, and its generation. It plays then.
+    fn found(player: &Player) -> (Arc<Places>, u64) {
+        player.send(PlayerCommand::PlayTrack(long()));
+        let s = until(player, "the long song", |s| s.playing && s.now_playing.as_ref().is_some_and(|t| t.uri == URI));
+        let (tx, rx) = mpsc::channel();
+        player.send(PlayerCommand::FindPlaces { uri: URI.into(), beats: beats(), found: Box::new(move |p| { let _ = tx.send(p); }) });
+        let places = Arc::new(rx.recv_timeout(Duration::from_secs(20)).unwrap().expect("a song that can be read"));
+        assert!(places.can_grow());
+        (places, s.playback_generation)
+    }
+
+    #[test]
+    fn another_song_comes_in_on_the_beat_of_a_longer_one() {
+        let (player, tracks) = play(0);
+        let grid = rustify_core::mix::Grid { beats: beats(), wave: Vec::new() };
+        player.send(PlayerCommand::SetGrids(vec![(URI.into(), Arc::new(grid))]));
+        for close in [false, true] {
+            let (places, generation) = found(&player);
+            // Who asks for songs again and again gets each at once.
+            std::thread::sleep(Duration::from_millis(1_600));
+            player.send(PlayerCommand::SetLength { generation, places, length: Some(Length::Ms(60_000)), without: Vec::new() });
+            let leap = until(&player, "a plan", |s| s.longer.is_some()).longer.as_ref().unwrap().plan[0];
+            player.send(PlayerCommand::HearLeap { generation, leap });
+            // Shortly before a jump the beats that come are not those of the song, so nobody waits for one.
+            let from = leap.from as u64 - if close { 1_000 } else { 3_800 };
+            until(&player, "the way to the jump", |s| s.position_ms.abs_diff(from) < 400);
+            player.send(PlayerCommand::PlayTrack(tracks[0].clone()));
+            let waited = std::cell::Cell::new(false);
+            let s = until(&player, "the other song", |s| {
+                waited.set(waited.get() || s.joining.is_some());
+                s.is_playing() && s.now_playing.as_ref().is_some_and(|t| t.uri == tracks[0].uri)
+            });
+            assert!(s.longer.is_none() && s.joining.is_none());
+            assert_eq!(waited.get(), !close, "close to a jump: {close}")
+        }
+    }
+
     #[test]
     fn a_song_gets_longer_while_it_plays() {
         let (player, _) = play(0);
-        let long = Track { uri: URI.into(), title: "long".into(), playable: true, duration_ms: 24_000, ..Default::default() };
-        player.send(PlayerCommand::PlayTrack(long.clone()));
-        let s = until(&player, "the long song", |s| s.playing && s.now_playing.as_ref().is_some_and(|t| t.uri == URI));
-        let (tx, rx) = mpsc::channel();
-        let beats = (0..96).map(|n| (n * 250, n % 4 == 0)).collect();
-        player.send(PlayerCommand::FindPlaces { uri: URI.into(), beats, found: Box::new(move |p| { let _ = tx.send(p); }) });
-        let places = Arc::new(rx.recv_timeout(Duration::from_secs(20)).unwrap().expect("a song that can be read"));
-        assert!(places.can_grow());
-        let generation = s.playback_generation;
+        let (places, generation) = found(&player);
         let set = |length, without| player.send(PlayerCommand::SetLength { generation, places: places.clone(), length, without });
         set(Some(Length::Ms(60_000)), Vec::new());
         let s = until(&player, "a plan", |s| s.longer.is_some());
