@@ -107,7 +107,7 @@ fn sliding_text(ui: &mut Ui, key: &str, a: Rect, s: &str, size: f32) {
     ui.clip = clip
 }
 /// Where the menu button of a row is.
-fn row_menu(b: Rect) -> Rect {
+pub fn row_menu(b: Rect) -> Rect {
     Rect::from_center_size(vec2(b.right() - 22.8, b.center().y), Vec2::splat(30.))
 }
 /// Whether the last press on a row meant its menu button.
@@ -301,11 +301,13 @@ impl Desk {
                 self.queue_tools(ui, line, Some(title));
                 let b = row(ui, ROW);
                 let (r, h) = hit(ui, "current", b, item_title(&song.uri, &song.title));
+                self.v.wander.row = self.guest_plays();
                 self.side_row(ui, b, &recent_item_from_track(&song), song.explicit, h, true);
+                let out = self.guest_plays() && self.out_buttons(ui, &[(b, r.id, song.clone())]);
                 self.v.right_targets.push((b, Menu::track(song.clone(), None)));
                 if r.secondary_clicked || r.clicked() && on_menu(ui, b) {
                     self.popup(ui.ctx, Menu::track(song, None))
-                } else if r.clicked() {
+                } else if r.clicked() && !out {
                     self.toggle()
                 }
             }
@@ -390,6 +392,7 @@ impl Desk {
     }
     /// Cover, title and artists of a song. The pointer brings its play and menu buttons.
     pub fn side_row(&mut self, ui: &mut Ui, b: Rect, i: &RecentItem, explicit: bool, h: f32, on: bool) {
+        let guest = std::mem::take(&mut self.v.wander.row);
         ui.painter().fill(b, 3.6, Color::white(0.1 * h));
         let id = ui.make_id(("side-row", &i.uri, b.top() as i32));
         self.taste_row(ui, id, &i.uri, b, 3.6);
@@ -404,9 +407,10 @@ impl Desk {
             ui.painter().icon(row_menu(b).center(), 20., Icon::Ellipsis, muted_color().fade(h))
         }
         let x = ROW_PAD + 54.5;
-        let w = b.width() - x - lerp(8., 42., h);
+        let w = b.width() - x - lerp(8., if guest { 70. } else { 42. }, h);
         text(ui, sub(b, x, 8.8, w, 20.), item_title(&i.uri, &i.title), TEXT, Weight::Medium, if on { accent_color() } else { WHITE });
-        let e = if explicit { explicit_badge(ui, sub(b, x, 30.2, 17., 18.)) } else { 0. };
+        let star = if guest { self.guest_star(ui, sub(b, x, 30.2, 17., 18.), h) } else { 0. };
+        let e = star + if explicit { explicit_badge(ui, sub(b, x + star, 30.2, 17., 18.)) } else { 0. };
         text(ui, sub(b, x + e, 30.2, w - e, 18.), &coming::card_words(&i.uri, &i.subtitle), SMALL, Weight::Regular, muted_color().lerp(text_color(), h))
     }
     /// Keeps the song that has just begun for the list of played ones.

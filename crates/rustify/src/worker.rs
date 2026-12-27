@@ -106,6 +106,7 @@ pub enum Event {
     Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
     Cast(cast::News),
     Journey(journey::News),
+    Wander(wander::News),
     /// Which places of a song sound alike, if somebody could look through it.
     Places(String, Option<Arc<rustify_player::Places>>),
 }
