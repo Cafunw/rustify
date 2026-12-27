@@ -194,10 +194,18 @@ async fn a_path_leads_from_one_song_to_another() {
         w.frames(40);
         assert_eq!(w.desk().v.journey.way, way, "{tag}");
         // It plays, and the picture shows where.
+        w.desk().player.set_shuffle(true);
+        w.wait().await;
         let play = w.top("Play");
         w.press(play);
         w.wait().await;
         assert_eq!(w.desk().audio.context_label, format!("{} to {}", now.title, goal.title), "{tag}");
+        // Shuffle was on, and would lead anywhere but along the path.
+        until(&mut w, "the order of the path", |d| !d.local.shuffle).await;
+        let uris = |ts: &[Track]| ts.iter().map(|t| t.uri.clone()).collect::<Vec<_>>();
+        let whole = |d: &Desk| d.local.upcoming.iter().map(|u| u.track.uri.clone()).collect::<Vec<_>>();
+        let songs = w.desk().v.journey.songs.clone();
+        assert_eq!(whole(w.desk()), uris(&songs[1..]), "{tag}");
         w.desk().player.send(PlayerCommand::Next);
         for _ in 0..12 {
             tokio::time::sleep(Duration::from_millis(15)).await;
@@ -212,6 +220,20 @@ async fn a_path_leads_from_one_song_to_another() {
         let other = w.desk().v.journey.way.clone();
         // There are hardly more songs here than one path has.
         assert!(other != way && other.len() > 12, "{tag}: {way:?} {other:?}");
+        // The old path still plays. This one begins with the button, and is not taken for it.
+        let songs = w.desk().v.journey.songs.clone();
+        assert_ne!(whole(w.desk())[1..], uris(&songs)[3..], "{tag}");
+        let play = w.top("Play");
+        w.press(play);
+        until(&mut w, "the new path", |d| d.local.is_playing() && whole(d) == uris(&songs[1..])).await;
+        w.frames(20);
+        w.save(&shot("6b-other"));
+        assert!((w.top("Pause").y - play.y).abs() < 2., "{tag}: now it is the one that plays");
+        // Another list has shuffle again.
+        w.desk().player.play_context("Songs".into(), "spotify:playlist:x".into(), songs.to_vec(), 0);
+        until(&mut w, "shuffle", |d| d.local.context_label == "Songs" && d.local.shuffle).await;
+        w.wait().await;
+        assert!((w.top("Play").y - play.y).abs() < 2., "{tag}");
         w.click("Save as playlist");
         w.wait().await;
         w.frames(30);

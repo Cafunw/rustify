@@ -51,6 +51,11 @@ pub struct Journey {
     pub way: Vec<usize>,
     /// All songs of the path, with the first and the last.
     pub songs: Arc<Vec<Track>>,
+    /// Those that were handed to the player. The page may show another path between the same two by now.
+    playing: Arc<Vec<Track>>,
+    /// A path has its own order. Shuffle was on before it, and is again with the next list: the name of the path, and
+    /// whether it was heard yet.
+    shuffled: Option<(String, bool)>,
     /// The paths before it, for the way back.
     before: Vec<Vec<usize>>,
     /// Songs that the listener did not want.
@@ -79,7 +84,7 @@ impl Journey {
     /// Forgets the path. The songs it is for stay.
     fn clear(&mut self) {
         let old = std::mem::take(self);
-        *self = Self { ends: old.ends, length: old.length, request: old.request + 1, asks: old.asks, focus: old.focus, ..Default::default() }
+        *self = Self { ends: old.ends, length: old.length, request: old.request + 1, asks: old.asks, focus: old.focus, playing: old.playing, shuffled: old.shuffled, ..Default::default() }
     }
 }
 
@@ -284,16 +289,38 @@ impl Desk {
         let label = self.journey_name();
         // The song that plays goes on where it is.
         let ms = if at == 0 && self.current(&t.uri) { self.audio.position_ms } else { 0 };
-        self.start_at(&label, "", &songs, at, ms)
+        self.start_at(&label, "", &songs, at, ms);
+        self.v.journey.playing = songs;
+        if self.local.shuffle || self.v.journey.shuffled.is_some() {
+            self.player.set_shuffle(false);
+            self.v.journey.shuffled = Some((label, false))
+        }
+    }
+    /// Gives shuffle back to the lists after a path. Runs in every frame.
+    pub fn journey_tick(&mut self) {
+        let Some((path, heard)) = &mut self.v.journey.shuffled else { return };
+        if self.local.context_uri.is_empty() && self.local.context_label == *path {
+            if !self.local.shuffle {
+                *heard = true
+            } else if *heard {
+                // Somebody wants the path itself in another order.
+                self.v.journey.shuffled = None
+            }
+        } else if *heard {
+            self.v.journey.shuffled = None;
+            self.player.set_shuffle(true)
+        }
     }
     fn journey_name(&self) -> String {
         let songs = &self.v.journey.songs;
         let title = |t: Option<&Track>| t.map_or(String::new(), |t| t.title.clone());
         tf("{from} to {to}", &[("from", &title(songs.first())), ("to", &title(songs.last()))])
     }
-    /// Whether it is the path that plays.
+    /// Whether it is the path that plays, and not another one between the same songs.
     fn in_journey(&self) -> bool {
-        self.audio.context_uri.is_empty() && self.audio.context_label == self.journey_name()
+        let j = &self.v.journey;
+        let same = || j.playing.iter().map(|t| &t.uri).eq(j.songs.iter().map(|t| &t.uri));
+        self.audio.context_uri.is_empty() && self.audio.context_label == self.journey_name() && same()
     }
 
     pub fn journey_page(&mut self, ui: &mut Ui) {
