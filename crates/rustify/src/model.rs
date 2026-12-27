@@ -883,6 +883,12 @@ pub struct Extras {
     /// Japanese, Korean and Chinese in Latin letters below the words.
     #[serde(default)]
     pub lyric_latin: bool,
+    /// The lyrics are in a window over those of other programs too, and the pointer goes through it.
+    pub desk_lyrics: bool,
+    pub desk_lyrics_locked: bool,
+    /// Steps larger or smaller than usual, and where the listener left that window.
+    pub desk_lyrics_size: i8,
+    pub desk_lyrics_place: Option<beside::Place>,
     /// From before there were modes. [`Desk::new`] turns it into one.
     #[serde(skip_serializing)]
     pub no_sweep: bool,
@@ -1378,6 +1384,7 @@ pub struct View {
     pub key_row: Option<(u64, Vec2)>,
     /// The listener looks at another window.
     pub behind: bool,
+    pub beside: beside::Beside,
     /// The small player is on the screen.
     pub mini_there: bool,
     /// The song that the listener knows of.

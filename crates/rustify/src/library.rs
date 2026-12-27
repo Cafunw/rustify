@@ -2483,6 +2483,17 @@ impl Desk {
                 self.save()
             }
         }
+        if self.v.beside.floats() {
+            if self.setting_switch(ui, tr("Lyrics over other windows"), self.extra.desk_lyrics) {
+                self.show_overlay(!self.extra.desk_lyrics);
+                self.save()
+            }
+            if self.extra.desk_lyrics && self.setting_switch(ui, tr("Let the pointer through"), self.extra.desk_lyrics_locked) {
+                self.lock_overlay(!self.extra.desk_lyrics_locked);
+                self.save()
+            }
+            note(ui, tr("They stay on top in a small window. Drag it where you like, and pull its edges to change its size."));
+        }
         if !searching { group(ui, tr("Discord Rich Presence")); }
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;

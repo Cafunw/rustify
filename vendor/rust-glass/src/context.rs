@@ -332,6 +332,9 @@ pub struct Context {
     tilt: Vec2,
     scroll_energy: f32,
     toasts: Vec<crate::widgets::toast::ToastState>,
+    /// Set in a frame of a window beside the main one, it gives the messages of that frame to the main
+    /// window. For one that is too small for them.
+    pub toasts_in_main: bool,
     pub(crate) toast_pressed: Option<u64>,
     open_popups: HashMap<Id, bool>,
     /// The popup that the press going on now has closed.
@@ -451,6 +454,7 @@ impl Context {
             tilt: Vec2::ZERO,
             scroll_energy: 0.0,
             toasts: Vec::new(),
+            toasts_in_main: false,
             toast_pressed: None,
             open_popups: HashMap::new(),
             dismissed: None,
@@ -589,7 +593,9 @@ impl Context {
             Some((id, frames)) if frames > 0 => Some((id, frames - 1)),
             _ => None,
         };
-        crate::widgets::toast::show_toasts(self);
+        if !self.toasts_in_main {
+            crate::widgets::toast::show_toasts(self)
+        }
         if self.input.released || !self.input.down {
             self.dismissed = None;
             self.active = None;

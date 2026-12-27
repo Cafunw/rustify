@@ -7,6 +7,7 @@ mod artist_modal;
 mod autostart;
 mod backup;
 mod beat;
+mod beside;
 mod chrome;
 mod columns;
 mod connect;
@@ -53,6 +54,7 @@ mod native;
 mod notices;
 mod offline;
 mod orders;
+mod overlay;
 mod pace;
 mod pages;
 mod picking;
@@ -86,7 +88,7 @@ mod worker;
 use motion::Move;
 use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
 use model::*;
-use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect};
+use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect, Screen, WindowInfo, WindowPlace, WindowSpec};
 use rustify_core::{
     actions, canvas,
     catalog::*,
@@ -206,6 +208,18 @@ impl Rustify {
                 tray::Command::Previous => {
                     if let Some(d) = self.desk.as_mut() {
                         d.skip(-1)
+                    }
+                }
+                tray::Command::Lyrics => {
+                    if let Some(d) = self.desk.as_mut() {
+                        d.show_overlay(!d.extra.desk_lyrics);
+                        d.save()
+                    }
+                }
+                tray::Command::LockLyrics => {
+                    if let Some(d) = self.desk.as_mut() {
+                        d.lock_overlay(!d.extra.desk_lyrics_locked);
+                        d.save()
                     }
                 }
             }
@@ -547,9 +561,12 @@ impl App for Rustify {
             if let Some(media) = &mut d.media {
                 d.v.media_error = media.sync(&a).is_err();
             }
-            if d.v.connect_remote.is_empty() {
+            // A window beside this one follows the player itself, or it would miss that the song is another.
+            if d.v.connect_remote.is_empty() && !d.v.beside.any {
                 d.audio = a;
             }
+            // The last of them has closed, and nobody sees what arrives.
+            d.art.away |= !d.v.beside.any;
             d.sleep_poll(None);
             d.count_listening();
             d.tell_song();
@@ -563,6 +580,24 @@ impl App for Rustify {
         if let Some(d) = &mut self.desk {
             d.movie.release_video(ctx);
             d.art.rest(ctx);
+        }
+    }
+    fn windows(&mut self, screens: &dyn Fn() -> Vec<Screen>) -> Vec<WindowSpec> {
+        self.desk.as_mut().map_or_else(Vec::new, |d| d.windows_beside(screens))
+    }
+    fn update_window(&mut self, key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>) {
+        if let (Some(d), Some(glow)) = (self.desk.as_mut(), self.glow) {
+            d.draw_beside(key, ctx, info, glow)
+        }
+    }
+    fn window_moved(&mut self, key: &'static str, place: WindowPlace) {
+        if let Some(d) = &mut self.desk {
+            d.moved_beside(key, place)
+        }
+    }
+    fn window_closed(&mut self, key: &'static str) {
+        if let Some(d) = &mut self.desk {
+            d.closed_beside(key)
         }
     }
     fn sleep(&mut self, ctx: &mut Context) {
@@ -657,6 +692,7 @@ impl App for Rustify {
         let used = i.down || i.delta != Vec2::ZERO || i.scroll != Vec2::ZERO || !i.keys.is_empty() || !i.text.is_empty();
         self.tidy.tick(ctx.time, used || self.loading());
         if let Some(d) = self.desk.as_mut() {
+            d.v.beside.main_draws(ctx);
             d.pump_hotkeys(ctx);
             let limit = chosen_limit(d);
             d.pace.feed(info, limit, ctx.time);

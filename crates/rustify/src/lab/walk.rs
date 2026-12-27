@@ -38,8 +38,21 @@ impl App for Demo {
     fn zoom(&self) -> f32 {
         zoom(self.0.extra.zoom).min(self.2)
     }
+    fn windows(&mut self, screens: &dyn Fn() -> Vec<Screen>) -> Vec<WindowSpec> {
+        self.0.windows_beside(screens)
+    }
+    fn update_window(&mut self, key: &'static str, ctx: &mut Context, info: &WindowInfo<'_>) {
+        self.0.draw_beside(key, ctx, info, self.1)
+    }
+    fn window_moved(&mut self, key: &'static str, place: WindowPlace) {
+        self.0.moved_beside(key, place)
+    }
+    fn window_closed(&mut self, key: &'static str) {
+        self.0.closed_beside(key)
+    }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
         ctx.text.set_locale(i18n::current().glyphs());
+        self.0.v.beside.main_draws(ctx);
         self.0.pump_hotkeys(ctx);
         self.0.tick(ctx);
         self.0.shell(ctx, self.1);

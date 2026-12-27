@@ -1079,7 +1079,7 @@ impl Desk {
                 }
             }else{self.v.mini_lyrics.clear();LyricsPanel{open:true,..Default::default()}};
         let tint = song.as_ref().and_then(|t| t.color.or_else(|| self.art.color(&t.art))).unwrap_or(0x8056fa);
-        let wall = song.as_ref().and_then(|t| self.art.mini_backdrop(ctx, &t.art));
+        let wall = song.as_ref().and_then(|t| self.art.mini_backdrop(&t.art));
         let snap=Snapshot {
             track_key:song.as_ref().map(|t|format!("{}:{}",t.uri,self.audio.playback_generation)).unwrap_or_default(),
             title:song.as_ref().map(|t|t.title.clone()).unwrap_or_else(||tr("Nothing playing").into()),

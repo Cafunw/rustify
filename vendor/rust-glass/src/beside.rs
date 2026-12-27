@@ -139,7 +139,16 @@ impl Beside {
         self.ctx.text.sit(&mut self.seat);
         self.ctx.text.scale(ppp);
         let info = self.info;
+        self.ctx.toasts_in_main = false;
         run_frames(&mut self.ctx, size, ppp, time, events, &mut |ctx| run(ctx, &info));
+        if self.ctx.toasts_in_main {
+            // Those that come while the main window is hidden would all be there at once later.
+            const MOST: usize = 3;
+            let mut all = main.take_toasts();
+            all.append(&mut self.ctx.take_toasts());
+            all.drain(..all.len().saturating_sub(MOST));
+            main.put_toasts(all)
+        }
         send_images(draws, &mut self.ctx);
         self.ctx.text.sit(&mut self.seat);
         self.ctx.trade(main);

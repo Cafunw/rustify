@@ -1621,6 +1621,7 @@ impl Desk {
             None => "Rustify".into(),
         };
         tray::status(&tip, a.is_playing());
+        tray::lyrics(self.v.beside.floats().then_some((self.extra.desk_lyrics, self.extra.desk_lyrics_locked)));
     }
     /// `state`, or what it will be as soon as the player begins with what was asked for.
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
@@ -1987,8 +1988,14 @@ impl Desk {
     pub fn look_at_player(&mut self, ctx: &mut Context) {
         self.audio = self.player_now(ctx)
     }
+    /// The same between two of the frames that do everything else as well.
+    pub fn follow_player(&mut self, ctx: &mut Context) {
+        let display = self.player_now(ctx);
+        self.track_transition(ctx, &display);
+        self.audio = display
+    }
     pub fn tick(&mut self, ctx: &mut Context) {
-        self.art.away = false;
+        self.art.begin();
         match ctx.take_toast_action() {
             Some(backup::UNDO) => self.take_back(),
             Some(places::BACK) => self.place_back(),
@@ -2001,9 +2008,7 @@ impl Desk {
         if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
             self.v.loading_since = Some(ctx.time);
         }
-        let display = self.player_now(ctx);
-        self.track_transition(ctx, &display);
-        self.audio = display;
+        self.follow_player(ctx);
         self.touch_library();
         self.remember_played();
         self.remember_heard();
