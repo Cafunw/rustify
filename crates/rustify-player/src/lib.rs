@@ -9,6 +9,7 @@ mod loader;
 mod outputs;
 mod past;
 mod rest;
+mod watch;
 mod preview;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
@@ -269,6 +270,8 @@ pub enum PlayerCommand {
     BringBack { id: u64, undo: bool },
     /// Where the song that is paused goes on after a long pause.
     GoOnFrom(GoOn),
+    /// Whom to tell when there begins and ends something to hear.
+    Watch(Option<Box<dyn FnMut(bool) + Send>>),
     /// Makes the pause that is on a long one.
     #[cfg(feature = "lab")]
     RestLong,
@@ -1320,6 +1323,7 @@ struct Engine {
     outputs: outputs::Outputs,
     past: past::Kept,
     rest: rest::Rest,
+    watch: watch::Watch,
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
     preview: Option<preview::Preview>,
@@ -1368,6 +1372,7 @@ impl Engine {
             outputs: Default::default(),
             past: Default::default(),
             rest: Default::default(),
+            watch: Default::default(),
             coming: None,
             bypassed_from: None,
             preview: None,
@@ -2171,6 +2176,7 @@ impl Engine {
     /// Drains commands while a track is loading. Returns `true` if the current
     /// load was superseded by a new playback request or a stop.
     fn drain_during_load(&mut self) -> bool {
+        self.watch();
         let mut interrupted = false;
         // The track that was paused before it started.
         let mut held: Option<Track> = None;
@@ -2485,6 +2491,7 @@ impl Engine {
             }
             PlayerCommand::BringBack { id, undo } => return self.bring_back(id, undo),
             PlayerCommand::GoOnFrom(_) => (),
+            PlayerCommand::Watch(tell) => self.watch.set(tell),
             #[cfg(feature = "lab")]
             PlayerCommand::RestLong => self.rest_long(),
             PlayerCommand::Next => {
@@ -2794,6 +2801,7 @@ impl Engine {
                 self.fade_player();
                 return;
             }
+            self.watch();
             if self.preview_tick() && self.preview.as_ref().is_some_and(|p| p.running) {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
@@ -2990,6 +2998,13 @@ impl Engine {
             self.fail("Audio output error: the output device keeps disconnecting".into());
             return;
         }
+        // It left in a pause, when nobody could notice. The listener knows, and has pressed play.
+        if self.woke_just_now() {
+            self.lost_in_silence();
+            self.pending = self.state.now_playing.clone();
+            self.pending_auto = false;
+            return;
+        }
         if self.wait_for_output(position_ms) {
             return;
         }
@@ -3006,6 +3021,7 @@ impl Engine {
             // Wait for work while idle.
             if self.player.is_none() && self.pending.is_none() {
                 let look = self.look_for_output();
+                self.watch();
                 if self.pending.is_some() {
                     continue;
                 }

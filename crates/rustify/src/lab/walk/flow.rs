@@ -388,3 +388,56 @@ async fn a_song_goes_on_from_the_start_of_the_bar() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// The computer stays awake as long as the music plays, unless the listener does not want that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_computer_stays_awake_while_music_plays() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let held = |_: &Desk| awake::HELD.load(Relaxed);
+    let free = |_: &Desk| !awake::HELD.load(Relaxed);
+    for (skin, tag) in skins() {
+        for (size, name) in [(NORMAL, ""), (SMALL, "-small")] {
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            until(&mut w, "nothing plays", free).await;
+            w.play("water", 1, 1_000, false).await;
+            until(&mut w, "it is awake", held).await;
+            w.tap(Key::Space);
+            until(&mut w, "it may sleep", free).await;
+            w.tap(Key::Space);
+            until(&mut w, "it is awake again", held).await;
+            // The next song does not let it go.
+            w.desk().player.next();
+            until(&mut w, "the next song", |d| d.local.is_playing() && d.local.context_index == 2).await;
+            assert!(awake::HELD.load(Relaxed), "{tag}");
+            w.go(Route::Settings).await;
+            const LABEL: &str = "Keep the computer awake while music plays";
+            w.desk().v.settings_query = "awake".into();
+            w.wait().await;
+            w.save(&format!("awake-{tag}{name}-found"));
+            w.click(LABEL);
+            until(&mut w, "it may sleep though it plays", free).await;
+            assert!(w.desk().extra.may_sleep && w.desk().local.is_playing(), "{tag}");
+            w.desk().v.settings_query.clear();
+            w.wait().await;
+            // With the keyboard, where it stands among the others.
+            let id = w.host.ctx.access_nodes().iter().find(|n| n.label == LABEL).expect("a switch").id;
+            w.host.ctx.set_focus(Some(id));
+            w.wait().await;
+            w.save(&format!("awake-{tag}{name}-setting"));
+            w.tap(Key::Enter);
+            until(&mut w, "it is awake at once", held).await
+        }
+        until_dropped().await
+    }
+    css::set_skin(Skin::Glass);
+}
+/// A window that is gone keeps nothing awake.
+async fn until_dropped() {
+    let start = Instant::now();
+    while awake::HELD.load(std::sync::atomic::Ordering::Relaxed) {
+        assert!(start.elapsed() < Duration::from_secs(5), "it is still awake");
+        tokio::time::sleep(Duration::from_millis(20)).await
+    }
+}

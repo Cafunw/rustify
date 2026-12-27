@@ -157,6 +157,8 @@ impl Heard {
 pub struct Player {
     inner: PlayerInner,
     lost: Arc<AtomicBool>,
+    /// The stream stands still, see [`Self::let_go`].
+    let_go: AtomicBool,
     pub(crate) sink: Option<Sink>,
 }
 
@@ -817,7 +819,7 @@ enum Stream {
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     Device {
-        _stream: cpal::Stream,
+        stream: cpal::Stream,
         _device: cpal::Device,
     },
 }
@@ -958,7 +960,7 @@ impl Output {
                 };
                 stream.play().map_err(|e| format!("play stream: {e}"))?;
                 Ok(Stream::Device {
-                    _stream: stream,
+                    stream,
                     _device: device,
                 })
             }
@@ -1167,6 +1169,7 @@ impl Player {
                 eq,
             }),
             lost,
+            let_go: Default::default(),
             sink,
         })
     }
@@ -1350,6 +1353,7 @@ impl Player {
                 seen_handovers: AtomicU64::new(0),
             }),
             lost,
+            let_go: Default::default(),
             sink,
         })
     }
@@ -1658,6 +1662,7 @@ impl Player {
     }
 
     pub fn toggle_pause(&self) -> bool {
+        self.take_up();
         match &self.inner {
             PlayerInner::Full(f) => {
                 let now = !f.playing.load(Ordering::Relaxed);
@@ -1672,6 +1677,37 @@ impl Player {
         }
     }
 
+    /// Stops the stream of a device while it is paused. An open one keeps the computer from sleeping, even in
+    /// silence. Sound servers take care of that themselves.
+    pub fn let_go(&self) {
+        let (playing, gain, stream) = match &self.inner {
+            PlayerInner::Full(f) => (f.playing.load(Ordering::Relaxed), &*f.gain, &f.stream),
+            PlayerInner::Stream(s) => (s.shared.playing.load(Ordering::Relaxed), &s.shared.gain, &s.stream),
+        };
+        if playing || f32::from_bits(gain.load(Ordering::Relaxed)) > 0. || self.let_go.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Stream::Device { stream, .. } = stream {
+            if stream.pause().is_err() {
+                return;
+            }
+        }
+        self.let_go.store(true, Ordering::Relaxed)
+    }
+    pub fn is_let_go(&self) -> bool {
+        self.let_go.load(Ordering::Relaxed)
+    }
+    fn take_up(&self) {
+        if !self.let_go.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        if let PlayerInner::Full(FullInner { stream: Stream::Device { stream, .. }, .. }) | PlayerInner::Stream(StreamInner { stream: Stream::Device { stream, .. }, .. }) = &self.inner {
+            if stream.play().is_err() {
+                self.lost.store(true, Ordering::Relaxed)
+            }
+        }
+    }
+
     pub fn pause(&self) {
         match &self.inner {
             PlayerInner::Full(f) => f.playing.store(false, Ordering::Relaxed),
@@ -1680,6 +1716,7 @@ impl Player {
     }
 
     pub fn resume(&self) {
+        self.take_up();
         match &self.inner {
             PlayerInner::Full(f) => f.playing.store(true, Ordering::Relaxed),
             PlayerInner::Stream(s) => s.shared.playing.store(true, Ordering::Relaxed),

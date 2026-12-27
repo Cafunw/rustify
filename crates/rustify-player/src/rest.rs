@@ -34,6 +34,8 @@ pub(super) struct Rest {
     picked: bool,
     go_on: Option<GoOn>,
     rises: bool,
+    /// When the stream was started again that had stood still.
+    woke: Option<Instant>,
 }
 
 impl Engine {
@@ -58,6 +60,7 @@ impl Engine {
     /// The music is about to go on. After a long pause it does so from the place that was found for that.
     pub(super) fn step_back(&mut self) {
         let rest = std::mem::take(&mut self.rest);
+        self.rest.woke = self.player.as_ref().filter(|p| p.is_let_go()).map(|_| Instant::now());
         let Some(g) = rest.go_on.filter(|g| g.generation == self.state.playback_generation && !rest.picked) else { return };
         let long = rest.since.is_none_or(|at| at.elapsed() >= LONG);
         let at = self.player.as_ref().map(|p| p.position_ms()).or(self.pending_seek);
@@ -80,6 +83,13 @@ impl Engine {
         self.state.position_ms = g.from_ms;
         self.state.again = Some(Again { from_ms: g.from_ms, until_ms: at });
         self.publish()
+    }
+    pub(super) fn rests_for(&self, time: Duration) -> bool {
+        self.rest.since.is_none_or(|at| at.elapsed() >= time)
+    }
+    /// The output has only just begun to run again after a pause.
+    pub(super) fn woke_just_now(&self) -> bool {
+        self.rest.woke.is_some_and(|at| at.elapsed() < Duration::from_secs(1))
     }
     /// The song is on its output now.
     pub(super) fn rise_again(&mut self, player: &AudioOutput) {

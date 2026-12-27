@@ -874,6 +874,8 @@ pub struct Extras {
     pub no_places: bool,
     /// A song that was paused for long goes on where it was, not from the start of its line.
     pub goes_on_exactly: bool,
+    /// The computer may go to sleep while music plays.
+    pub may_sleep: bool,
     /// What moves with the music.
     pub beat: beat::Beat,
     #[serde(default)]

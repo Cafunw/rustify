@@ -376,6 +376,7 @@ impl Desk {
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SetVolumes(extra.output_volumes.clone()));
         player.send(PlayerCommand::GoOnElsewhere(extra.plays_on));
+        player.send(awake::watch(&extra));
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
         extra.tune(player.equalizer());

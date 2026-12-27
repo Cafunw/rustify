@@ -125,6 +125,7 @@ impl Engine {
             }
             PlayerCommand::Prefetch(_)
             | PlayerCommand::GoOnFrom(_)
+            | PlayerCommand::Watch(_)
             | PlayerCommand::SetMix { .. }
             | PlayerCommand::SetEqualizer { .. }
             | PlayerCommand::EditMix { .. }

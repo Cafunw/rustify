@@ -5,6 +5,7 @@ mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
+mod awake;
 mod backup;
 mod beat;
 mod chrome;
