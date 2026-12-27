@@ -1,6 +1,7 @@
 //! On-disk cache for decrypted Ogg audio files.
 
 use crate::error::SpotifyError;
+use crate::lyrics::Lyrics;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -97,6 +98,32 @@ impl AudioCache {
     fn pinned_format_path(&self, uri: &str) -> PathBuf {
         self.pinned_dir()
             .join(format!("{}.fmt", Self::pin_key(uri)))
+    }
+
+    fn pinned_lyrics_path(&self, uri: &str) -> PathBuf {
+        self.pinned_dir()
+            .join(format!("{}.lyrics", Self::pin_key(uri)))
+    }
+
+    /// The lyrics that lie beside a download, and how long ago they were written.
+    pub fn pinned_lyrics(&self, uri: &str) -> Option<(Lyrics, Duration)> {
+        let path = self.pinned_lyrics_path(uri);
+        let lyrics = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+        Some((lyrics, cache_age(&path).unwrap_or_default()))
+    }
+
+    /// Lyrics belong to a download and go with it, so there are none without the audio.
+    pub fn put_pinned_lyrics(&self, uri: &str, lyrics: &Lyrics) -> Result<(), SpotifyError> {
+        if !self.is_pinned(uri) {
+            return Ok(());
+        }
+        let path = self.pinned_lyrics_path(uri);
+        let tmp = path.with_extension("lyrics.tmp");
+        let written = fs::write(&tmp, serde_json::to_vec(lyrics)?).and_then(|()| fs::rename(&tmp, &path));
+        if written.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        Ok(written?)
     }
 
     fn read_entry(data_path: &Path, format_path: &Path) -> Option<(u32, fs::File)> {
@@ -222,6 +249,7 @@ impl AudioCache {
     pub fn remove_pin(&self, uri: &str) {
         let _ = fs::remove_file(self.pinned_data_path(uri));
         let _ = fs::remove_file(self.pinned_format_path(uri));
+        let _ = fs::remove_file(self.pinned_lyrics_path(uri));
     }
 
     /// Removes pinned entries whose stable key is not in `keep`.
@@ -233,7 +261,8 @@ impl AudioCache {
         let mut removed = 0;
         for entry in read.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("ogg") {
+            let kind = path.extension().and_then(|e| e.to_str());
+            if !matches!(kind, Some("ogg" | "lyrics")) {
                 continue;
             }
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -242,7 +271,7 @@ impl AudioCache {
             if keep.contains(stem) {
                 continue;
             }
-            if fs::remove_file(&path).is_ok() {
+            if fs::remove_file(&path).is_ok() && kind == Some("ogg") {
                 removed += 1;
                 let _ = fs::remove_file(path.with_extension("fmt"));
             }
@@ -325,7 +354,6 @@ impl Drop for CacheEntry {
     }
 }
 
-#[allow(dead_code)]
 pub fn cache_age(path: &Path) -> Option<Duration> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
     modified.elapsed().ok()
@@ -405,6 +433,35 @@ mod tests {
         assert!(!cache.is_pinned("spotify:track:drop"));
         assert!(cache.put_pinned("spotify:track:short", 1, &[0u8; 8]).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lyrics_come_and_go_with_their_download() {
+        use crate::lyrics::{LyricLine, Syllable};
+        let cache = temp_cache("pinned-lyrics", 1024);
+        let line = LyricLine { start_ms: 1200, end_ms: Some(3000), words: "Тёмная ночь".into(), syllables: vec![Syllable { start: 13, start_ms: 1800, end_ms: None }] };
+        let lyrics = Lyrics { sync_type: "LINE_SYNCED".into(), lines: vec![line], provider_display_name: Some("LRCLIB".into()), is_rtl: true, ..Default::default() };
+        cache.put_pinned_lyrics("spotify:track:a", &lyrics).unwrap();
+        assert!(cache.pinned_lyrics("spotify:track:a").is_none(), "nothing is kept without a download");
+        for uri in ["spotify:track:a", "spotify:track:b", "spotify:track:c"] {
+            cache.put_pinned(uri, 1, &[5; 128]).unwrap();
+            cache.put_pinned_lyrics(uri, &lyrics).unwrap();
+        }
+        let (kept, age) = cache.pinned_lyrics("spotify:track:a").unwrap();
+        assert_eq!((kept.sync_type.as_str(), kept.is_rtl, kept.provider_display_name.as_deref()), ("LINE_SYNCED", true, Some("LRCLIB")));
+        assert_eq!((kept.lines[0].start_ms, kept.lines[0].end_ms, kept.lines[0].words.as_str()), (1200, Some(3000), "Тёмная ночь"));
+        assert_eq!((kept.lines[0].syllables[0].start, kept.lines[0].syllables[0].start_ms), (13, 1800));
+        assert!(age < Duration::from_secs(60));
+
+        cache.remove_pin("spotify:track:a");
+        assert!(cache.pinned_lyrics("spotify:track:a").is_none());
+        let keep = std::collections::HashSet::from([AudioCache::pin_key("spotify:track:b")]);
+        assert_eq!(cache.remove_pins_not_in(&keep), 1, "one song");
+        assert!(cache.pinned_lyrics("spotify:track:b").is_some() && cache.pinned_lyrics("spotify:track:c").is_none());
+        // What a crash left behind is no lyrics.
+        fs::write(cache.pinned_lyrics_path("spotify:track:b"), b"{\"lines\":[").unwrap();
+        assert!(cache.pinned_lyrics("spotify:track:b").is_none());
+        let _ = fs::remove_dir_all(cache.dir());
     }
 
     #[test]

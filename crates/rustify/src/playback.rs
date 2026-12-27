@@ -360,6 +360,14 @@ impl Desk {
         let mut pos = displayed_progress(self.shown_position(ui.ctx), duration, self.v.seek);
         let pad = if duration >= 3600000 { 62. } else { 46. };
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
+        // The wave of the song takes the place of the line, and the thumb is there only while it is held.
+        let (id, shown) = (ui.make_id("wave"), self.v.wave.shown());
+        let (over, x) = ui.ctx.get::<(bool, f32)>(id);
+        let near = ui.ctx.animate_bool(id.with("near"), over, Tuning::SNAP).clamp(0., 1.);
+        let inset = Slider::inset(ui.ctx, 0.52);
+        let wave = Rect::from_center_size(b.center(), vec2(b.width() - 2. * inset, 18. + 4. * near));
+        let past = if css::spotify() { WHITE.lerp(ui.ctx.theme.accent, near) } else { WHITE };
+        self.v.wave.paint(ui, wave, pos, [past, Color::white(0.3)], (near, x));
         let r = ui.in_rect("seek", b, |ui| {
             ui.add(
                 Slider::new(&mut pos, 0.0..=1.0)
@@ -367,9 +375,15 @@ impl Desk {
                     .scale(0.52)
                     .width(b.width())
                     .tint(WHITE)
+                    .bare(shown)
                     .track_color(Color::white(0.18)),
             )
         });
+        let there = (shown > 0. && (r.hovered || r.held), r.pointer.map_or(x, |p| p.x));
+        if there.0 != over {
+            ui.ctx.request_repaint()
+        }
+        ui.ctx.set(id, there);
         ui.ctx.access_label(r.id, tr("Seek"));
         if r.held {
             self.v.seek = Some(pos)
@@ -1140,10 +1154,14 @@ impl Desk {
     pub fn queue_row(&mut self, ui: &mut Ui, id: Id, b: Rect, i: &RecentItem, explicit: bool, end: &str, h: f32, (picked, on): (bool, bool)) {
         let negative = if picked { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
         let muted = if picked { Color::white(0.8) } else { MUTED };
+        let whole = ui.opacity;
+        let (tasted, there) = self.taste_row(ui, id, &i.uri, b, 12.);
+        ui.opacity *= there;
         ui.painter().fill(b, if css::apple() { 8. } else { 12. }, if picked { apple::picked_color(self.v.apple.bright) } else { Color::white(0.085 * h) });
-        self.cover(ui, queue_cover(b), &i.art, false, Icon::Music);
+        let art = queue_cover(b).expand(3. * tasted);
+        self.cover(ui, art, &i.art, false, Icon::Music);
         if css::apple() {
-            self.cover_play(ui, queue_cover(b), h, on)
+            self.cover_play(ui, art, h, on)
         }
         let room = if end.is_empty() { 8. } else { 54. };
         let title = if i.title.is_empty() { tr("Untitled") } else { item_title(&i.uri, &i.title) };
@@ -1157,6 +1175,7 @@ impl Desk {
             self.artist_line_in(ui, id, by, &t, 13.5, Weight::Regular, muted);
         }
         right(ui, sub(b, b.width() - 52., 0., 46., 48.), end, 13.5, Weight::Regular, muted);
+        ui.opacity = whole;
         ui.ctx.set_negative(negative);
     }
     fn queue_group(

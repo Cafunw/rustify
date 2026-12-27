@@ -2241,6 +2241,9 @@ impl Desk {
                 }
                 self.fly_to(&route, title, shelf)
             }
+            if route == Route::Stats {
+                self.v.stats.period = stats::THEN
+            }
             return self.go(route);
         }
         self.v.card_seq = self.v.card_seq.wrapping_add(1);

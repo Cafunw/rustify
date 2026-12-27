@@ -1650,6 +1650,9 @@ impl Desk {
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
             let carried = live && self.carry_song(ui, &r, &list, src, from);
             ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried);
+            if live {
+                self.taste_row(ui, id, &t.uri, b, if flat { 4. } else { h * 0.24 });
+            }
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
             let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, all)) || menu_open);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
@@ -2253,6 +2256,9 @@ impl Desk {
             self.save()
         }
         note(ui, tr("Playlists and albums offer to go on with the song you left them at."));
+        self.taste_settings(ui);
+        self.wave_settings(ui);
+        self.past_settings(ui);
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
             self.save()
@@ -2459,6 +2465,7 @@ impl Desk {
             self.extra.lyric_latin ^= true;
             self.save()
         }
+        self.translation_settings(ui);
         if let Some(b) = self.setting(ui, tr("Timing adjustment")) {
             if icon(
                 ui,
