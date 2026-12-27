@@ -935,13 +935,13 @@ impl Desk {
         self.v.more_has_volume = volume;
         if css::apple() {
             let at = a.center();
-            if apple::glyph(ui, "more", at, a.height() * 0.72, Icon::Ellipsis, tr("More controls"), 0.8, false).clicked() {
+            if apple::glyph(ui, "more", at, a.height() * 0.72, Icon::Ellipsis, tr("More controls"), 0.8, self.sings()).clicked() {
                 self.popup(ui.ctx, Menu::Controls)
             }
             return;
         }
         // What is on in there shows through.
-        let on = ui.ctx.popup_open(Self::more_id()) || !self.v.away.shown && self.away_place().is_some();
+        let on = ui.ctx.popup_open(Self::more_id()) || !self.v.away.shown && self.away_place().is_some() || self.sings();
         if icon(ui, "more", a, Icon::Ellipsis, tr("More controls"), on) {
             ui.ctx.toggle_popup(Self::more_id())
         }
@@ -951,7 +951,7 @@ impl Desk {
         let id = Self::more_id();
         let (mut close, mut song, mut key, mut show, mut signal, mut away) = (false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
-        let [mini, full, find] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::ShowPlaying].map(|a| self.extra.shortcuts.label(a));
+        let [mini, full, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
@@ -989,6 +989,9 @@ impl Desk {
                 let shown = if shift == 0 { String::new() } else { transpose::signed(shift) };
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
                     (close, key) = (true, true)
+                }
+                if ui.add(MenuItem::new(tr("Sing along")).icon(Icon::Mic).checked(self.sings()).shortcut(&sing)).clicked() {
+                    self.toggle_voice()
                 }
             }
             if self.signal_light().is_some() && ui.add(MenuItem::new(tr("Signal path")).icon(Icon::Wave)).clicked() {

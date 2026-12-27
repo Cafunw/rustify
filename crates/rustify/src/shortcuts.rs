@@ -35,6 +35,7 @@ pub enum Action {
     Like,
     AddToQueue,
     ShowPlaying,
+    SingAlong,
     // From here on they work in other windows too, and have keys of their own.
     GlobalPlay,
     GlobalPrevious,
@@ -47,7 +48,7 @@ pub enum Action {
     GlobalLike,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 36] = [
+const ACTIONS: [(Action, &str, &str); 37] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -75,6 +76,7 @@ const ACTIONS: [(Action, &str, &str); 36] = [
     (Action::Like, "Like this song", "Alt+Shift+B"),
     (Action::AddToQueue, "Add to queue", "Shift+Q"),
     (Action::ShowPlaying, "Show playing song", "Alt+Shift+J"),
+    (Action::SingAlong, "Sing along", "Alt+Shift+V"),
     (Action::GlobalPlay, "Play or pause", "Ctrl+Alt+Shift+Space"),
     (Action::GlobalPrevious, "Previous track", "Ctrl+Alt+Shift+Left"),
     (Action::GlobalNext, "Next track", "Ctrl+Alt+Shift+Right"),
@@ -375,6 +377,7 @@ impl Desk {
             Action::SelectAll => self.ask_rows(ctx, picking::RowsAct::SelectAll),
             Action::Remove => self.ask_rows(ctx, picking::RowsAct::Remove),
             Action::ShowPlaying => self.show_playing(ctx),
+            Action::SingAlong => self.toggle_voice(),
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.

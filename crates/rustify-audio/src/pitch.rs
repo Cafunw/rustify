@@ -332,7 +332,7 @@ impl Pitch {
 }
 
 /// Used twice, before and after. All frames together then add up to one.
-fn window(block: usize, hop: usize) -> Vec<f32> {
+pub(crate) fn window(block: usize, hop: usize) -> Vec<f32> {
     // A Kaiser window as wide as the overlap allows.
     let wide = OVERLAP as f64 + 8. / ((OVERLAP as f64 + 3.) * (OVERLAP as f64 + 3.));
     let beta = std::f64::consts::PI * (wide * wide / 4. - 1.).sqrt();

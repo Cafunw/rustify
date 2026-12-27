@@ -151,6 +151,8 @@ pub struct PlayerState {
     pub audio_backend: &'static str,
     /// Whether the output is ours alone, `None` where that was not asked for.
     pub exclusive: Option<Exclusive>,
+    /// The song is the same on both sides. Its voice cannot be turned down.
+    pub one_sided: bool,
     /// What is in the file that is playing.
     pub source: Option<Source>,
     /// By how many dB the song is louder than its file, while all songs are played at the same loudness.
@@ -201,6 +203,7 @@ impl Default for PlayerState {
             sample_rate: 0,
             audio_backend: "",
             exclusive: None,
+            one_sided: false,
             source: None,
             level: None,
             dj_level: 0.,
@@ -267,6 +270,8 @@ pub enum PlayerCommand {
     },
     /// Plays songs in other keys from here on.
     SetTranspose(Transpose),
+    /// How loud the voice of songs is, from 0, gone, to 1, as it was recorded.
+    SetVoice(f32),
     /// Whether all songs are played at the same loudness.
     EvenOut(bool),
     ToggleShuffle,
@@ -1271,6 +1276,7 @@ struct Engine {
     autoplay_suppress: Option<(String, String)>,
     eq: Arc<EqShared>,
     transpose: Transpose,
+    voice: f32,
     levels: level::Levels,
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
@@ -1317,6 +1323,7 @@ impl Engine {
             autoplay_suppress: None,
             eq,
             transpose: Transpose::default(),
+            voice: 1.,
             levels,
             pending_auto: false,
             auto_skips: 0,
@@ -1786,7 +1793,7 @@ impl Engine {
                 Ok(Ok((format, audio))) => {
                     let source = audio.source;
                     let label = Self::audio_format_label(format, source.rate);
-                    let audio = audio.transposed(self.transpose.shift(&coming.track)).leveled(level);
+                    let audio = audio.transposed(self.transpose.shift(&coming.track)).without_voice(transpose::voice_off(self.voice, &coming.track)).leveled(level);
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
                         ComingStage::Ready(label, format, source)
                     } else {
@@ -1852,6 +1859,8 @@ impl Engine {
         let (Some(player), Some(now)) = (&self.player, &self.state.now_playing) else { return };
         let next = self.coming.as_ref().map_or(0., |c| self.transpose.shift(&c.track));
         player.transpose(self.transpose.shift(now), next);
+        let off = |track| transpose::voice_off(self.voice, track);
+        player.quiet_voice(off(now), self.coming.as_ref().map_or(0., |c| off(&c.track)))
     }
 
     fn fail(&mut self, message: String) {
@@ -2030,7 +2039,7 @@ impl Engine {
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
         let source = audio.source;
         let output = AudioOutput::play_decoder(
-            audio.transposed(self.transpose.shift(&track)).leveled(self.level(&track).0), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)).without_voice(transpose::voice_off(self.voice, &track)).leveled(self.level(&track).0), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
         self.start_output(output, track.duration_ms, format, source);
     }
@@ -2070,6 +2079,7 @@ impl Engine {
         self.state.source = Some(source);
         self.state.audio_backend = player.backend();
         self.state.exclusive = player.exclusive();
+        self.state.one_sided = player.is_one_sided();
         self.state.level = self.shown_level();
         self.state.error = None;
         if let Some((at, base, uri)) = self.transfer_sync.take() {
@@ -2302,6 +2312,10 @@ impl Engine {
             PlayerCommand::SetTranspose(transpose) => {
                 self.transpose = transpose;
                 self.apply_transpose();
+            }
+            PlayerCommand::SetVoice(voice) => {
+                self.voice = if voice.is_finite() { voice.clamp(0., 1.) } else { 1. };
+                self.apply_transpose()
             }
             PlayerCommand::EvenOut(on) => self.even_out(on),
             PlayerCommand::ToggleShuffle => {
@@ -2778,9 +2792,9 @@ impl Engine {
             }
             let finished = player.is_finished();
             // The volume of the system is a part of it.
-            let exclusive = player.exclusive();
-            if self.state.exclusive != exclusive {
-                self.state.exclusive = exclusive;
+            let (exclusive, one_sided) = (player.exclusive(), player.is_one_sided());
+            if (self.state.exclusive, self.state.one_sided) != (exclusive, one_sided) {
+                (self.state.exclusive, self.state.one_sided) = (exclusive, one_sided);
                 self.publish()
             }
             let Some(player) = self.player.as_ref() else { return };
@@ -3914,6 +3928,19 @@ mod blends {
         until(&player, "a no", |s| s.exclusive == Some(Exclusive::Refused(Refusal::InUse)) && s.playing && s.position_ms > 600);
         player.send(PlayerCommand::SetOutput(None));
         until(&player, "the shared one", |s| s.exclusive.is_none() && s.playing);
+    }
+
+    #[test]
+    fn a_song_goes_on_when_its_voice_is_turned_down() {
+        let (player, _) = play(0);
+        until(&player, "half a second", |s| s.position_ms > 500);
+        player.send(PlayerCommand::SetVoice(0.));
+        let state = until(&player, "word that there is only a middle", |s| s.one_sided && s.position_ms > 900);
+        assert!(title(&state) == "a" && state.playing);
+        assert_eq!(player.equalizer().live().voice, 0., "so nothing is taken away");
+        player.send(PlayerCommand::SetVoice(f32::NAN));
+        let state = until(&player, "the next song", |s| title(s) == "b" && s.playing);
+        assert!(state.error.is_none());
     }
 
     #[test]

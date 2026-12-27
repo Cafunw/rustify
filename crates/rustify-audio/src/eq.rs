@@ -505,9 +505,10 @@ impl EqRuntime {
         rt.shared.report.write(&rt.live);
         rt
     }
-    /// What was done to the song before it came here: its level, its key in semitones, its speed, and the volume.
-    pub(crate) fn comes_with(&mut self, [level, shift, speed]: [f32; 3], volume: f32) {
-        (self.live.level, self.live.shift, self.live.speed, self.live.volume) = (level, shift, speed, volume)
+    /// What was done to the song before it came here: its level, its key in semitones, its speed and what is left out of the
+    /// voice, and the volume.
+    pub(crate) fn comes_with(&mut self, [level, shift, speed, voice]: [f32; 4], volume: f32) {
+        (self.live.level, self.live.shift, self.live.speed, self.live.voice, self.live.volume) = (level, shift, speed, voice, volume)
     }
     fn report(&mut self) {
         let db = |amp: f32| if amp == 1. { 0. } else { 20. * amp.max(1e-6).log10() };

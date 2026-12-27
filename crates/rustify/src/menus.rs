@@ -392,6 +392,7 @@ enum Do {
     Skip,
     Flip(Pane),
     Canvas,
+    Sing,
     Mini,
     FullScreen,
 }
@@ -1337,7 +1338,8 @@ impl Desk {
                 if let Some(t) = self.movable() {
                     let shift = self.extra.transpose.of(&t.uri);
                     let entry = Entry::new(Icon::Sliders, tr("Key"), Do::Key);
-                    list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) })
+                    list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) });
+                    list.push(Entry::switch(Icon::Mic, tr("Sing along"), self.sings(), Do::Sing).hint(self.extra.shortcuts.label(shortcuts::Action::SingAlong)))
                 }
                 if self.signal_light().is_some() {
                     list.push(Entry::new(Icon::Wave, tr("Signal path"), Do::Signal))
@@ -2256,6 +2258,7 @@ impl Desk {
                     self.extra.canvas ^= true;
                     self.save()
                 }
+                Do::Sing => self.toggle_voice(),
                 Do::Shuffle => self.toggle_shuffle_active(),
                 Do::Repeat => self.cycle_repeat_active(),
                 Do::Skip => self.skip(1),

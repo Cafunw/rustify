@@ -178,3 +178,74 @@ async fn headphones_by_model() {
         }
     }
 }
+
+/// The voice is turned down with its switch, its keys and its slider, and the player tells that it is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn singing_along() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let tag = if size == SMALL { format!("{tag}-small") } else { tag.to_owned() };
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            play_on_sides(&mut w, "water", 2).await;
+            let live = |w: &mut Walk| w.desk().player.equalizer().live().voice;
+            assert!(!w.desk().sings() && live(&mut w) == 0.);
+            // From the menu of the player, where it also is seen.
+            w.click("More controls");
+            w.wait().await;
+            w.save(&format!("sing-{tag}-menu"));
+            w.click("Sing along");
+            w.wait().await;
+            assert!(w.desk().sings() && live(&mut w) == 1., "{}", live(&mut w));
+            if w.node("Key").is_none() {
+                w.click("More controls");
+                w.wait().await;
+            }
+            w.save(&format!("sing-{tag}-on"));
+            w.click("Key");
+            w.wait().await;
+            w.save(&format!("sing-{tag}-gone"));
+            let a = w.node("Voice").expect("a slider").rect;
+            w.at(vec2(a.left() + 6., a.center().y));
+            w.events(&[E::PointerDown]);
+            for n in 1..=8 {
+                w.at(vec2(a.left() + a.width() * 0.05 * n as f32, a.center().y));
+                w.frames(2)
+            }
+            w.wait().await;
+            let resting = live(&mut w);
+            assert!((resting - 0.6).abs() < 0.08, "it is heard while the pointer rests: {resting}");
+            w.save(&format!("sing-{tag}-some"));
+            w.events(&[E::PointerUp]);
+            w.wait().await;
+            let id = w.node("Voice").expect("a slider").id;
+            w.host.ctx.set_focus(Some(id));
+            w.tap(Key::Right);
+            w.wait().await;
+            assert!(live(&mut w) < resting, "an arrow moves it");
+            // The switch next to it, and the keys.
+            w.click("Sing along");
+            w.wait().await;
+            assert!(!w.desk().sings() && live(&mut w) == 0.);
+            w.tap(Key::Escape);
+            w.wait().await;
+            let held = Modifiers { alt: true, shift: true, ..Default::default() };
+            w.events(&[E::Modifiers(held), E::Key(Key::Char('v')), E::Modifiers(Modifiers::default())]);
+            w.wait().await;
+            assert!(w.desk().sings() && (live(&mut w) - resting).abs() < 0.1, "as it was before");
+            w.save(&format!("sing-{tag}-bar"));
+            // With a song that is the same on both sides it says why nothing happens.
+            play_sound(&mut w, "harbor").await;
+            assert!(w.desk().audio.one_sided && live(&mut w) == 0.);
+            if w.node("Key").is_none() {
+                w.click("More controls");
+                w.wait().await;
+            }
+            w.click("Key");
+            w.wait().await;
+            w.save(&format!("sing-{tag}-one"));
+            assert!(w.node("Voice").is_some());
+        }
+    }
+}

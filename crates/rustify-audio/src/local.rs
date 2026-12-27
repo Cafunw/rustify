@@ -230,6 +230,8 @@ pub struct StreamDecoder {
     growing: Option<(Arc<GrowingAudio>, bool)>,
     /// How many semitones higher it is played.
     pub(crate) shift: f32,
+    /// How much of the voice is taken away, up to 1.
+    pub(crate) voice: f32,
     /// What its samples are multiplied by, so that it is as loud as other songs.
     pub(crate) level: f32,
     pub source: Source,
@@ -239,6 +241,11 @@ impl StreamDecoder {
     /// Plays in another key, as fast as before.
     pub fn transposed(mut self, semitones: f32) -> Self {
         self.shift = if semitones.is_finite() { semitones.clamp(-MAX_SHIFT, MAX_SHIFT) } else { 0. };
+        self
+    }
+    /// Plays with so much of the voice taken away: 0 nothing, 1 all that is found of it.
+    pub fn without_voice(mut self, amount: f32) -> Self {
+        self.voice = if amount.is_finite() { amount.clamp(0., 1.) } else { 0. };
         self
     }
     /// Plays louder or quieter from the first moment on.
@@ -363,6 +370,7 @@ impl StreamDecoder {
             duration_ms: 0,
             growing: None,
             shift: 0.,
+            voice: 0.,
             level: 1.,
             source: Source::default(),
         };

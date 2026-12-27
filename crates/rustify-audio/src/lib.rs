@@ -20,6 +20,7 @@ mod room;
 mod space;
 mod spectrum;
 mod speech;
+mod voice;
 pub mod text;
 #[cfg(windows)]
 mod wasapi;

@@ -163,7 +163,7 @@ impl Desk {
         if self.v.key_at.is_none() {
             self.v.key_at = Some(a.left() - 24.)
         }
-        let tall = if own.is_some() { 250. } else { 152. };
+        let tall = if own.is_some() { 250. } else { 152. } + sing::HEIGHT;
         let at = self.v.key_at.map(|x| vec2(x, a.top() - 26. - tall));
         popup_at(ctx, id, from, at, WIDTH, |ui| {
             let line = |ui: &mut Ui, h: f32| row(ui, h).shrink2(vec2(8., 0.));
@@ -199,7 +199,8 @@ impl Desk {
                 ui.enabled &= shift != 0;
                 ui.add(Toggle::new(&mut all).scale(0.86).tint(accent_color()))
             });
-            ui.ctx.access_label(r.id, tr("For all songs"))
+            ui.ctx.access_label(r.id, tr("For all songs"));
+            self.voice_rows(ui)
         });
         let uri = song.uri.as_str();
         match picked.filter(|n| *n != shift) {

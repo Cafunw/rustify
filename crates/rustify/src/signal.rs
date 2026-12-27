@@ -51,6 +51,7 @@ enum Change {
 enum Part {
     Source,
     Key,
+    Voice,
     Speed,
     Rate,
     Channels,
@@ -143,6 +144,9 @@ fn steps(audio: &PlayerState, live: &Live, out: (u32, u32), device: Option<Devic
     if live.shift != 0. {
         let n = transpose::signed(live.shift.round() as i8);
         add(Part::Key, tr("Key"), tf("{n} semitones", &[("n", &n)]), Change::Chosen)
+    }
+    if live.voice > 0. {
+        add(Part::Voice, tr("Voice"), sing::percent(live.voice), Change::Chosen)
     }
     if (live.speed - 1.).abs() > 0.0005 {
         add(Part::Speed, tr("Speed"), format!("{:.2}×", live.speed), Change::Chosen)
@@ -541,15 +545,15 @@ mod tests {
     fn the_steps_come_in_the_order_of_the_sound() {
         let mut audio = song("FLAC", true, 16, 44_100);
         (audio.level, audio.mixing) = (Some(-3.), true);
-        let live = Live { level: 0.5, shift: 2., speed: 1.1, bands: 2, preamp: -3., effect: EqEffect::Echo, distance: 0.5, crossfeed: rustify_player::Crossfeed::Light, sides: [1., 0.5], filters: 8, volume: 0.5, limiter: -1.5 };
+        let live = Live { level: 0.5, shift: 2., speed: 1.1, voice: 0.6, bands: 2, preamp: -3., effect: EqEffect::Echo, distance: 0.5, crossfeed: rustify_player::Crossfeed::Light, sides: [1., 0.5], filters: 8, volume: 0.5, limiter: -1.5 };
         let (light, steps) = way(&audio, live, (48_000, 2), Some(DeviceFormat { rate: 48_000, bits: 24 }));
         use Part::*;
-        assert_eq!(steps.iter().map(|s| s.part).collect::<Vec<_>>(), [Source, Key, Speed, Rate, Level, Transition, Equalizer, Effect, Distance, Crossfeed, Balance, Headphones, Volume, Limiter, Output]);
+        assert_eq!(steps.iter().map(|s| s.part).collect::<Vec<_>>(), [Source, Key, Voice, Speed, Rate, Level, Transition, Equalizer, Effect, Distance, Crossfeed, Balance, Headphones, Volume, Limiter, Output]);
         let value = |part| steps.iter().find(|s| s.part == part).unwrap().value.as_str();
         assert_eq!((value(Source), value(Rate), value(Level), value(Volume)), ("FLAC, 16-bit, 44.1 kHz", "44.1 kHz to 48 kHz", "−6 dB", "50%"));
         assert_eq!((value(Output), value(Equalizer), value(Limiter)), ("48 kHz, 24-bit", "Flat, −3 dB", "−1.5 dB"));
         let said = verdict(light.unwrap(), &steps);
-        assert!(said.contains("Key, Speed, Sample rate") && !said.contains("Limiter") && said.ends_with("Volume.") && !said.contains("Speakers"), "{said}");
+        assert!(said.contains("Key, Voice, Speed, Sample rate") && !said.contains("Limiter") && said.ends_with("Volume.") && !said.contains("Speakers"), "{said}");
         audio.exclusive = Some(Exclusive::Held { rate: 48_000, bits: 24, volume: 0.5 });
         let steps = way(&audio, Live::default(), (48_000, 2), Some(DeviceFormat { rate: 48_000, bits: 24 })).1;
         let end: Vec<_> = steps[steps.len() - 2..].iter().map(|s| (s.part, s.value.as_str())).collect();

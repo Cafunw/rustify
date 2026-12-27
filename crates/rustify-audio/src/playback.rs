@@ -4,6 +4,7 @@ use crate::mix::{Blend, Blender, Phrase, Tempo};
 #[cfg(target_os = "linux")]
 use crate::pulse;
 use crate::pitch::Pitch;
+use crate::voice::{Sides, Voice};
 use crate::speech::Stretch;
 #[cfg(windows)]
 use crate::wasapi;
@@ -239,6 +240,15 @@ impl SampleRing {
     }
 }
 
+/// What is done to a song on its way from the decoder.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Turn {
+    /// How many semitones higher it is played.
+    shift: f32,
+    /// How much of the voice is taken away.
+    voice: f32,
+}
+
 struct StreamQueue {
     samples: SampleRing,
     eof: bool,
@@ -249,8 +259,7 @@ struct StreamQueue {
     pace: f32,
     /// Frames since `tempo` began.
     played: u64,
-    /// How many semitones higher the song is played.
-    shift: f32,
+    turn: Turn,
     /// What brings the song to the loudness of the others, what it is on its way to, and how much of the
     /// way it goes in a frame.
     level: f32,
@@ -278,9 +287,9 @@ impl StreamQueue {
         self.error = None;
         self.generation = self.generation.wrapping_add(1);
     }
-    /// Goes on in another key from here. Until the decoder is there, the old one is heard.
-    fn retune(&mut self, shift: f32) {
-        if std::mem::replace(&mut self.shift, shift) == shift || self.eof && self.samples.is_empty() {
+    /// Goes on in another key or without the voice from here. Until the decoder is there, the old sound is heard.
+    fn retune(&mut self, turn: Turn) {
+        if std::mem::replace(&mut self.turn, turn) == turn || self.eof && self.samples.is_empty() {
             return;
         }
         self.retiming = !self.samples.is_empty();
@@ -320,10 +329,12 @@ struct Song {
     queue: Mutex<StreamQueue>,
     wake: Condvar,
     duration_ms: u64,
+    /// Whether there is anything beside the middle. Only looked at when that is to go.
+    sides: Arc<Sides>,
 }
 impl Song {
     /// Two seconds of room.
-    fn new(rate: u32, channels: usize, duration_ms: u64, shift: f32) -> Self {
+    fn new(rate: u32, channels: usize, duration_ms: u64, turn: Turn) -> Self {
         Self {
             queue: Mutex::new(StreamQueue {
                 samples: SampleRing::with_capacity((rate as usize * 2).max(1) * channels),
@@ -333,7 +344,7 @@ impl Song {
                 tempo: Tempo::normal(0),
                 pace: 1.,
                 played: 0,
-                shift,
+                turn,
                 level: 1.,
                 wanted_level: 1.,
                 glide: 1. - (-1. / (0.25 * rate.max(1) as f32)).exp(),
@@ -345,11 +356,12 @@ impl Song {
             }),
             wake: Condvar::new(),
             duration_ms,
+            sides: Default::default(),
         }
     }
     /// The song that `reader` reads.
     fn of(reader: &StreamDecoder, rate: u32, channels: usize, duration_ms: u64) -> Self {
-        let mut song = Self::new(rate, channels, duration_ms, reader.shift);
+        let mut song = Self::new(rate, channels, duration_ms, Turn { shift: reader.shift, voice: reader.voice });
         if let Ok(q) = song.queue.get_mut() {
             (q.level, q.wanted_level) = (reader.level, reader.level)
         }
@@ -422,9 +434,10 @@ impl Mix {
     fn speed(&self) -> f64 {
         self.shown().queue.lock().map_or(1., |q| q.tempo.speed(q.played))
     }
-    /// Level, key and speed of the song that is heard.
-    fn treated(&self) -> [f32; 3] {
-        self.shown().queue.lock().map_or([1., 0., 1.], |q| [q.level, q.shift, q.tempo.speed(q.played) as f32])
+    /// Level, key and speed of the song that is heard, and how much of the voice it misses.
+    fn treated(&self) -> [f32; 4] {
+        let song = self.shown();
+        song.queue.lock().map_or([1., 0., 1., 0.], |q| [q.level, q.turn.shift, q.tempo.speed(q.played) as f32, if song.sides.are_one() { 0. } else { q.turn.voice }])
     }
     fn is_over(&self) -> bool {
         !self.is_mixing() && self.song.queue.lock().is_ok_and(|q| q.eof && q.samples.is_empty())
@@ -575,19 +588,41 @@ impl Drop for StreamInner {
 /// A decoder on its way to a place in a song.
 struct Start {
     packet: Result<bool, String>,
+    voice: Option<Voice>,
     /// Moves what comes from there into another key.
     pitch: Option<Pitch>,
-    /// Frames before that place. The pitch needs them, and nobody hears them.
+    /// Frames before that place. Both need them, and nobody hears them.
     lead: u64,
 }
 impl Start {
-    fn new(reader: &mut StreamDecoder, from: u64, speed: f64, shift: f32, rate: u32, channels: usize) -> Self {
-        let lead = if shift == 0. { 0 } else { Pitch::lead(rate).min((from as f64 / speed) as u64) };
+    fn new(reader: &mut StreamDecoder, from: u64, speed: f64, turn: Turn, rate: u32, channels: usize, sides: &Arc<Sides>) -> Self {
+        let before = (from as f64 / speed) as u64;
+        let pitch = if turn.shift == 0. { 0 } else { Pitch::lead(rate).min(before) };
+        let voice = if turn.voice == 0. { 0 } else { Voice::lead(rate).min(before - pitch) };
+        let lead = pitch + voice;
         let from = from - (lead as f64 * speed) as u64;
+        Self { packet: reader.seek(from.saturating_mul(reader.rate as u64) / rate as u64), lead, ..Self::here(reader.channels, turn, rate, channels, [voice, pitch], sides) }
+    }
+    /// Without a move of the decoder.
+    fn here(from: usize, turn: Turn, rate: u32, channels: usize, [voice, pitch]: [u64; 2], sides: &Arc<Sides>) -> Self {
+        // One channel is all middle, and more than two have a place of their own for the voice.
+        let two = from == 2 && channels > 1;
+        if !two {
+            sides.set(false)
+        }
         Self {
-            packet: reader.seek(from.saturating_mul(reader.rate as u64) / rate as u64),
-            pitch: (shift != 0.).then(|| Pitch::new(shift, rate, reader.channels.min(channels), lead as usize)),
-            lead,
+            packet: Ok(true),
+            voice: (turn.voice != 0. && two).then(|| Voice::new(turn.voice, rate, voice as usize, sides.clone())),
+            pitch: (turn.shift != 0.).then(|| Pitch::new(turn.shift, rate, from.min(channels), pitch as usize)),
+            lead: 0,
+        }
+    }
+    /// Frames that wait to go on from here.
+    fn ready(&self) -> usize {
+        match (&self.pitch, &self.voice) {
+            (Some(p), _) => p.ready(),
+            (None, Some(v)) => v.ready(),
+            _ => 0,
         }
     }
 }
@@ -618,12 +653,8 @@ fn run_stream_producer(
     let mut phase = 0;
     let mut buf = Vec::new();
     let mut chunk = Vec::with_capacity(max_chunk);
-    let shift = song.queue.lock().unwrap().shift;
-    let mut start = Start {
-        packet: Ok(true),
-        pitch: (shift != 0.).then(|| Pitch::new(shift, out_rate, src_ch.min(dst_ch), 0)),
-        lead: 0,
-    };
+    let turn = song.queue.lock().unwrap().turn;
+    let mut start = Start::here(src_ch, turn, out_rate, dst_ch, [0; 2], &song.sides);
     let mut staged = None;
     let mut phrase = None;
     let mut rebuilding = false;
@@ -641,7 +672,7 @@ fn run_stream_producer(
         let wanted = q.tempo;
         let retiming = q.retiming;
         let rebuild = q.rebuild;
-        let shift = q.shift;
+        let turn = q.turn;
         let played = q.played;
         let space = if retiming { max_chunk } else { (limit - q.samples.len()).min(max_chunk) };
         drop(q);
@@ -661,11 +692,11 @@ fn run_stream_producer(
             let from = rebuild.map_or(tempo.position(made) as u64, |(leave, _)| leave);
             // Speech gets its speed after all of this.
             let speed = if stretch.is_some() { 1. } else { tempo.speed(made) };
-            start = Start::new(&mut reader, from, speed, shift, out_rate, dst_ch);
+            start = Start::new(&mut reader, from, speed, turn, out_rate, dst_ch, &song.sides);
         }
         // Slower speech gets longer than it was, and has to fit all the same.
         let space = if stretch.is_some() { space.min((space as f64 * tempo.speed(0) * 0.9) as usize).max(dst_ch) } else { space };
-        let hungry = start.pitch.as_ref().is_none_or(|p| p.ready() * dst_ch < space);
+        let hungry = start.ready() * dst_ch < space;
         // Carry the last source frame and fractional phase across packet boundaries.
         // Decode and resample outside the callback's queue lock.
         if hungry && matches!(start.packet, Ok(true)) && phase / one + 1 >= (buf.len() / src_ch) as u64 {
@@ -698,6 +729,15 @@ fn run_stream_producer(
         phase -= used * one;
         buf.drain(..used as usize * src_ch);
         let mut ended = !ready && buf.is_empty();
+        if let Some(voice) = &mut start.voice {
+            voice.write(&chunk, dst_ch);
+            if ended {
+                voice.finish()
+            }
+            chunk.clear();
+            voice.read(&mut chunk, if start.pitch.is_some() { usize::MAX } else { space }, dst_ch);
+            ended &= voice.ready() == 0
+        }
         if let Some(pitch) = &mut start.pitch {
             pitch.write(&chunk, dst_ch);
             if ended {
@@ -729,7 +769,7 @@ fn run_stream_producer(
             (made, sent) = (0, 0);
             buf.clear();
             phase = 0;
-            start = Start::new(&mut reader, tempo.from, tempo.speed(0), shift, out_rate, dst_ch);
+            start = Start::new(&mut reader, tempo.from, tempo.speed(0), turn, out_rate, dst_ch, &song.sides);
             continue;
         }
         let mut q = song.queue.lock().unwrap();
@@ -1524,12 +1564,26 @@ impl Player {
     /// Moves the song that is heard into another key, and the one that comes after it. The sound
     /// goes on where it is.
     pub fn transpose(&self, now: f32, next: f32) {
+        self.turn(now, next, |turn, shift| turn.shift = shift.clamp(-crate::MAX_SHIFT, crate::MAX_SHIFT))
+    }
+    /// Takes so much of the voice away, from 0 to 1. The sound goes on where it is.
+    pub fn quiet_voice(&self, now: f32, next: f32) {
+        self.turn(now, next, |turn, amount| turn.voice = amount.clamp(0., 1.))
+    }
+    /// The song that is heard is the same on both sides, so its voice cannot be told from the rest.
+    pub fn is_one_sided(&self) -> bool {
+        let PlayerInner::Stream(s) = &self.inner else { return false };
+        s.shared.mix.lock().is_ok_and(|mix| mix.shown().sides.are_one())
+    }
+    fn turn(&self, now: f32, next: f32, change: impl Fn(&mut Turn, f32)) {
         let PlayerInner::Stream(s) = &self.inner else { return };
         let Ok(mix) = s.shared.mix.lock() else { return };
         let coming = mix.next.as_ref().filter(|n| n.at == 0).map(|n| (&n.song, next));
-        for (song, shift) in std::iter::once((mix.shown(), now)).chain(coming) {
+        for (song, value) in std::iter::once((mix.shown(), now)).chain(coming) {
             if let Ok(mut q) = song.queue.lock() {
-                q.retune(shift.clamp(-crate::MAX_SHIFT, crate::MAX_SHIFT));
+                let mut turn = q.turn;
+                change(&mut turn, value);
+                q.retune(turn);
                 song.wake.notify_one()
             }
         }
@@ -1965,6 +2019,68 @@ mod clicks {
     }
 
     #[test]
+    fn a_song_loses_its_voice_while_it_plays() {
+        let title = "voice away";
+        let tone = |hz: f64, n: u32| (n as f64 * std::f64::consts::TAU * hz / RATE as f64).sin() as f32;
+        // The voice in the middle, and an instrument on each side.
+        let song = || wav(RATE, 2, (0..RATE * 30).flat_map(move |n| [0.3 * tone(700., n) + 0.15 * tone(440., n), 0.3 * tone(700., n) + 0.15 * tone(1000., n)]));
+        TAPES.lock().unwrap().entry(title.to_owned()).or_default().patient = true;
+        let out = Player::play_decoder(song().without_voice(1.), 0, None, Default::default(), 1., title).unwrap();
+        // How loud a tone is on the left.
+        let loud = |hz: f64, from: usize| {
+            let heard = heard(title);
+            let (mut re, mut im) = (0f64, 0f64);
+            for n in 0..RATE as usize / 5 {
+                let (sin, cos) = (n as f64 * std::f64::consts::TAU * hz / RATE as f64).sin_cos();
+                re += heard[from + n] as f64 * cos;
+                im += heard[from + n] as f64 * sin
+            }
+            (re * re + im * im).sqrt() * 2. / (RATE as f64 / 5.)
+        };
+        // The first moment is there until the song has shown its sides.
+        after(title, 600, || {});
+        for amount in [1f32, 0., 0.5, 1.] {
+            let there = 0.3 * (1. - amount as f64);
+            let mut now = 0.;
+            for _ in 0..20 {
+                let end = after(title, 280, || {
+                    let at = out.position_ms();
+                    out.quiet_voice(amount, 0.);
+                    assert_eq!(out.position_ms(), at);
+                });
+                now = loud(700., end - RATE as usize / 5);
+                if (now - there).abs() < 0.02 {
+                    break;
+                }
+            }
+            assert!((now - there).abs() < 0.02, "{amount}: {now}");
+            let end = after(title, 60, || {});
+            assert!((loud(440., end - RATE as usize / 5) - 0.15).abs() < 0.01, "what is beside the middle stays");
+        }
+        assert!(!out.is_one_sided());
+        // And in another key at the same time.
+        out.transpose(12., 0.);
+        let mut high = 0.;
+        for _ in 0..20 {
+            let end = after(title, 280, || {});
+            high = loud(880., end - RATE as usize / 5);
+            if high > 0.1 {
+                break;
+            }
+        }
+        assert!(high > 0.1, "an octave higher: {high}");
+        let heard = heard(title);
+        let jump = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
+        assert!(jump < 0.09, "a jump of {jump}");
+        out.seek_ms(29_900).unwrap();
+        let start = Instant::now();
+        while !out.is_finished() {
+            assert!(start.elapsed() < TIMEOUT, "it comes to its end");
+            thread::sleep(Duration::from_millis(5))
+        }
+    }
+
+    #[test]
     fn the_position_is_what_is_heard_and_not_what_was_sent() {
         let (start, ms) = (Instant::now(), Duration::from_millis);
         let mut heard = Heard::default();
@@ -2341,7 +2457,7 @@ mod blends {
         play(&mut mix, &mut blender, 30_000);
         assert!(!mix.is_mixing() && mix.position() == 74_110);
         mix.seek(40_000).unwrap();
-        mix.next = Some(next(Arc::new(Song::new(RATE, 1, 4000, 0.)), blend(VolumeBlend::Smooth)));
+        mix.next = Some(next(Arc::new(Song::new(RATE, 1, 4000, Turn::default())), blend(VolumeBlend::Smooth)));
         play(&mut mix, &mut blender, 30_000);
         assert!(!mix.is_mixing() && mix.handovers == 0 && mix.position() == 70_000);
     }

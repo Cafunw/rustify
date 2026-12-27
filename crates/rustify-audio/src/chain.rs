@@ -44,6 +44,8 @@ pub struct Live {
     pub level: f32,
     /// In semitones.
     pub shift: f32,
+    /// How much of the voice is taken away, up to 1.
+    pub voice: f32,
     /// How much of the song goes by in a second.
     pub speed: f32,
     /// Bands of the equalizer that change something, and what comes after them, in dB.
@@ -66,6 +68,7 @@ impl Default for Live {
         Self {
             level: 1.,
             shift: 0.,
+            voice: 0.,
             speed: 1.,
             bands: 0,
             preamp: 0.,
@@ -82,7 +85,7 @@ impl Default for Live {
 
 /// The audio thread writes it once for a buffer, and anybody may read it.
 #[derive(Debug)]
-pub(crate) struct Report([AtomicU32; 13]);
+pub(crate) struct Report([AtomicU32; 14]);
 impl Default for Report {
     fn default() -> Self {
         let out = Self(Default::default());
@@ -93,13 +96,13 @@ impl Default for Report {
 impl Report {
     pub(crate) fn write(&self, l: &Live) {
         let floats = [l.level, l.shift, l.speed, l.preamp, l.sides[0], l.sides[1], l.volume, l.limiter, l.distance].map(f32::to_bits);
-        let numbers = [l.bands, l.effect.index() as u32, l.crossfeed as u32, l.filters];
+        let numbers = [l.bands, l.effect.index() as u32, l.crossfeed as u32, l.filters, l.voice.to_bits()];
         for (to, v) in self.0.iter().zip(floats.into_iter().chain(numbers)) {
             to.store(v, Ordering::Relaxed)
         }
     }
     pub(crate) fn read(&self) -> Live {
-        let v: [u32; 13] = std::array::from_fn(|i| self.0[i].load(Ordering::Relaxed));
+        let v: [u32; 14] = std::array::from_fn(|i| self.0[i].load(Ordering::Relaxed));
         let f = |i: usize| f32::from_bits(v[i]);
         Live {
             level: f(0),
@@ -114,6 +117,7 @@ impl Report {
             effect: EqEffect::from_index(v[10] as usize),
             crossfeed: Crossfeed::from_index(v[11] as usize),
             filters: v[12],
+            voice: f(13),
         }
     }
 }
