@@ -7,6 +7,8 @@ const MIN_BLEND_MS: u64 = 250;
 const GLIDE_SECS: u64 = 8;
 const LOWS_HZ: f32 = 200.;
 const HIGHS_HZ: f32 = 2500.;
+/// One song takes the place of another in this time without a click.
+const CUT_SECS: f32 = 0.008;
 const FLAT_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 /// Most points a hand-shaped transition curve can hold.
@@ -109,6 +111,8 @@ pub struct Blend {
     pub echo_feedback: f32,
     /// Whether the echo is cut at the end instead of ringing out.
     pub echo_cut: bool,
+    /// The one song ends where the other begins. Only the echo of its last beat still rings out.
+    pub tail: bool,
     /// Wet level of the reverb, 0..1.
     pub reverb_amount: f32,
     /// Whether the reverb is cut at the end.
@@ -462,17 +466,37 @@ impl Blender {
         }
     }
 
-    pub(crate) fn begin(&mut self) {
+    /// `heard` when the echo has the end of the outgoing song already, from [`Self::hear`].
+    pub(crate) fn begin(&mut self, heard: bool) {
         self.from.fill(0.);
         self.to.fill(0.);
-        for b in &mut self.echo { b.fill(0.); }
-        self.echo_at.fill(0);
+        if !heard {
+            self.forget()
+        }
         for c in &mut self.rev {
             for b in c { b.fill(0.); }
         }
         self.rev_at.fill([0; 3]);
         self.noise_level = 0.;
         self.reset_filters();
+    }
+
+    fn forget(&mut self) {
+        for b in &mut self.echo { b.fill(0.); }
+        self.echo_at.fill(0);
+    }
+    /// Keeps what sounds before the blend, for its echo. `first` for the first part of it.
+    pub(crate) fn hear(&mut self, samples: &[f32], channels: usize, first: bool) {
+        if first {
+            self.forget()
+        }
+        for frame in samples.chunks_exact(channels) {
+            for (c, x) in frame.iter().enumerate() {
+                let at = self.echo_at[c];
+                self.echo[c][at] = *x;
+                self.echo_at[c] = (at + 1) % self.echo[c].len()
+            }
+        }
     }
 
     pub(crate) fn reset_filters(&mut self) {
@@ -491,8 +515,12 @@ impl Blender {
     pub(crate) fn mix(&mut self, blend: &Blend, at: u64, length: u64, out: &mut [f32]) {
         let progress = at as f32 / length as f32;
         let cut = 0.0025 * self.rate / length as f32;
-        let leaves = blend.volume_gain(false, progress, cut);
-        let enters = blend.volume_gain(true, progress, cut);
+        let (leaves, enters) = if blend.tail {
+            let there = (at as f32 / (CUT_SECS * self.rate)).min(1.);
+            (1. - there, there)
+        } else {
+            (blend.volume_gain(false, progress, cut), blend.volume_gain(true, progress, cut))
+        };
         if at % 32 == 0 {
             self.sweep = blend.filter_cutoff(false, progress).and_then(|c| blend.filter.biquad(false, c, self.rate));
             self.sweep_in = blend.filter_cutoff(true, progress).and_then(|c| blend.filter.biquad(true, c, self.rate));
@@ -547,9 +575,9 @@ impl Blender {
                 let pos = self.echo_at[c];
                 let read = (pos + len - delay) % len;
                 let wet = buf[read];
-                buf[pos] = from as f32 + wet * blend.echo_feedback;
+                buf[pos] = if blend.tail { 0. } else { from as f32 } + wet * blend.echo_feedback;
                 self.echo_at[c] = (pos + 1) % len;
-                let env = fade_start * if blend.echo_cut { cut_end } else { fade_end };
+                let env = if blend.tail { 1. } else { fade_start } * if blend.echo_cut { cut_end } else { fade_end };
                 heard += wet * blend.echo_amount * env;
             }
             {
@@ -635,7 +663,7 @@ mod tests {
     /// A whole blend from a tone of one frequency into a tone of another. 0 Hz is silence.
     fn render(blend: Blend, from: f32, to: f32) -> Vec<f32> {
         let mut blender = Blender::new(RATE, 1);
-        blender.begin();
+        blender.begin(false);
         let tone = |hz: f32, n: u64| (n as f64 * std::f64::consts::TAU * hz as f64 / RATE as f64).sin() as f32 * 0.4;
         (0..LENGTH).map(|n| {
             (blender.from[0], blender.to[0]) = (tone(from, n), tone(to, n));
