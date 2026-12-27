@@ -62,7 +62,9 @@ fn comes(a: &PlayerState) -> Option<(usize, f64)> {
     if stays || !a.is_playing() || a.duration_ms == 0 {
         return None;
     }
-    let left = a.duration_ms.saturating_sub(a.position_ms) as f64 / 1000.;
+    // One that was made longer goes back before it ends, and one without an end never gets there.
+    let adds = a.longer.as_ref().map_or(Some(0.), |l| l.adds())?;
+    let left = (a.duration_ms.saturating_sub(a.position_ms) as f64 + adds).max(0.) / 1000.;
     let pace = if rustify_player::is_speech(song) { a.pace.max(0.1) as f64 } else { 1. };
     Some((after(a)?, left / pace))
 }
@@ -369,6 +371,17 @@ mod tests {
         assert_eq!(comes(&PlayerState { repeat: RepeatMode::Track, ..playing(192_000, &next) }), None);
         assert_eq!(comes(&PlayerState { ab_repeat: AbRepeat::Active { start_ms: 1, end_ms: 9 }, ..playing(192_000, &next) }), None);
         assert_eq!(comes(&PlayerState { duration_ms: 0, ..playing(0, &next) }), None, "nobody knows when");
+        // A song that was made longer or shorter ends at another time.
+        let longer = |length, plan: &[(f64, f64)]| {
+            let plan = plan.iter().map(|(from, to)| rustify_player::Leap { from: *from, to: *to }).collect::<Vec<_>>();
+            Some(rustify_player::Longer { uri: "spotify:track:a".into(), length, plan: Arc::new(plan), taken: 1, gained: 0., without: Default::default() })
+        };
+        let ms = rustify_player::Length::Ms(230_000);
+        let at = |longer| comes(&PlayerState { longer, ..playing(192_000, &next) });
+        assert_eq!(at(longer(ms, &[(100_000., 90_000.), (195_000., 165_000.)])), Some((0, 38.)), "it goes back once more");
+        assert_eq!(at(longer(ms, &[(100_000., 90_000.)])), Some((0, 8.)), "that was the last time");
+        assert_eq!(at(longer(ms, &[(100_000., 110_000.), (194_000., 198_000.)])), Some((0, 4.)));
+        assert_eq!(at(longer(rustify_player::Length::Endless, &[(100_000., 90_000.)])), None);
         // The clock of an episode runs faster than the one on the wall.
         let episode = Track { uri: "spotify:episode:a".into(), ..song("a") };
         assert_eq!(comes(&PlayerState { now_playing: Some(episode), ..playing(192_000, &next) }), Some((0, 4.)));

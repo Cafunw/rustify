@@ -2268,8 +2268,9 @@ impl Engine {
             self.state.position_ms = target;
         }
         self.player = Some(player);
+        let first = self.lengthening.first.take();
         if self.state.longer.is_some() {
-            self.plan_length(None)
+            self.plan_length(first)
         }
         self.publish();
         self.run_active(duration_ms);
@@ -3250,6 +3251,7 @@ impl Engine {
                     PlayerCommand::SeekMs(ms) if self.state.paused => {
                         self.state.position_ms = ms.min(self.state.duration_ms);
                         self.pending_seek = Some(self.state.position_ms);
+                        self.length_after_seek(false);
                         self.publish();
                         continue;
                     }

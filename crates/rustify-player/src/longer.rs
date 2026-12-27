@@ -54,6 +54,8 @@ pub(super) struct Lengthening {
     places: Option<Arc<Places>>,
     /// Gone as soon as nobody waits for the places of that song any more.
     wanted: Option<Arc<()>>,
+    /// The jump to take first once the song is loaded.
+    pub(super) first: Option<Leap>,
     seed: u64,
 }
 
@@ -81,10 +83,15 @@ impl Engine {
     /// Makes what plays as long as that, from where it is. `None` gives it back its own length.
     pub(super) fn set_length(&mut self, generation: u64, places: Arc<Places>, length: Option<Length>, without: Vec<Leap>) {
         let Some(track) = self.state.now_playing.as_ref().filter(|t| !is_speech(t) && t.narration.is_none()) else { return };
-        if generation != self.state.playback_generation || self.player.is_none() {
+        if generation != self.state.playback_generation {
             return;
         }
         let uri = track.uri.clone();
+        if self.player.is_none() {
+            // It is there, but was not loaded yet. The place tells that it goes on with the same song.
+            let ended = self.state.position_ms >= self.state.duration_ms;
+            self.pending_seek.get_or_insert(if ended { 0 } else { self.state.position_ms });
+        }
         let gained = self.state.longer.as_ref().map_or(0., |l| l.gained);
         self.state.longer = length.map(|length| Longer { uri, length, plan: Default::default(), taken: 0, gained, without: without.into() });
         self.lengthening.places = length.map(|_| places);
@@ -101,7 +108,13 @@ impl Engine {
             return;
         }
         let at = (leap.from - BEFORE_MS).max(0.) as u64;
-        let Some(player) = &self.player else { return };
+        let Some(player) = &self.player else {
+            if !self.state.audio_loading {
+                self.lengthening.first = Some(leap);
+                (self.pending, self.pending_auto, self.pending_seek) = (self.state.now_playing.clone(), false, Some(at))
+            }
+            return;
+        };
         if player.seek_ms(at).is_ok() {
             player.resume();
             (self.state.paused, self.state.playing) = (false, true);
@@ -112,15 +125,16 @@ impl Engine {
     }
     /// Chooses the jumps from here on, `first` before all others.
     pub(super) fn plan_length(&mut self, first: Option<Leap>) {
-        let Some(player) = &self.player else { return };
+        let player = self.player.as_ref();
         let (Some(longer), Some(places)) = (&mut self.state.longer, &self.lengthening.places) else {
-            return player.set_leaps(&[]);
+            return player.map_or((), |p| p.set_leaps(&[]));
         };
-        let at = first.map_or((player.position_ms() + AHEAD_MS) as f64, |l| l.to);
+        let place = player.map_or(self.pending_seek.unwrap_or(self.state.position_ms), |p| p.position_ms());
+        let at = first.map_or((place + AHEAD_MS) as f64, |l| l.to);
         let mut plan = Vec::from_iter(first);
         plan.extend(match longer.length {
             Length::Ms(ms) => {
-                let whole = self.state.now_playing.as_ref().map_or(0, |t| t.duration_ms).max(player.total_ms());
+                let whole = self.state.now_playing.as_ref().map_or(0, |t| t.duration_ms).max(player.map_or(0, |p| p.total_ms()));
                 places.plan(at, ms as f64 - whole as f64 - longer.gained - first.map_or(0., |l| l.gain()), &longer.without)
             }
             Length::Endless => {
@@ -128,7 +142,9 @@ impl Engine {
                 places.wander(at, KNOWN, self.lengthening.seed, &longer.without)
             }
         });
-        player.set_leaps(&plan);
+        if let Some(player) = player {
+            player.set_leaps(&plan)
+        }
         (longer.plan, longer.taken) = (Arc::new(plan), 0)
     }
     /// The listener went somewhere else in the song. `anew` if it begins again from there.
@@ -242,6 +258,25 @@ pub(super) mod tests {
             assert!(s.longer.is_none() && s.joining.is_none());
             assert_eq!(waited.get(), !close, "close to a jump: {close}")
         }
+    }
+
+    #[test]
+    fn a_song_that_waits_for_play_gets_longer_too() {
+        let (player, _) = play(0);
+        let (places, _) = found(&player);
+        // As after a start: the song is there, and nothing was loaded for it.
+        player.send(PlayerCommand::Stop);
+        until(&player, "silence", |s| !s.playing);
+        player.send(PlayerCommand::Restore { label: "long".into(), uri: String::new(), tracks: vec![long()], index: 0, position_ms: 6_000, volume: 1. });
+        let s = until(&player, "the place", |s| s.position_ms == 6_000);
+        player.send(PlayerCommand::SetLength { generation: s.playback_generation, places, length: Some(Length::Ms(60_000)), without: Vec::new() });
+        let s = until(&player, "a plan", |s| s.longer.is_some());
+        let longer = s.longer.clone().unwrap();
+        assert!(!s.is_on() && longer.total_ms(24_000).unwrap().abs_diff(60_000) <= 4_000 && longer.plan[0].from > 6_000., "{longer:?}");
+        player.toggle_pause();
+        let s = until(&player, "the music", |s| s.is_playing());
+        let longer = s.longer.clone().expect("it is as long as it was to be");
+        assert!(longer.total_ms(24_000).unwrap().abs_diff(60_000) <= 4_000 && s.position_ms >= 6_000, "{longer:?}");
     }
 
     #[test]
