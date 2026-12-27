@@ -174,7 +174,7 @@ async fn a_guest_dj_slips_in_songs() {
         w.click("From the same years");
         settle(&mut w).await;
         w.save(&shot("years"));
-        w.click("From further away");
+        w.click("Less similar songs");
         settle(&mut w).await;
         w.save(&shot("far"));
         let near = w.desk().audio.now_playing.as_ref().expect("a song").title.clone();

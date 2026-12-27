@@ -82,17 +82,19 @@ impl Show {
     /// What a screen reader says of one, which is also the name of its line above.
     fn says(&self, scene: Scene) -> String {
         let r = &self.recap;
-        let first = |s: &str, all: Vec<Line>| all.first().map_or(s.to_owned(), |l| format!("{s}: {}", l.title));
+        // The words are a line of their own on the picture. With a colon they go before a value in every language.
+        let with = |s: &str, value: &str| format!("{s}: {value}");
+        let first = |s: &str, all: Vec<Line>| all.first().map_or(s.to_owned(), |l| with(s, &l.title));
         match scene {
-            Scene::Opens => format!("{} {}", tr("Your recap"), recap::called(r.span)),
-            Scene::Time => format!("{} {}", tr("You listened for"), i18n::format_duration_long(r.now.ms)),
+            Scene::Opens => with(tr("Your recap"), &recap::called(r.span)),
+            Scene::Time => with(tr("You listened for"), &i18n::format_duration_long(r.now.ms)),
             Scene::Song => first(tr("Your top song"), self.songs()),
             Scene::Songs => tr("Your top songs").into(),
             Scene::Artists => tr("Your top artists").into(),
             Scene::Find => tr("New to you").into(),
-            Scene::Hours => format!("{} {}", tr("Your hour"), hour(r)),
+            Scene::Hours => with(tr("Your hour"), &hour(r)),
             Scene::Albums => first(tr("Your top albums"), self.albums()),
-            Scene::All => tr("All of it").into(),
+            Scene::All => tr("Everything at a glance").into(),
         }
     }
 }
@@ -315,7 +317,7 @@ impl Stage<'_> {
             let (icon, s) = match m {
                 Moved::Up(n) => (Some(Icon::ArrowUp), n.to_string()),
                 Moved::Down(n) => (Some(Icon::ArrowDown), n.to_string()),
-                _ => (None, tr("New").to_owned()),
+                _ => (None, tr("New|in the list").to_owned()),
             };
             let c = if matches!(m, Moved::Down(_)) { Color::white(0.62) } else { self.bright() };
             let w = self.words((504., mid), 1., 60., &s, 16., Weight::Bold, c, at + 0.3);

@@ -8,7 +8,7 @@ use tally::{Bond, Fan, Sum, TOP};
 
 /// How many of the sounds are listed.
 const SOUNDS: usize = 8;
-const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// What the listener had with the song of the page.
 #[derive(Default)]

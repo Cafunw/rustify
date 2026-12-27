@@ -264,8 +264,8 @@ impl Desk {
                     Some(Err(_)) => ctx.toast(Some(Icon::Warning), tr("Couldn’t save the history")),
                     Some(Ok(a)) if a.plays == 0 => ctx.toast(Some(Icon::Info), tr("These plays are all there already")),
                     Some(Ok(a)) => {
-                        let text = i18n::tn("{count} play added", "{count} plays added", a.plays as u64);
-                        ctx.toast_action(Some(Icon::Check), &format!("{text}, {}", span(a.years)), tr("Undo"), BACK);
+                        let text = i18n::tn_with("{count} play added ({years})", "{count} plays added ({years})", a.plays as u64, &[("years", &span(a.years))]);
+                        ctx.toast_action(Some(Icon::Check), &text, tr("Undo"), BACK);
                         // Those that Spotify was asked for before know nothing of the new ones.
                         if let Some(asks) = self.v.diary.asks.take() {
                             asks.abort()

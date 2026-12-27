@@ -373,7 +373,7 @@ impl Desk {
                     let detail = match &l.found {
                         None => tr("Looking for another edition…").to_owned(),
                         Some(None) => tr("No other edition found · Remove").to_owned(),
-                        Some(Some(_)) if l.there => tr("Another edition is in the playlist already. Take this one out").to_owned(),
+                        Some(Some(_)) if l.there => tr("Another edition is already in the playlist · Remove").to_owned(),
                         Some(Some(s)) => tf("Replace it with the one from {album}", &[("album", s.album.as_ref().map_or(&s.title, |a| &a.name))]),
                     };
                     words(ui, a, 46., 14., &if t.artist_names.is_empty() { title.to_owned() } else { format!("{title} – {}", t.artist_names) }, &detail, text_color());

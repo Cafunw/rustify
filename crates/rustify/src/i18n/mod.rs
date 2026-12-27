@@ -309,6 +309,11 @@ pub fn tf(pattern: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
+/// `text` in capitals. Turkish keeps the dot on its "i", which the rule for all other languages drops.
+pub fn capitals(text: &str) -> String {
+    if current() == Language::Turkish { text.replace('i', "İ").to_uppercase() } else { text.to_uppercase() }
+}
+
 /// Translates a generic label that `rustify_core` produces in English in place
 /// of Spotify metadata. Any other text is a real name and stays untouched.
 pub fn label(text: &str) -> &str {
@@ -566,43 +571,100 @@ mod tests {
         found
     }
 
+    /// What the source files of the program say, without their own tests, the catalogs and the lab.
+    fn sources() -> Vec<String> {
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut all = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for path in std::fs::read_dir(folder).expect("the sources").flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    if !path.ends_with("i18n") && !path.ends_with("lab") {
+                        folders.push(path)
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let source = std::fs::read_to_string(&path).expect("a source file").replace("\r\n", "\n");
+                    all.push(source.split("#[cfg(test)]\nmod tests {").next().unwrap_or_default().to_owned())
+                }
+            }
+        }
+        all
+    }
+
     /// `tn` asks for the form for a few by a key that no source file shows, so one that is missing is
     /// seen by nobody but the readers of eleven languages, as an English text.
     #[test]
     fn every_noun_has_its_form_for_a_few() {
         assert_eq!(quoted("tn(\"{n} a\", \"{n} \\\"b\\\"\", n), \"c\"").iter().map(|q| q.1).collect::<Vec<_>>(), [true, false, true]);
-        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let (mut folders, mut pairs) = (vec![here], 0);
+        let mut pairs = 0;
         let mut missing = std::collections::BTreeSet::new();
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(folder).expect("the sources").flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    if !path.ends_with("i18n") && !path.ends_with("lab") {
-                        folders.push(path)
-                    }
-                    continue;
-                }
-                if path.extension().is_none_or(|e| e != "rs") {
-                    continue;
-                }
-                let texts = quoted(&std::fs::read_to_string(&path).expect("a source file"));
-                // Many nouns come to `tn` through a list or a closure, so the pair of texts counts.
-                for pair in texts.windows(2).filter(|p| p[0].1) {
-                    let (one, many) = (&pair[0].0, &pair[1].0);
-                    let counts = |s: &str| s.contains("{count}") || s.contains("{n}");
-                    // "Played in the last day" has no number and is one with the days all the same.
-                    let same = counts(one) || one.split(' ').next() == many.split(' ').next();
-                    // A text without any translation yet is no mistake here: it is shown in English anyway.
-                    if same && counts(many) && lookup(Language::Russian, many).is_some() {
-                        pairs += 1;
-                        missing.extend(Language::ALL.into_iter().skip(1).filter(|l| lookup(*l, &format!("{many}|few")).is_none()).map(|l| format!("{many} in {l:?}")));
-                    }
+        for source in sources() {
+            // Many nouns come to `tn` through a list or a closure, so the pair of texts counts.
+            for pair in quoted(&source).windows(2).filter(|p| p[0].1) {
+                let (one, many) = (&pair[0].0, &pair[1].0);
+                let counts = |s: &str| s.contains("{count}") || s.contains("{n}");
+                // "Played in the last day" has no number and is one with the days all the same.
+                let same = counts(one) || one.split(' ').next() == many.split(' ').next();
+                // A text without any translation yet is found by the test below.
+                if same && counts(many) && lookup(Language::Russian, many).is_some() {
+                    pairs += 1;
+                    missing.extend(Language::ALL.into_iter().skip(1).filter(|l| lookup(*l, &format!("{many}|few")).is_none()).map(|l| format!("{many} in {l:?}")))
                 }
             }
         }
         assert!(pairs > 40, "only {pairs} nouns were found in the sources");
         assert!(missing.is_empty(), "no form for a few: {missing:#?}");
+    }
+
+    /// The texts that `source` hands to `tr`, `tf`, `tn` and `tn_with`, also those behind an `if` or a `match`.
+    fn handed(source: &str) -> Vec<String> {
+        let code: String = source.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| format!("{l}\n")).collect();
+        let mut found = Vec::new();
+        for (name, most) in [("tr(", 1), ("tf(", 1), ("tn(", 2), ("tn_with(", 2)] {
+            for (at, _) in code.match_indices(name) {
+                if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let (mut deep, mut part, mut text, mut before) = (0, 0, None::<String>, ' ');
+                for c in code[at + name.len()..].chars() {
+                    if let Some(t) = &mut text {
+                        match (before, c) {
+                            ('\\', _) => {
+                                t.push(c);
+                                before = ' ';
+                                continue;
+                            }
+                            (_, '"') => found.extend(text.take()),
+                            (_, '\\') => (),
+                            _ => t.push(c),
+                        }
+                    } else {
+                        match c {
+                            '"' => text = Some(String::new()),
+                            '(' | '[' | '{' => deep += 1,
+                            ')' | ']' | '}' => deep -= 1,
+                            ',' if deep == 0 => part += 1,
+                            _ => (),
+                        }
+                        if deep < 0 || part == most {
+                            break;
+                        }
+                    }
+                    before = c
+                }
+            }
+        }
+        found
+    }
+
+    /// A text without a translation is shown in English, which nobody notices who uses the program in English.
+    #[test]
+    fn every_text_has_its_translation() {
+        assert_eq!(handed("tr(if a { \"b \\\"c\\\"\" } else { \"d\" }, \"e\"); str(\"f\"); tn(\"g\", \"h\", n, \"i\")"), ["b \"c\"", "d", "g", "h"]);
+        let texts: std::collections::BTreeSet<String> = sources().iter().flat_map(|s| handed(s)).collect();
+        assert!(texts.len() > 1500, "only {} texts were found in the sources", texts.len());
+        let missing: Vec<String> =
+            texts.iter().flat_map(|t| Language::ALL.into_iter().skip(1).filter(|l| lookup(*l, t).is_none()).map(move |l| format!("{t} in {l:?}"))).collect();
+        assert!(missing.is_empty(), "{} are not translated: {:#?}", missing.len(), &missing[..missing.len().min(60)]);
     }
 
     #[test]

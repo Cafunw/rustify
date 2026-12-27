@@ -24,14 +24,14 @@ impl Shown {
 /// What it is called: a year, or a month with its year.
 pub fn called(span: Span) -> String {
     match span.month {
-        Some(m) => format!("{} {}", tr(MONTHS[m as usize - 1]), span.year),
+        Some(m) => tf("{month} {year}", &[("month", tr(MONTHS[m as usize - 1])), ("year", &span.year.to_string())]),
         None => span.year.to_string(),
     }
 }
 /// The place that a song or an artist has gone up or down since the last time, below its number.
 pub fn moved(ui: &mut Ui, a: Rect, m: Moved, seen: f32) {
     let (icon, words, c) = match m {
-        Moved::New => (None, tr("New").to_owned(), accent_color()),
+        Moved::New => (None, tr("New|in the list").to_owned(), accent_color()),
         Moved::Up(n) => (Some(Icon::ArrowUp), n.to_string(), accent_color()),
         Moved::Down(n) => (Some(Icon::ArrowDown), n.to_string(), muted_color()),
         Moved::Same => return,

@@ -221,7 +221,7 @@ impl Desk {
                 }
             }
             let hint = match () {
-                _ if self.remote_target().is_some() => tr("The other device plays all of the song. This counts on this computer."),
+                _ if self.remote_target().is_some() => tr("The other device plays all of the song. This applies only on this computer."),
                 _ if round => tr("Esc lets the song go on."),
                 _ if kept && !whole => tr("The rest is skipped in every playlist, and in a mix too."),
                 _ => tr("Pull the ends, or press a button at the right moment."),

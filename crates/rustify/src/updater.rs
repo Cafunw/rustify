@@ -1175,9 +1175,9 @@ impl Updater {
                 let secondary = if downloading {
                     tr("Cancel")
                 } else if ready {
-                    tr("Not Now")
+                    tr("Not now")
                 } else {
-                    tr("Not Now")
+                    tr("Not now")
                 };
                 clicked_secondary =
                     update_secondary(ui, sub(full, 26., 188., full.width() - 52., 52.), secondary);

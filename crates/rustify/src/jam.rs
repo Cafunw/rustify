@@ -353,7 +353,7 @@ impl Desk {
                         s.people.retain(|p| p.id != who)
                     }
                 } else {
-                    warn(ctx, tr("Spotify did not take them out of the Jam"))
+                    warn(ctx, tr("Spotify did not remove this person from the Jam"))
                 }
             }
             News::AddOnly(on, done) => {
@@ -372,7 +372,7 @@ impl Desk {
                         self.v.jam.adds.clear();
                         self.ask_jam(Ask::Now)
                     }
-                    Err(_) => warn(ctx, &tf("“{song}” is not in the queue of the Jam", &[("song", &title)])),
+                    Err(_) => warn(ctx, &tf("“{song}” could not be added to the queue of the Jam", &[("song", &title)])),
                 }
                 self.add_next_to_jam()
             }
@@ -380,7 +380,7 @@ impl Desk {
                 Some(Push::Now(s)) => self.jam_now(ctx, *s),
                 Some(Push::Over) if self.v.jam.is_on() => self.jam_over(ctx, tr("The Jam is over")),
                 Some(Push::Left) if self.v.jam.is_on() => self.jam_over(ctx, tr("You are out of the Jam")),
-                Some(Push::Removed) if self.v.jam.is_on() => self.jam_over(ctx, tr("The host has taken you out of the Jam")),
+                Some(Push::Removed) if self.v.jam.is_on() => self.jam_over(ctx, tr("The host has removed you from the Jam")),
                 Some(Push::Ask) => self.ask_jam(Ask::Now),
                 _ => (),
             },
@@ -626,8 +626,9 @@ impl Desk {
         let Some(s) = self.v.jam.now.clone() else { return };
         come(ui, age, 0, |ui| {
             let a = row(ui, 58.);
-            let host = s.host().map(|h| called(&h.name)).unwrap_or(tr("Somebody"));
-            let title = if s.mine { tr("Your Jam").to_owned() } else { tf("Jam of {name}", &[("name", host)]) };
+            // Without a name it is only a Jam: "of somebody" is another word in many languages than "somebody".
+            let host = s.host().map(|h| h.name.as_str()).filter(|n| !n.is_empty());
+            let title = if s.mine { tr("Your Jam").to_owned() } else { host.map_or_else(|| tr("Jam").to_owned(), |host| tf("Jam of {name}", &[("name", host)])) };
             mark_heading(ui, sub(a, 0., 4., a.width(), 24.), &title);
             text_snug(ui, sub(a, 2., 4., a.width() - 4., 24.), &title, 17., Weight::Bold, text_color());
             text_snug(ui, sub(a, 2., 29., a.width() - 4., 20.), &jam_place(&s), 13., Weight::Regular, muted_color())
@@ -750,8 +751,8 @@ impl Desk {
                 key: &p.who.id,
                 name: if p.who.me { tr("You") } else { called(&p.who.name) },
                 picture: &p.who.picture,
-                part: if p.who.host { tr("Host") } else { tr("Guest") },
-                question: tr("Take them out of the Jam?"),
+                part: if p.who.host { tr("Host|of a Jam") } else { tr("Guest") },
+                question: tr("Remove this person from the Jam?"),
                 can_go: s.can_remove && !p.who.me && !p.who.host && p.gone.is_none(),
             };
             if self.person_line(ui, a, &who, &mut p.asked, p.waits) {

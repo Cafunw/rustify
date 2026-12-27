@@ -74,7 +74,7 @@ async fn playlists_are_shared_with_others() {
             w.click("Remove");
             w.wait().await;
             w.frames(20);
-            assert!(told(&w, "did not take them out") && w.find(whole).is_some(), "{tag}");
+            assert!(told(&w, "did not remove this person") && w.find(whole).is_some(), "{tag}");
             w.tap(Key::Escape);
             w.frames(60);
             assert!(w.desk().v.sheet.is_none(), "{tag}");
@@ -433,7 +433,7 @@ async fn a_jam_has_one_queue_for_all() {
                 w.wait().await;
                 w.frames(40);
                 assert_eq!(w.find(&label).is_none(), goes, "{tag} {name}");
-                assert!(goes || told(&w, "did not take them out"), "{tag}");
+                assert!(goes || told(&w, "did not remove this person"), "{tag}");
             }
             press_in_pane(&mut w, "End the Jam");
             w.frames(30);
@@ -540,7 +540,7 @@ async fn a_jam_of_a_friend_is_joined() {
 
             jam_tells(&mut w, "YOU_WERE_KICKED", &[], 0);
             w.frames(40);
-            assert!(!w.desk().v.jam.is_on() && told(&w, "has taken you out"), "{tag}");
+            assert!(!w.desk().v.jam.is_on() && told(&w, "has removed you"), "{tag}");
             w.save(&shot("out"));
 
             // What is missing says what to do about it.

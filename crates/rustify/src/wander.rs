@@ -501,7 +501,7 @@ impl Desk {
             (Host::Near, Icon::Music, tr("Similar songs")),
             (Host::Artist, Icon::User, tr("One more by the artist")),
             (Host::Years, Icon::Clock, tr("From the same years")),
-            (Host::Far, Icon::Journey, tr("From further away")),
+            (Host::Far, Icon::Journey, tr("Less similar songs")),
         ];
         rows.extend(title.as_deref().map(|t| (Host::One, Icon::Pin, t)));
         let picked = self.extra.guests.host;
@@ -523,7 +523,7 @@ impl Desk {
             let words = EVERY.map(|n| n.to_string());
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             let mut at = EVERY.iter().position(|n| *n == self.extra.guests.every()).unwrap_or(1);
-            text(ui, sub(a, 12., 0., a.width() - 150., 36.), tr("Songs in between"), 13.5, Weight::Medium, WHITE);
+            text(ui, sub(a, 12., 0., a.width() - 150., 36.), tr("Songs between guests"), 13.5, Weight::Medium, WHITE);
             let b = sub(a, a.width() - 132., 2., 124., 34.);
             if ui.in_rect("between", b, |ui| ui.add(Segmented::new(&mut at, &words).width(b.width()).scale(0.9))).changed() {
                 self.extra.guests.every = EVERY[at];

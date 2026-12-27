@@ -88,7 +88,7 @@ impl Open {
                 let n = self.people.as_ref().map_or(1, |p| p.iter().filter(|m| m.gone.is_none()).count());
                 (tr("Collaborators").into(), name.clone(), (118. + if *own { CARD + 16. } else { 0. } + n.max(1) as f32 * LINE).min(600.))
             }
-            About::NewBlend => (tr("Blend").into(), tr("A playlist that Spotify makes for you and your friends").into(), 252.),
+            About::NewBlend => (tr("Blend|with friends").into(), tr("A playlist that Spotify makes for you and your friends").into(), 252.),
             About::JoinList { .. } => (tr("Invitation").into(), tr("Somebody wants to work on a playlist with you").into(), 308.),
             About::JoinBlend { .. } => (tr("Invitation").into(), tr("Somebody wants to share a Blend with you").into(), 340.),
         }
@@ -294,7 +294,7 @@ impl Desk {
                     m.gone = done.then_some(ctx.time)
                 }
                 if !done {
-                    ctx.toast(Some(Icon::Warning), tr("Spotify did not take them out of the playlist"))
+                    ctx.toast(Some(Icon::Warning), tr("Spotify did not remove this person from the playlist"))
                 }
             }
             News::Blend(id, found) => {
@@ -439,7 +439,7 @@ impl Desk {
             name: if me { tr("You") } else { &m.who.name },
             picture: &m.who.picture,
             part: if m.who.owner { tr("Owner") } else { tr("Collaborator") },
-            question: tr("Take them out of the playlist?"),
+            question: tr("Remove this person from the playlist?"),
             can_go,
         };
         self.person_line(ui, a, &who, &mut m.asks, m.waits)

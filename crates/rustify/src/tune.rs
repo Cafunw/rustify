@@ -285,7 +285,7 @@ impl Desk {
         } else if out == all {
             tr("No song is left. Take some of these back.").into()
         } else {
-            tf("{count} of {all} songs are left out", &[("count", &out.to_string()), ("all", &all.to_string())])
+            tf("{count} of {all} songs left out", &[("count", &out.to_string()), ("all", &all.to_string())])
         }
     }
 }

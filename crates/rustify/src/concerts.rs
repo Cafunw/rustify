@@ -103,14 +103,12 @@ fn parts(at: &str) -> (i64, usize, i64) {
     (next(), next().clamp(1, 12) as usize, next())
 }
 fn month(at: &str) -> &'static str {
-    const MONTHS: [&str; 12] = ["Jan|month", "Feb|month", "Mar|month", "Apr|month", "May|month", "Jun|month", "Jul|month", "Aug|month", "Sep|month", "Oct|month", "Nov|month", "Dec|month"];
-    tr(MONTHS[parts(at).1 - 1])
+    tr(crate::recap::MONTHS[parts(at).1 - 1])
 }
 fn weekday(at: &str) -> &'static str {
-    const DAYS: [&str; 7] = ["Mon|day", "Tue|day", "Wed|day", "Thu|day", "Fri|day", "Sat|day", "Sun|day"];
     let (y, m, d) = parts(at);
     // The first of January 1970 was a Thursday.
-    tr(DAYS[(model::days_from_civil(y, m as i64, d) + 3).rem_euclid(7) as usize])
+    tr(crate::habits::DAYS[(model::days_from_civil(y, m as i64, d) + 3).rem_euclid(7) as usize])
 }
 /// "Sun 19:30"
 fn hour(c: &Concert) -> String {
@@ -130,7 +128,7 @@ fn round() -> f32 {
 fn leaf(ui: &mut Ui, a: Rect, at: &str, lit: f32) {
     let k = a.height() / 50.;
     ui.painter().fill(a, round() * k.sqrt(), text_color().fade(0.08 + 0.05 * lit));
-    center_snug(ui, sub(a, 2., 6. * k, a.width() - 4., 15. * k), &month(at).to_uppercase(), 10.5 * k, Weight::Bold, accent_color());
+    center_snug(ui, sub(a, 2., 6. * k, a.width() - 4., 15. * k), &i18n::capitals(month(at)), 10.5 * k, Weight::Bold, accent_color());
     center_snug(ui, sub(a, 2., 20. * k, a.width() - 4., 25. * k), &parts(at).2.to_string(), 19. * k, Weight::Bold, text_color())
 }
 /// The address of the page of a concert on the web.
@@ -247,7 +245,7 @@ impl Desk {
         let x = if art { 128. } else { 71. };
         let w = b.width() - x - 34.;
         text_snug(ui, sub(b, x, 14., w, 21.), title, 14.5, Weight::Semibold, text_color());
-        let said = if c.canceled { tr("Canceled") } else { &below };
+        let said = if c.canceled { tr("Canceled|concert") } else { &below };
         text_snug(ui, sub(b, x, 36., w, 18.), said, 12.5, Weight::Regular, muted_color());
         ui.opacity = old * h;
         ui.painter().icon(vec2(b.right() - 18. + 2. * h, b.center().y), 14., Icon::ChevronRight, muted_color());
@@ -381,7 +379,7 @@ impl Desk {
         };
         let mut x = 0.;
         if c.canceled {
-            let label = tr("Canceled");
+            let label = tr("Canceled|concert");
             let w = ui.ctx.measure(label, 14., Weight::Bold).x + 26.;
             let red = Color::hex(0xff5252);
             ui.painter().fill(sub(line, 0., 4., w, 30.), Corner::Capsule, red.fade(0.16));
