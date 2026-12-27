@@ -4323,10 +4323,11 @@ mod tests {
         let tile = |uri: &str, title: &str| json!({"uri": uri, "content": {"__typename": "BrowseSectionContainerWrapper", "data": {"__typename": "BrowseSectionContainer",
             "data": {"cardRepresentation": {"title": {"transformedLabel": title}, "backgroundColor": {"hex": "#112233"}}}}}});
         let list = json!({"uri": "spotify:playlist:a", "content": {"__typename": "PlaylistResponseWrapper", "data": {"__typename": "Playlist", "uri": "spotify:playlist:a", "name": "A", "description": "What is <b>in</b> it"}}});
-        let feature = json!({"uri": "spotify:xlink:c", "content": {"__typename": "BrowseXlinkResponseWrapper", "data": {"__typename": "BrowseClientFeature", "featureUri": "spotify:concerts", "title": {"transformedLabel": "Live Events"}}}});
+        // Of the features of Spotify itself only the concerts have a page here.
+        let feature = |uri: &str, title: &str| json!({"uri": "spotify:xlink:c", "content": {"__typename": "BrowseXlinkResponseWrapper", "data": {"__typename": "BrowseClientFeature", "featureUri": uri, "title": {"transformedLabel": title}}}});
         let v = json!({"data": {"browse": {"__typename": "BrowseSectionContainer", "header": {"title": {"transformedLabel": "Music"}}, "sections": {"pagingInfo": {"nextOffset": 10}, "items": [
             {"uri": "spotify:section:a", "data": {"__typename": "BrowseGenericSectionData", "title": {"transformedLabel": "Lists"}}, "sectionItems": {"totalCount": 23, "items": [list]}},
-            {"uri": "spotify:section:b", "targetLocation": "spotify:page:all", "data": {"__typename": "BrowseGridSectionData", "title": {"transformedLabel": "Browse all"}}, "sectionItems": {"totalCount": 53, "items": [tile("spotify:page:pop", "Pop"), feature]}},
+            {"uri": "spotify:section:b", "targetLocation": "spotify:page:all", "data": {"__typename": "BrowseGridSectionData", "title": {"transformedLabel": "Browse all"}}, "sectionItems": {"totalCount": 53, "items": [tile("spotify:page:pop", "Pop"), feature("spotify:concerts", "Live Events"), feature("spotify:something", "Something")]}},
             {"uri": "spotify:section:c", "data": {"__typename": "BrowseRelatedSectionData"}, "sectionItems": {"totalCount": 1, "items": [tile("spotify:page:rock", "Rock")]}},
             {"uri": "spotify:section:d", "data": {"__typename": "BrowseGenericSectionData"}, "sectionItems": {"totalCount": 0, "items": []}}
         ]}}}});
@@ -4334,7 +4335,8 @@ mod tests {
         assert_eq!((page.title.as_str(), next, page.sections.len()), ("Music", Some(10), 3));
         let [lists, all, related] = &page.sections[..] else { panic!("three sections") };
         assert_eq!((lists.shelf.cards[0].subtitle.as_str(), lists.shelf.total, lists.shelf.uri.as_str(), lists.whole), ("What is in it", 23, "spotify:section:a", false));
-        assert_eq!((all.tiles.len(), all.tiles[0].color, all.shelf.uri.as_str(), all.whole), (1, 0x112233, "spotify:page:all", true));
+        assert_eq!((all.tiles.len(), all.tiles[0].color, all.shelf.uri.as_str(), all.whole), (2, 0x112233, "spotify:page:all", true));
+        assert_eq!((all.tiles[1].uri.as_str(), all.tiles[1].title.as_str()), ("spotify:concerts", "Live Events"));
         assert!(related.related && related.tiles[0].title == "Rock");
     }
     #[test]
