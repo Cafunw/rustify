@@ -25,7 +25,7 @@ const ALL: [Says; 7] = [
     Says::Off, Says::Waits, Says::Plays, Says::No(Refusal::InUse), Says::No(Refusal::Forbidden), Says::No(Refusal::NoFormat), Says::No(Refusal::Failed),
 ];
 /// Why the music shares its output after all, and what can be done.
-fn why(no: Refusal) -> &'static str {
+pub fn why(no: Refusal) -> &'static str {
     match no {
         Refusal::InUse => tr("Another program is using this output, so it stays shared for now."),
         Refusal::Forbidden => tr("Windows does not allow it for this output. Its properties in the sound settings can."),
@@ -71,6 +71,7 @@ impl Desk {
         match self.local.exclusive {
             Some(Exclusive::Refused(no)) if self.v.refused != Some(no) => {
                 self.v.refused = Some(no);
+                self.because(reasons::What::Refused(no));
                 // The card in the panel says it already.
                 if self.v.pane != Pane::AudioOutput {
                     ctx.toast(Some(Icon::Info), why(no))

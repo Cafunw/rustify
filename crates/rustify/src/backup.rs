@@ -65,7 +65,7 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out",
+                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out", "loud_for",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
@@ -224,6 +224,7 @@ impl Extras {
     /// The player hears of the switches that are about it, at the start and when they come out of a file.
     pub fn tell(&self, player: &Player) {
         player.send(PlayerCommand::GoOnElsewhere(self.plays_on));
+        player.send(make_room::command(self));
         player.send(awake::watch(self));
         player.send(PlayerCommand::SkipDjSpeech(self.skip_dj_speech));
         player.send(PlayerCommand::SetPace(self.pace.unwrap_or(1.)));

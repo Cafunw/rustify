@@ -95,6 +95,7 @@ impl Engine {
             // What the listener wants to hear now is something else.
             PlayerCommand::PlayContext { .. }
             | PlayerCommand::PlayTrack(_)
+            | PlayerCommand::PlayOnce(_)
             | PlayerCommand::BringBack { .. }
             | PlayerCommand::PlayUpcoming(_)
             | PlayerCommand::TogglePause
@@ -113,6 +114,7 @@ impl Engine {
         self.before_taste(command);
         self.way.follow(command);
         self.keep_past(command);
+        self.keep_room(command);
         self.keep_rest(command);
         if self.preview.is_none() {
             return;
@@ -126,6 +128,7 @@ impl Engine {
             PlayerCommand::Prefetch(_)
             | PlayerCommand::FindPlaces { .. }
             | PlayerCommand::GoOnFrom(_)
+            | PlayerCommand::MakeRoom { .. }
             | PlayerCommand::Watch(_)
             | PlayerCommand::SetGrids(_)
             | PlayerCommand::SetMix { .. }
