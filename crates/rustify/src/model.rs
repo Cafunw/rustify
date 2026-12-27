@@ -1146,6 +1146,10 @@ pub struct View {
     pub fresh: fresh::Record,
     /// The queue that becomes a playlist.
     pub queue_saving: Option<queue::Saving>,
+    /// What was cleared in it, while it goes out of sight.
+    pub queue_gone: Option<queue::Gone>,
+    /// The number that takes back what was cleared in the queue last, and the context it belongs to.
+    pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,
     /// The field for it gets the keyboard in this frame.
     pub local_focus: bool,

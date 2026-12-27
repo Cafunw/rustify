@@ -732,7 +732,11 @@ impl Desk {
 /// The title of a group of rows. The first row begins 16 points under its middle.
 pub fn side_title(ui: &mut Ui, s: &str, h: f32) -> Rect {
     let a = row(ui, h);
-    let line = sub(a, ROW_PAD, h - 27., a.width() - 2. * ROW_PAD, 22.);
+    side_title_in(ui, a, s)
+}
+/// The same in a row that is there already.
+pub fn side_title_in(ui: &mut Ui, a: Rect, s: &str) -> Rect {
+    let line = sub(a, ROW_PAD, a.height() - 27., a.width() - 2. * ROW_PAD, 22.);
     text(ui, line, s, TEXT, Weight::Bold, WHITE);
     line
 }

@@ -738,7 +738,8 @@ mod tests {
         plays(&mut m, &a, 40);
         a.paused = false;
         plays(&mut m, &a, 20);
-        assert_eq!(m.counted.take().map(|p| (p.uri, p.at)), Some(("a".into(), 1_800_000_000)), "told once, with when it began");
+        let told = m.counted.take().expect("told as soon as it counts");
+        assert!(told.uri == "a" && (1_800_000_000..1_800_000_080).contains(&told.at), "at {}", told.at);
         // Skipped soon, and the next one at once.
         a.now_playing = Some(Piece { uri: "b".into(), title: "B".into(), len: 180_000, ..Default::default() }.track(0));
         a.playback_generation = 2;

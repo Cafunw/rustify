@@ -410,6 +410,8 @@ impl Publisher {
                         let (provider, index) = match n.source {
                             UpcomingSource::UserQueue(i) => ("queue", i),
                             UpcomingSource::Context(i) => ("context", i),
+                            // Other devices know no such songs.
+                            UpcomingSource::After(i) => ("context", s.context_len + i),
                             UpcomingSource::Autoplay(i) => ("autoplay", i),
                         };
                         provided(&n.track, provider, index)

@@ -1,5 +1,6 @@
 //! Walks: the queue and shuffle.
 use super::*;
+use rustify_player::{UpcomingItem, UpcomingSource};
 
 /// The songs of the kitchen, and a file that says how long ago some of them were heard.
 fn heard(w: &mut Walk, tag: &str, ago: impl Fn(usize) -> Option<u64>) -> Vec<Track> {
@@ -229,6 +230,184 @@ async fn the_queue_says_how_long_it_goes_on() {
         w.wait().await;
         assert_eq!(w.desk().queue_time(), None, "{tag}");
         w.save(&shot("repeats"));
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// Whose songs wait for the end of what plays.
+fn waiting(w: &mut Walk) -> Vec<String> {
+    w.frames(2);
+    let after = |u: &&UpcomingItem| matches!(u.source, UpcomingSource::After(_));
+    w.desk().audio.upcoming.iter().filter(after).map(|u| u.track.title.clone()).collect()
+}
+/// Scrolls the queue at the right edge until this is in view.
+fn queue_to(w: &mut Walk, label: &str) -> Vec2 {
+    let at = vec2(w.host.ctx.screen.right() - 120., w.host.ctx.screen.height() * 0.6);
+    w.at(at);
+    for _ in 0..90 {
+        let low = w.host.ctx.screen.height() - 130.;
+        if let Some(p) = w.host.ctx.access_nodes().iter().rev().find(|n| n.label == label && n.rect.center().y < low && n.rect.center().y > 160.) {
+            return p.rect.center();
+        }
+        w.events(&[E::Scroll(vec2(0., -90.))]);
+        w.frames(12)
+    }
+    panic!("no {label:?} in the queue")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn songs_play_after_the_album() {
+    const ENTRY: &str = "Play after the current album";
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, true).await;
+        let shot = |s: &str| format!("94-after-{tag}-{s}");
+        w.desk().player.set_autoplay(false);
+        w.desk().v.pane = Pane::Queue;
+        w.wait().await;
+        let album = coming(&mut w);
+        assert!(album.len() > 2 && w.desk().audio.context_uri.starts_with("spotify:album:"), "{tag}: an album plays");
+        // Out of the menu of a song, with the pointer.
+        let row = w.top(&songs[0]);
+        w.right_press(row);
+        w.wait().await;
+        w.save(&shot("menu"));
+        w.click(ENTRY);
+        w.wait().await;
+        assert_eq!(waiting(&mut w), songs[..1], "{tag}");
+        // With the keyboard, in the same menu.
+        let row = w.top(&songs[1]);
+        w.right_press(row);
+        w.wait().await;
+        for _ in 0..30 {
+            if w.on() == ENTRY {
+                break;
+            }
+            w.tap(Key::Down)
+        }
+        assert_eq!(w.on(), ENTRY, "{tag}: the keyboard gets there");
+        w.tap(Key::Enter);
+        w.wait().await;
+        assert_eq!(waiting(&mut w), songs[..2], "{tag}");
+        assert_eq!(coming(&mut w), [&album[..], &songs[..2]].concat(), "{tag}: behind the album");
+        // A song that is added now comes before the rest of the album.
+        let third = w.desk().audio.now_playing.clone().expect("a song");
+        w.desk().player.add_to_queue(third.clone());
+        w.wait().await;
+        assert_eq!(coming(&mut w)[0], third.title);
+        w.desk().player.send(PlayerCommand::ClearQueue { after: false });
+        w.wait().await;
+
+        // Its part of the queue can be cleared, and comes back.
+        let clear = queue_to(&mut w, "Clear");
+        w.wait().await;
+        w.save(&shot("queue"));
+        w.press(clear);
+        let screen = w.host.ctx.screen;
+        let low = rect(screen.right() - 330., screen.height() - 330., 330., 230.);
+        assert!(w.strip(&shot("clears"), low, 24, 2) >= 4, "{tag}: they fade away");
+        w.wait().await;
+        assert!(waiting(&mut w).is_empty(), "{tag}");
+        w.save(&shot("cleared"));
+        let undo = undo_button(&w).expect("a way back");
+        w.press(undo);
+        assert!(w.strip(&shot("returns"), low, 24, 2) >= 4, "{tag}: and come back softly");
+        w.wait().await;
+        assert_eq!(waiting(&mut w), songs[..2], "{tag}");
+        assert!(undo_button(&w).is_none(), "{tag}: it is done");
+        // The same with the keyboard.
+        w.desk().player.send(PlayerCommand::PlayAfter(vec![third.clone()]));
+        let clear = queue_to(&mut w, "Clear");
+        w.press(clear);
+        w.wait().await;
+        assert!(waiting(&mut w).is_empty());
+        w.key(Key::Char('z'), true, false);
+        w.wait().await;
+        assert_eq!(waiting(&mut w).len(), 3, "{tag}");
+
+        // A whole album goes there from its menu.
+        w.desk().player.send(PlayerCommand::ClearQueue { after: true });
+        let rain = LibraryItem { uri: "spotify:album:arcade".into(), name: "Arcade".into(), kind: LibraryKind::Album, ..Default::default() };
+        w.app.0.popup(&mut w.host.ctx, menus::Menu::Record(Box::new(rain)));
+        w.wait().await;
+        w.save(&shot("album-menu"));
+        w.click(ENTRY);
+        w.wait().await;
+        let Some(Page::Album(a)) = w.desk().pages.get(&Route::item("spotify:album:arcade")).map(|p| (**p).clone()) else { panic!("no album") };
+        assert_eq!(waiting(&mut w), a.tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>(), "{tag}");
+        w.desk().player.send(PlayerCommand::ClearQueue { after: true });
+        let two = w.desk().pages.get(&list("m_kitchen")).and_then(|p| Some(p.playback()?.2[..2].to_vec())).expect("songs");
+        w.desk().player.send(PlayerCommand::PlayAfter(two));
+        w.wait().await;
+
+        // The album goes on to its end, and then it is their turn.
+        for title in album.iter().chain(&songs[..2]) {
+            w.desk().player.next();
+            w.wait().await;
+            assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.title.as_str()), Some(title.as_str()), "{tag}");
+        }
+        w.desk().player.previous();
+        w.wait().await;
+        assert_eq!(w.desk().audio.now_playing.as_ref().map(|t| t.title.as_str()), album.last().map(String::as_str), "{tag}: back to the album");
+    }
+    css::set_skin(Skin::Glass);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_long_list_still_shows_what_waits_for_its_end() {
+    for (skin, tag) in skins() {
+        let (mut w, _) = kitchen(skin, SMALL, false).await;
+        let shot = |s: &str| format!("95-long-{tag}-{s}");
+        let Some(Page::List(l)) = w.desk().pages.get(&list("m_kitchen")).map(|p| (**p).clone()) else { panic!("no list") };
+        w.desk().v.pane = Pane::Queue;
+        let many: Vec<Track> = l.tracks.iter().cycle().take(100).cloned().collect();
+        w.desk().start("Kitchen radio", list("m_kitchen").uri(), &many, 0);
+        w.wait().await;
+        assert!(w.desk().after_entry() == Some("Play after the current playlist"), "{tag}");
+        w.desk().player.send(PlayerCommand::PlayAfter(l.tracks[..2].to_vec()));
+        w.wait().await;
+        assert_eq!((w.desk().audio.upcoming_more, waiting(&mut w).len()), (99 - 64, 2), "{tag}");
+        queue_to(&mut w, "Clear");
+        w.wait().await;
+        w.save(&shot("end"));
+        // The songs that were added go in the same way, and come back with the keyboard.
+        for t in &l.tracks[4..7] {
+            w.desk().player.add_to_queue(t.clone())
+        }
+        w.events(&[E::Scroll(vec2(0., 50_000.))]);
+        w.wait().await;
+        w.save(&shot("own"));
+        let own = |w: &mut Walk| coming(w).iter().zip(&l.tracks[4..7]).take_while(|(a, t)| **a == t.title).count();
+        assert_eq!(own(&mut w), 3, "{tag}");
+        if css::apple() {
+            // Music has no button for these.
+            w.app.0.clear_queue(&mut w.host.ctx, crate::queue::Part::Own)
+        } else {
+            let clear = w.top("Clear");
+            w.press(clear)
+        }
+        w.frames(6);
+        w.save(&shot("own-goes"));
+        w.wait().await;
+        assert_eq!((own(&mut w), waiting(&mut w).len()), (0, 2), "{tag}");
+        w.key(Key::Char('z'), true, false);
+        w.wait().await;
+        assert_eq!(own(&mut w), 3, "{tag}");
+        // One that repeats starts over behind them.
+        w.desk().start("Kitchen radio", list("m_kitchen").uri(), &many[..5], 2);
+        w.desk().player.set_repeat(RepeatMode::Context);
+        w.desk().player.send(PlayerCommand::PlayAfter(l.tracks[8..10].to_vec()));
+        w.wait().await;
+        w.save(&shot("repeats"));
+        let titles = coming(&mut w);
+        let place = |n: usize| l.tracks[n].title.clone();
+        assert_eq!(titles, [3, 4, 8, 9, 0, 1, 2].map(place), "{tag}");
+        // A single song has no end to wait for that would not come at once.
+        w.desk().player.play_track(l.tracks[0].clone());
+        w.wait().await;
+        assert!(w.desk().after_entry().is_none(), "{tag}");
+        assert!(waiting(&mut w).is_empty(), "{tag}: they belonged to the list");
     }
     css::set_skin(Skin::Glass);
 }

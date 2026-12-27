@@ -474,6 +474,9 @@ impl Desk {
     /// Takes back the edit with this number, or the last one. One that is still being saved is taken back
     /// when it is.
     pub fn undo(&mut self, ctx: &mut Context, number: Option<u64>) {
+        if self.undo_clear(ctx, number) {
+            return;
+        }
         if self.pending.is_some() {
             self.v.undo_waits = Some(number);
             return;
