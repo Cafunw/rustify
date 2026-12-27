@@ -78,6 +78,10 @@ impl Freshness {
             (1. - hours(ago) / hours(FORGOTTEN)).max(0.)
         })
     }
+    /// Whether a shuffled list has songs of the last day that come later than chance would have it.
+    pub fn puts_off(&self, tracks: &[Track], now: u64) -> bool {
+        self.fewer && !self.heard.is_empty() && tracks.len() > 2 && tracks.iter().any(|t| self.heard.ago(t, now).is_some_and(|ago| ago < DAY))
+    }
     /// A random order of the songs at the places `rest`, which come after those at `before`.
     pub fn order(&self, tracks: &[Track], rest: Vec<usize>, before: &[usize], now: u64, mut seed: u64) -> Vec<usize> {
         let mut chance = || {

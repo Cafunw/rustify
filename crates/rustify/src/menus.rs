@@ -440,6 +440,7 @@ enum Do {
     SongOptions,
     Key,
     Signal,
+    Reasons,
     Away,
     Shuffle,
     Repeat,
@@ -1506,6 +1507,9 @@ impl Desk {
                 if self.signal_light().is_some() {
                     list.push(Entry::new(Icon::Wave, tr("Signal path"), Do::Signal))
                 }
+                if self.has_reasons() {
+                    list.push(Entry::new(Icon::Info, tr("What happened and why"), Do::Reasons))
+                }
                 if self.can_go_away() {
                     let entry = Entry::new(Icon::Doorway, tr("Distance"), Do::Away);
                     list.push(match self.away_place() {
@@ -2018,7 +2022,11 @@ impl Desk {
                             ),
                             ClearStats => (
                                 tr("Clear listening stats?"),
-                                tr("Everything counted so far on this computer will be deleted.").into(),
+                                if self.v.diary.years().is_some() {
+                                    tr("Everything counted so far and your Spotify history will be deleted from this computer.").into()
+                                } else {
+                                    tr("Everything counted so far on this computer will be deleted.").into()
+                                },
                                 tr("Clear"),
                             ),
                             _ => (
@@ -2471,6 +2479,7 @@ impl Desk {
                     ctx.set_popup(Self::key_menu_id(), true)
                 }
                 Do::Signal => self.open_signal(ctx),
+                Do::Reasons => self.open_reasons(ctx),
                 Do::Away => self.open_away(ctx),
                 Do::Flip(pane) => self.flip(pane),
                 Do::Canvas => {

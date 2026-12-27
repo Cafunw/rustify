@@ -135,9 +135,12 @@ impl QueueModel {
             return None;
         }
         let (before, t) = self.guests.waiting.drain(..=n).next_back()?;
+        // The songs before it are passed because the listener wants this one.
+        let whys = std::mem::take(&mut self.whys);
         for _ in 0..before {
             self.next_of_context(false);
         }
+        self.whys = whys;
         self.autoplay_current = None;
         Some(self.host(t))
     }
