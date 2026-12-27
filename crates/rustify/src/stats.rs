@@ -289,6 +289,10 @@ impl Meter {
 pub fn day_of(at: u64) -> i64 {
     (at as i64 + zone(at)).div_euclid(86_400)
 }
+/// A time in seconds since 1970 as that clock shows it.
+pub fn local(at: u64) -> u64 {
+    (at as i64 + zone(at)).max(0) as u64
+}
 /// How far that clock is from UTC, in seconds.
 #[cfg(windows)]
 fn zone(at: u64) -> i64 {

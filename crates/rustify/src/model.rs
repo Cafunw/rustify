@@ -1388,6 +1388,7 @@ pub struct View {
     pub backup: backup::Backup,
     pub clips: clips::Clips,
     pub keep: keep::Keep,
+    pub sheet: Option<sheet::Sheet>,
     /// The server for other programs.
     pub api: api::Api,
     /// A song that is liked, or no longer, after the current edit, and the one whose like the system answers with a note.

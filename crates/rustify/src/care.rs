@@ -25,7 +25,7 @@ impl Desk {
             News::Own(own) => self.only_lists(own),
             News::Seen(page, rev) => self.keep_page(&page, rev),
             News::Looked(all) => self.lists_looked(ctx, all),
-            News::Kept(..) => (),
+            News::Kept(uri, kept) => self.versions_read(ctx, &uri, &kept),
             News::TakeOut(route, Some(page), song) => {
                 self.pages.insert(route, page.clone());
                 self.take_out_of(ctx, &page, &song)

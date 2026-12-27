@@ -244,3 +244,136 @@ async fn a_song_tells_which_playlists_have_it() {
     }
     css::set_skin(Skin::Glass);
 }
+
+/// Opens an entry of the menu about the songs of a playlist, from the library.
+fn tool(w: &mut Walk, name: &str, entry: &str) {
+    w.right_press(w.top(name));
+    w.frames(40);
+    w.click("Playlist tools");
+    w.frames(40);
+    w.click(entry);
+}
+/// Waits until the file of a playlist says something.
+async fn written(w: &mut Walk, dir: &std::path::Path, uri: &str, is: impl Fn(&crate::keep::Kept) -> bool) -> crate::keep::Kept {
+    let start = Instant::now();
+    loop {
+        if let Some(kept) = crate::keep::read(dir, uri).filter(&is) {
+            return kept;
+        }
+        w.frames(1);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(start.elapsed().as_secs() < 10, "the file of {uri}")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_playlist_goes_back_to_an_earlier_version() {
+    for (skin, tag) in skins() {
+        for size in [NORMAL, SMALL] {
+            let small = size == SMALL;
+            let tag = format!("{tag}{}", if small { "-small" } else { "" });
+            let shot = |s: &str| format!("107-versions-{tag}-{s}");
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.desk().v.edits_are_saved = true;
+            let dir = keeps(&mut w, &format!("versions-{tag}"));
+            w.go(list("m_kitchen")).await;
+            let songs = titles(&mut w, "m_kitchen");
+            const KITCHEN: &str = "spotify:playlist:m_kitchen";
+            let mut kept = written(&mut w, &dir, KITCHEN, |k| k.versions.len() == 1).await;
+            // Nothing to go back to yet.
+            w.desk().ask_kept(KITCHEN);
+            let open = |w: &mut Walk| {
+                if small {
+                    let Demo(desk, ..) = &mut w.app;
+                    desk.open_versions(&mut w.host.ctx, KITCHEN, "Kitchen radio")
+                } else {
+                    tool(w, "Kitchen radio", "Earlier versions")
+                }
+                w.frames(2)
+            };
+            open(&mut w);
+            w.wait().await;
+            assert!(w.find("Restore this version").is_none(), "{tag}");
+            w.save(&shot("none"));
+            w.tap(Key::Escape);
+            w.frames(40);
+            assert!(w.desk().v.sheet.is_none(), "{tag}: closed");
+
+            // As if this had gone on for some weeks.
+            let day = 86_400;
+            let now = kept.versions[0].clone();
+            let mut before = |days: u64, rows: Vec<u32>| {
+                let at = now.from - days * day - 7 * 60;
+                kept.versions.insert(kept.versions.len() - 1, crate::keep::Version { from: at, at, rows })
+            };
+            before(41, now.rows[..12].to_vec());
+            before(20, now.rows[..26].iter().rev().copied().collect());
+            before(3, now.rows.iter().rev().copied().collect());
+            crate::keep::write(&dir, &kept);
+            select(&mut w, &songs, &[1, 3, 4]).await;
+            control(&mut w, 'x');
+            w.frames(60);
+            let cut = titles(&mut w, "m_kitchen");
+            assert_eq!(cut.len(), songs.len() - 3, "{tag}");
+            written(&mut w, &dir, KITCHEN, |k| k.versions.len() == 5).await;
+            open(&mut w);
+            for n in 1..=60 {
+                w.frames(1);
+                if [8, 14, 22, 60].contains(&n) {
+                    w.save(&shot(&format!("comes-{n:02}")))
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await
+            }
+            let line = |w: &Walk, n: usize| {
+                let mut all: Vec<Rect> = w.host.ctx.access_nodes().iter().filter(|a| a.label.contains(", ") && a.label.contains(':') && a.rect.height() > 50.).map(|a| a.rect).collect();
+                all.sort_by(|a, b| a.top().total_cmp(&b.top()));
+                all.get(n).map(|r| r.center())
+            };
+            assert!(line(&w, 3).is_some(), "{tag}: four versions before this one");
+            let at = line(&w, 0).unwrap();
+            w.at(at);
+            w.frames(16);
+            w.save(&shot("near"));
+            w.press(at);
+            for n in 1..=50 {
+                w.frames(1);
+                if [5, 10, 50].contains(&n) {
+                    w.save(&shot(&format!("songs-{n:02}")))
+                }
+            }
+            // One step back, and then the way in with the keyboard.
+            w.tap(Key::Escape);
+            w.frames(40);
+            assert!(w.desk().v.sheet.is_some() && w.find("Restore this version").is_none(), "{tag}: back among the versions");
+            for _ in 0..12 {
+                w.tap(Key::Tab);
+                w.frames(2);
+                if w.on().contains(':') {
+                    break;
+                }
+            }
+            w.save(&shot("keys"));
+            w.tap(Key::Enter);
+            w.frames(40);
+            w.click("Restore this version");
+            for n in 1..=60 {
+                w.frames(1);
+                if [10, 20, 60].contains(&n) {
+                    w.save(&shot(&format!("back-{n:02}")))
+                }
+            }
+            assert!(w.desk().v.sheet.is_none(), "{tag}: done");
+            assert_eq!(titles(&mut w, "m_kitchen"), songs, "{tag}: as it was");
+            assert!(says(&w, "Version restored"), "{tag}");
+            w.frames(60);
+            control(&mut w, 'z');
+            w.frames(60);
+            assert_eq!(titles(&mut w, "m_kitchen"), cut, "{tag}: and that can be undone");
+            drop(w);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    css::set_skin(Skin::Glass);
+}

@@ -1,0 +1,364 @@
+//! How a playlist was before. Each version that this computer has seen is on a line of its time, with what went since
+//! then, and the playlist can be made like that again.
+use super::*;
+use changes::{Position, Step};
+use keep::{Kept, Version};
+use rust_glass::geometry::lerp;
+use sheet::{comes, line, words, What, LINE};
+use std::sync::Arc;
+
+pub struct Versions {
+    uri: String,
+    name: String,
+    /// The version that was picked, and all of them, the newest first. Nothing until their file was read.
+    open: usize,
+    all: Option<Vec<Seen>>,
+    came: f64,
+}
+/// A version, seen from what is in the playlist now.
+struct Seen {
+    from: u64,
+    songs: Vec<(Mark, Track)>,
+    /// How many of its songs are gone now, and how many of the songs from now were not there yet.
+    gone: usize,
+    new: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    Same,
+    /// It would come back, or go.
+    Back,
+    Goes,
+}
+
+/// The songs of `then` in their order, those that are only in `now` after them, and how many there are of both kinds.
+fn compare(then: Vec<Track>, now: &[Track]) -> (Vec<(Mark, Track)>, usize, usize) {
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for t in now {
+        *left.entry(&t.uri).or_default() += 1
+    }
+    let mut there = |uri: &str| left.get_mut(uri).filter(|n| **n > 0).map(|n| *n -= 1).is_some();
+    let mut songs: Vec<(Mark, Track)> = then.into_iter().map(|t| (if there(&t.uri) { Mark::Same } else { Mark::Back }, t)).collect();
+    // From the end, because songs are added there.
+    let mut goes: Vec<(Mark, Track)> = now.iter().rev().filter(|t| there(&t.uri)).map(|t| (Mark::Goes, t.clone())).collect();
+    goes.reverse();
+    let (gone, new) = (songs.iter().filter(|s| s.0 == Mark::Back).count(), goes.len());
+    songs.extend(goes);
+    (songs, gone, new)
+}
+fn seen(kept: &Kept) -> Vec<Seen> {
+    let now = kept.versions.last().map(|v| kept.tracks(v)).unwrap_or_default();
+    let one = |v: &Version| {
+        let (songs, gone, new) = compare(kept.tracks(v), &now);
+        Seen { from: v.from, songs, gone, new }
+    };
+    kept.versions.iter().rev().filter(|v| !v.rows.is_empty() || kept.versions.len() == 1).map(one).collect()
+}
+/// The rows that already follow each other, as many of them as there can be. All others have to go to another place.
+fn steady(rows: &[usize]) -> Vec<bool> {
+    // For each length the row that such a sequence can end with at best.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = Vec::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        let at = ends.partition_point(|e| rows[*e] < *row);
+        before.push(at.checked_sub(1).map(|b| ends[b]));
+        if at == ends.len() { ends.push(i) } else { ends[at] = i }
+    }
+    let mut stays = vec![false; rows.len()];
+    let mut at = ends.last().copied();
+    while let Some(i) = at {
+        stays[i] = true;
+        at = before[i]
+    }
+    stays
+}
+/// What has to be done so that the list `l` has the songs `want` and no others, in this order. Rows whose song stays are
+/// kept, so that they do not lose the day they were added. Nothing if the rows have no ids.
+pub fn steps_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
+    if l.uids.len() != l.tracks.len() || l.uids.iter().any(String::is_empty) {
+        return Vec::new();
+    }
+    let mut free: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
+    for (i, t) in l.tracks.iter().enumerate() {
+        free.entry(&t.uri).or_default().push_back(i)
+    }
+    let kept: Vec<Option<usize>> = want.iter().map(|t| free.get_mut(t.uri.as_str())?.pop_front()).collect();
+    let mut goes: Vec<usize> = free.into_values().flatten().collect();
+    goes.sort_unstable();
+    let mut steps = Vec::new();
+    if !goes.is_empty() {
+        steps.push(Step::Remove(goes.into_iter().map(|i| l.uids[i].clone()).collect()))
+    }
+    let rows: Vec<usize> = kept.iter().copied().flatten().collect();
+    let after = |row: Option<usize>| row.map_or(Position::Top, |i| Position::AfterUid(l.uids[i].clone()));
+    let mut above: Option<usize> = None;
+    // Rows that go to the same place in the order they have now need one request.
+    let mut moved: Vec<usize> = Vec::new();
+    let mut to = None;
+    for (row, stays) in rows.iter().copied().zip(steady(&rows)) {
+        if !moved.is_empty() && (stays || moved.last() > Some(&row)) {
+            steps.push(Step::Move(moved.drain(..).map(|i| l.uids[i].clone()).collect(), after(to)))
+        }
+        if !stays {
+            if moved.is_empty() {
+                to = above
+            }
+            moved.push(row)
+        }
+        above = Some(row)
+    }
+    if !moved.is_empty() {
+        steps.push(Step::Move(moved.into_iter().map(|i| l.uids[i].clone()).collect(), after(to)))
+    }
+    // All rows are in their places now, and what is new goes between them.
+    let mut above = None;
+    let mut new: Vec<Track> = Vec::new();
+    for (t, row) in want.iter().zip(kept) {
+        let Some(row) = row else {
+            new.push(t.clone());
+            continue;
+        };
+        if !new.is_empty() {
+            steps.push(Step::Add(std::mem::take(&mut new), after(above)))
+        }
+        above = Some(row)
+    }
+    if !new.is_empty() {
+        let end = above.is_none_or(|i| rows.last() == Some(&i));
+        steps.push(Step::Add(new, if end { Position::Bottom } else { after(above) }))
+    }
+    steps
+}
+/// When a version began, by the clock of this computer.
+fn when(at: u64) -> String {
+    let local = stats::local(at);
+    let now = stats::local(session::now_ms() / 1000);
+    let year = |s: u64| session::iso(s * 1000)[..4].to_owned();
+    let day = pages::day(&session::iso(local * 1000), year(local) != year(now));
+    format!("{day}, {}:{:02}", local / 3600 % 24, local / 60 % 60)
+}
+
+impl Versions {
+    pub fn head(&self, deep: bool) -> (String, String, f32) {
+        let v = self.all.as_ref().and_then(|all| all.get(self.open)).filter(|_| deep);
+        match v {
+            Some(v) => (when(v.from), self.differs(v), 620.),
+            None => (tr("Earlier versions").into(), self.name.clone(), self.all.as_ref().map_or(330., |a| (a.len() as f32 * LINE + 126.).clamp(330., 620.))),
+        }
+    }
+    /// What is different about a version, in words.
+    fn differs(&self, v: &Seen) -> String {
+        let songs = i18n::tn("{count} song", "{count} songs", (v.songs.len() - v.new) as u64);
+        let gone = (v.gone > 0).then(|| i18n::tn("{count} is gone now", "{count} are gone now", v.gone as u64));
+        let new = (v.new > 0).then(|| i18n::tn("{count} came later", "{count} came later", v.new as u64));
+        let order = (v.gone + v.new == 0).then(|| tr("Another order").to_owned());
+        [Some(songs), gone, new, order].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+}
+impl Desk {
+    pub fn open_versions(&mut self, ctx: &mut Context, uri: &str, name: &str) {
+        self.ask_kept(uri);
+        // It has to be here to be changed.
+        self.ensure(&Route::item(uri));
+        let v = Versions { uri: uri.into(), name: name.into(), open: 0, all: None, came: ctx.time };
+        self.open_sheet(ctx, What::Versions(v))
+    }
+    pub fn versions_read(&mut self, ctx: &Context, uri: &str, kept: &Kept) {
+        if let Some(What::Versions(v)) = self.v.sheet.as_mut().map(|s| &mut s.what) {
+            if v.uri == uri {
+                (v.all, v.came) = (Some(seen(kept)), ctx.time)
+            }
+        }
+    }
+    /// The versions one below the other, or the songs of the one that was picked. Returns whether it is done.
+    pub fn versions(&mut self, ui: &mut Ui, v: &mut Versions, deep: &mut bool, inner: bool) -> bool {
+        let Some(all) = &v.all else {
+            let a = ui.available();
+            spinner(ui, a.center(), 1.);
+            return false;
+        };
+        if !inner {
+            if all.len() < 2 {
+                state(ui, Icon::Clock, tr("No earlier versions yet"), tr("From now on this computer remembers how the playlist was before each change."), None);
+                return false;
+            }
+            let age = ui.ctx.time - v.came;
+            let mut picked = None;
+            ScrollArea::new().id("versions").fade(10., 26.).show_rows(ui, LINE, all.len(), |ui, rows| {
+                for i in rows {
+                    let a = row(ui, LINE);
+                    // One after the other, along the line of time.
+                    let t = comes(ui, age, i);
+                    let old = ui.opacity;
+                    ui.opacity *= t.clamp(0., 1.);
+                    let b = a.translate(vec2(0., lerp(14., 0., t)));
+                    let title = if i == 0 { tr("Now").to_owned() } else { when(all[i].from) };
+                    let detail = if i == 0 { i18n::tn("{count} song", "{count} songs", all[i].songs.len() as u64) } else { v.differs(&all[i]) };
+                    let mut lit = 0.;
+                    if i > 0 {
+                        let (pressed, h) = line(ui, ("version", i), b, &title);
+                        lit = h;
+                        if pressed {
+                            picked = Some(i)
+                        }
+                    }
+                    let (x, y) = (b.left() + 19., b.center().y);
+                    let mut p = ui.painter();
+                    let thread = Color::white(0.14);
+                    if i > 0 {
+                        p.fill(rect(x - 1., a.top(), 2., y - a.top() - 9.), 0., thread)
+                    }
+                    if i + 1 < all.len() {
+                        p.fill(rect(x - 1., y + 9., 2., a.bottom() - y - 9.), 0., thread)
+                    }
+                    let dot = Rect::from_center_size(vec2(x, y), Vec2::splat(9. + 3. * lit));
+                    p.fill(dot, Corner::Capsule, if i == 0 { accent_color() } else { Color::white(0.32).lerp(accent_color(), lit) });
+                    words(ui, b, 40., 34., &title, &detail, text_color());
+                    if i > 0 {
+                        ui.painter().icon(vec2(b.right() - 18. + 2. * lit, y), 14., Icon::ChevronRight, muted_color().fade(0.5 + 0.5 * lit))
+                    }
+                    ui.opacity = old
+                }
+            });
+            if let Some(i) = picked {
+                (v.open, *deep) = (i, true)
+            }
+            return false;
+        }
+        let Some(one) = all.get(v.open) else { return false };
+        let foot = 58.;
+        let h = ui.available_height() - foot;
+        ScrollArea::new().id("version-songs").height(h).fade(10., 22.).show_rows(ui, LINE - 4., one.songs.len(), |ui, rows| {
+            for i in rows {
+                let a = row(ui, LINE - 4.);
+                let (mark, t) = &one.songs[i];
+                let mid = vec2(a.left() + 19., a.center().y);
+                let old = ui.opacity;
+                match mark {
+                    Mark::Same => center(ui, Rect::from_center_size(mid, vec2(38., 20.)), &(i + 1).to_string(), 13., Weight::Regular, MUTED),
+                    Mark::Back => {
+                        ui.painter().fill(a.expand2(vec2(0., -1.)), if css::spotify() { 4. } else { 12. }, accent_color().fade(0.12));
+                        ui.painter().icon(mid, 15., Icon::Plus, accent_color())
+                    }
+                    Mark::Goes => {
+                        ui.opacity *= 0.5;
+                        ui.painter().icon(mid, 15., Icon::Minus, muted_color())
+                    }
+                }
+                words(ui, a, 44., 62., &t.title, &t.artist_names, text_color());
+                right(ui, sub(a, a.width() - 60., 0., 52., a.height()), &format_ms(t.duration_ms), 12.5, Weight::Regular, MUTED);
+                ui.opacity = old
+            }
+        });
+        let a = row(ui, foot);
+        let label = tr("Restore this version");
+        let w = button_width(ui, label, 14., 54., 150.);
+        let b = sub(a, a.width() - w, foot - 38., w, 38.);
+        let there = matches!(self.pages.get(&Route::item(&v.uri)).map(AsRef::as_ref), Some(Page::List(_)));
+        if one.gone > 0 {
+            let words = tr("Songs that come back count as added today.");
+            let l = clamp(ui, words, 12.5, Weight::Regular, a.width() - w - 16., 2);
+            ui.painter().text(vec2(a.left(), b.center().y - l.size.y * 0.5), &l, muted_color())
+        }
+        if !there {
+            sized_spinner(ui, b.center(), 1., 8.);
+            return false;
+        }
+        if !pill(ui, "restore", b, label, Some(Icon::Undo), true) {
+            return false;
+        }
+        let songs: Arc<[Track]> = one.songs.iter().filter(|s| s.0 != Mark::Goes).map(|s| s.1.clone()).collect();
+        self.restore_version(ui.ctx, &v.uri, songs);
+        true
+    }
+    fn restore_version(&mut self, ctx: &mut Context, uri: &str, mut songs: Arc<[Track]>) {
+        // The file has no pictures, but the pages that are here may.
+        let mut known: HashMap<&str, &Track> = HashMap::new();
+        for page in self.pages.values() {
+            if let Page::List(PlaylistPage { tracks, .. }) | Page::Album(AlbumPage { tracks, .. }) = page.as_ref() {
+                known.extend(tracks.iter().map(|t| (t.uri.as_str(), t)))
+            }
+        }
+        for t in Arc::make_mut(&mut songs) {
+            if let Some(k) = known.get(t.uri.as_str()) {
+                *t = Track { added_at: String::new(), ..(*k).clone() }
+            }
+        }
+        if self.route.uri() != uri {
+            self.go(Route::item(uri))
+        }
+        self.change(ctx, changes::Change::Put(uri.to_owned(), songs, tr("Version restored")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(c: char) -> Track {
+        Track { uri: c.to_string(), ..Default::default() }
+    }
+    fn list(songs: &str) -> PlaylistPage {
+        PlaylistPage { tracks: songs.chars().map(song).collect(), uids: songs.char_indices().map(|(i, c)| format!("{c}{i}")).collect(), ..Default::default() }
+    }
+    fn named(l: &PlaylistPage) -> String {
+        l.tracks.iter().map(|t| t.uri.as_str()).collect()
+    }
+    /// Does what it takes on the page, and returns how many requests that were.
+    fn put(l: &mut PlaylistPage, want: &str) -> usize {
+        let want: Vec<Track> = want.chars().map(song).collect();
+        let steps = steps_to(l, &want);
+        let n = steps.len();
+        steps.into_iter().for_each(|s| s.show(l));
+        n
+    }
+    #[test]
+    fn a_list_becomes_what_it_was() {
+        for (from, to, requests) in [
+            ("abc", "abc", 0),
+            ("abc", "", 1),
+            ("", "abc", 1),
+            ("abcd", "acd", 1),
+            ("acd", "abcd", 1),
+            ("abcdef", "fabcde", 1),
+            ("abcdef", "efabcd", 1),
+            ("abcdef", "abxycdef", 1),
+            ("aabbcc", "abcabc", 3),
+            ("abcdefgh", "hgfedcba", 7),
+            ("abcd", "xbyaz", 5),
+        ] {
+            let mut l = list(from);
+            let n = put(&mut l, to);
+            assert_eq!(named(&l), to, "from {from}");
+            assert!(n <= requests, "{from} to {to} took {n}")
+        }
+        // Whatever it is, it ends as it should, and rows whose song stays are the same ones.
+        let mut seed = 7u32;
+        let mut any = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % n
+        };
+        for _ in 0..300 {
+            let mut some = || (0..any(14)).map(|_| char::from(b'a' + any(9) as u8)).collect::<String>();
+            let (from, to) = (some(), some());
+            let mut l = list(&from);
+            put(&mut l, &to);
+            assert_eq!(named(&l), to, "from {from}");
+            let new = l.uids.iter().filter(|u| u.is_empty()).count();
+            let mut left: Vec<char> = from.chars().collect();
+            let missing = to.chars().filter(|c| left.iter().position(|x| x == c).map(|i| left.remove(i)).is_none()).count();
+            assert_eq!(new, missing, "{from} to {to}")
+        }
+        // Rows without ids cannot be told apart.
+        assert!(steps_to(&PlaylistPage { uids: Vec::new(), ..list("ab") }, &[song('a')]).is_empty());
+    }
+    #[test]
+    fn a_version_tells_what_went_and_what_came() {
+        let songs = |s: &str| s.chars().map(song).collect::<Vec<_>>();
+        let (all, gone, new) = compare(songs("abca"), &songs("bcadd"));
+        assert_eq!((gone, new), (1, 2));
+        assert_eq!(all.iter().map(|s| (s.0, s.1.uri.as_str())).collect::<Vec<_>>(), [(Mark::Same, "a"), (Mark::Same, "b"), (Mark::Same, "c"), (Mark::Back, "a"), (Mark::Goes, "d"), (Mark::Goes, "d")]);
+        assert_eq!(steady(&[2, 0, 1, 3]), [false, true, true, true]);
+        assert!(steady(&[]).is_empty());
+    }
+}

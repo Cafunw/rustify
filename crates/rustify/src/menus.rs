@@ -350,6 +350,8 @@ enum Do {
     Paste(String),
     /// Opens a list at a song, or takes the song out of it.
     Held(String, keep::Of),
+    /// How this playlist was before: its address and its name.
+    Versions(String, String),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -727,12 +729,15 @@ impl Desk {
         song.then(|| Entry::submenu(Icon::NoteList, label, SubKind::Held(Box::new(t.clone()))))
     }
     /// What can be done with the songs of the playlist `uri` as a whole.
-    fn tools(&self, uri: &str, _name: &str, own: bool) -> Vec<Entry> {
+    fn tools(&self, uri: &str, name: &str, own: bool) -> Vec<Entry> {
         let mut list = Vec::new();
         let n = self.copied();
         if n > 0 && (own || uri == LIKED) {
             let label = if n == 1 { tr("Paste song").to_owned() } else { tf("Paste {count} songs", &[("count", &n.to_string())]) };
             list.push(Entry::new(Icon::Plus, label, Do::Paste(uri.to_owned())))
+        }
+        if own {
+            list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
         }
         list
     }
@@ -2262,6 +2267,7 @@ impl Desk {
                     }
                 }
                 Do::Paste(u) => self.ask_paste(ctx, u),
+                Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Held(list, keep::Of::Open(song)) => self.open_at(ctx, &list, &song),
                 Do::Held(list, keep::Of::TakeOut(song)) => self.take_out(ctx, &list, &song),
                 Do::OpenUrl(u) => ctx

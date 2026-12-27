@@ -23,11 +23,13 @@ pub enum Change {
     Place(String, Root),
     /// Takes an edit of the songs of a playlist back.
     Restore(String, Back),
+    /// Makes a playlist have these songs and no others, in this order. The words tell that it is done.
+    Put(String, Arc<[Track]>, &'static str),
 }
 use Change::*;
 /// One request that edits the songs of a playlist.
 #[derive(Clone)]
-enum Step {
+pub enum Step {
     Add(Vec<Track>, Position),
     Remove(Vec<String>),
     Move(Vec<String>, Position),
@@ -185,7 +187,7 @@ impl Step {
         Ok(())
     }
     /// The same on the page that shows the list.
-    fn show(self, l: &mut PlaylistPage) {
+    pub fn show(self, l: &mut PlaylistPage) {
         let place = |uids: &[String], pos: &Position| match pos {
             Position::Top => Some(0),
             Position::Bottom => Some(uids.len()),
@@ -256,6 +258,7 @@ impl Change {
             Add(u, ts) => Restore(u.clone(), Back::Added(ts.clone())),
             Remove(u, ids) => Restore(u.clone(), Back::Removed(rows(u, ids)?)),
             Move(u, ids, _) => Restore(u.clone(), Back::Moved(rows(u, ids)?)),
+            Put(u, ..) => Put(u.clone(), list(u)?.tracks.clone().into(), tr("The playlist is as it was")),
             Create(..) | Delete(_) | Place(..) | Restore(..) => return None,
         })
     }
@@ -266,6 +269,7 @@ impl Change {
             Remove(_, ids) => vec![Step::Remove(ids.clone())],
             Move(_, ids, pos) => vec![Step::Move(ids.clone(), pos.clone())],
             Restore(_, back) => back.steps(l),
+            Put(_, ts, _) => versions::steps_to(l, ts),
             _ => Vec::new(),
         }
     }
@@ -273,7 +277,7 @@ impl Change {
     pub fn moved_rows(&self, l: &PlaylistPage) -> HashSet<String> {
         let ids = |s: Step| if let Step::Move(ids, _) = s { ids } else { Vec::new() };
         match self {
-            Move(..) | Restore(_, Back::Moved(_)) => self.steps(l).into_iter().flat_map(ids).collect(),
+            Move(..) | Restore(_, Back::Moved(_)) | Put(..) => self.steps(l).into_iter().flat_map(ids).collect(),
             _ => HashSet::new(),
         }
     }
@@ -300,6 +304,7 @@ impl Change {
             Move(..) => tr("Track moved"),
             Place(..) => tr("Playlist moved"),
             Restore(_, back) => back.message(),
+            Put(_, _, done) => done,
         }
     }
     async fn apply(self, j: &Jobs) -> Result<Option<String>, SpotifyError> {
@@ -357,14 +362,14 @@ impl Change {
             Add(u, ts) => Step::Add(ts.to_vec(), Position::Bottom).send(a, &u).await?,
             Remove(u, ids) => Step::Remove(ids).send(a, &u).await?,
             Move(u, ids, pos) => Step::Move(ids, pos).send(a, &u).await?,
-            Restore(u, back) => {
+            Restore(ref u, _) | Put(ref u, ..) => {
                 // The page may be older than what is in the list by now.
-                let l = rustify_core::catalog::load_playlist_for(&SpClient::new(a.clone()), a, &u, None).await?;
+                let l = rustify_core::catalog::load_playlist_for(&SpClient::new(a.clone()), a, u, None).await?;
                 if l.uids.len() != l.tracks.len() {
                     return Err(SpotifyError::Status { status: 0, body: format!("the rows of {u} have no ids") });
                 }
-                for step in back.steps(&l) {
-                    step.send(a, &u).await?
+                for step in self.steps(&l) {
+                    step.send(a, u).await?
                 }
             }
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
@@ -375,7 +380,7 @@ impl Change {
         match self {
             Follow(u, _) => vec![Route::User(u.clone())],
             Like(..) | Likes(..) => vec![Route::item(LIKED), Route::library()],
-            Add(u, _) | Remove(u, _) | Move(u, ..) | Restore(u, _) | Edit(u, ..) | Public(u, _)
+            Add(u, _) | Remove(u, _) | Move(u, ..) | Restore(u, _) | Put(u, ..) | Edit(u, ..) | Public(u, _)
                 if !u.contains(":folder:") =>
             {
                 vec![Route::item(u), Route::library()]
@@ -500,7 +505,7 @@ impl Desk {
     fn edit(&mut self, c: Change, undoes: Option<(u64, Change)>) {
         let back = c.reversed(&self.pages).filter(|_| undoes.is_none());
         let mut keys = c.keys();
-        if !matches!(c, Like(..) | Likes(..) | Follow(..) | Add(..) | Remove(..) | Move(..) | Restore(..)) {
+        if !matches!(c, Like(..) | Likes(..) | Follow(..) | Add(..) | Remove(..) | Move(..) | Restore(..) | Put(..)) {
             keys.extend(
                 self.pages
                     .keys()
@@ -562,7 +567,12 @@ impl Desk {
             return j.send(Event::Changed(Ok(new.filter(|_| matches!(c, Create(_, false))))));
         }
         // Many songs are sent in many requests.
-        let patience = 40 + if let Add(_, ts) = &c { ts.len() as u64 / 50 } else { 0 };
+        let patience = 40
+            + match &c {
+                Add(_, ts) => ts.len() as u64 / 50,
+                Put(_, ts, _) => ts.len() as u64 / 2,
+                _ => 0,
+            };
         tokio::spawn(async move {
             let result = match tokio::time::timeout(Duration::from_secs(patience), c.apply(&j)).await {
                 Ok(Ok(new)) => Ok(new),

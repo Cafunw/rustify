@@ -38,6 +38,7 @@ mod mini;
 mod mixer;
 mod mix_ui;
 mod model;
+mod sheet;
 mod stage;
 mod sung;
 mod verse;
@@ -84,6 +85,7 @@ mod transpose;
 mod tray;
 mod ui_kit;
 mod updater;
+mod versions;
 mod worker;
 
 use motion::Move;

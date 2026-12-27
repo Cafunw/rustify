@@ -182,7 +182,7 @@ fn file(dir: &Path, uri: &str) -> PathBuf {
 pub fn read(dir: &Path, uri: &str) -> Option<Kept> {
     serde_json::from_slice(&std::fs::read(file(dir, uri)).ok()?).ok()
 }
-fn write(dir: &Path, k: &Kept) {
+pub fn write(dir: &Path, k: &Kept) {
     if let Ok(text) = serde_json::to_vec(k) {
         let _ = user_data::write_settings(&file(dir, &k.uri), &text);
     }
@@ -428,7 +428,7 @@ impl Desk {
                     let _ = asks.send(Ask::Gone(uri.clone()));
                 }
             }
-            Did::Remove(..) | Did::Move(..) | Did::Restore(..) | Did::Create(..) | Did::Edit(..) => (),
+            Did::Remove(..) | Did::Move(..) | Did::Restore(..) | Did::Put(..) | Did::Create(..) | Did::Edit(..) => (),
             _ => return,
         }
         for key in c.keys() {
