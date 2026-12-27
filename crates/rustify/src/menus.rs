@@ -322,6 +322,7 @@ enum Part {
     Artist,
     Album,
     Credits,
+    Stars,
     Share,
     Copy,
 }
@@ -338,6 +339,7 @@ impl Part {
             // That of an episode is its podcast.
             Self::Album => matches!(&e.action, Some(Do::Open(r)) if !artist(r)),
             Self::Credits => matches!(e.action, Some(Do::Credits(_))),
+            Self::Stars => matches!(e.action, Some(Do::Stars(_))),
             Self::Share => matches!(e.action, Some(Do::Share(_))),
             Self::Copy => matches!(e.action, Some(Do::Copy(_))),
         }
@@ -375,6 +377,8 @@ enum Do {
     Journey(Option<Track>),
     /// What can be put right in it.
     Clean(String, String),
+    /// Something about playlists that fill themselves.
+    Smart(smart::Wish),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
@@ -396,6 +400,8 @@ enum Do {
         blocked: bool,
     },
     Credits(Box<Track>),
+    /// What the listener notes about a song.
+    Stars(Box<Track>),
     Cover(String),
     CoverReset(String),
     Download(String),
@@ -420,6 +426,8 @@ enum Do {
     ShowPlaying,
     /// Show only the songs that are liked, or all of them again.
     Loved(bool),
+    /// The window with the filters of this page.
+    Focus,
     SongOptions,
     Key,
     Signal,
@@ -611,10 +619,10 @@ impl Desk {
             Sorted::Songs { uri, liked, plays } => {
                 use PlaylistSort::*;
                 let now = self.playlist_sort_for(uri, *liked).key;
-                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Mine, Duration, Title, Released, Tempo, PlaylistSort::Key] {
+                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Mine, Duration, Title, Released, Tempo, PlaylistSort::Key, Stars] {
                     // All songs of a record came out on one day.
                     let record = uri.starts_with("spotify:album:");
-                    if key == Custom && *liked || key == Plays && !*plays || record && key == Released {
+                    if key == Custom && *liked || key == Plays && !*plays || record && key == Released || key == Stars && self.v.stars.is_empty() {
                         continue;
                     }
                     let label = if key == Duration { tr("Time") } else { playlist_sort_label(key, *liked) };
@@ -769,6 +777,15 @@ impl Desk {
         if own {
             list.push(Entry::new(Icon::Clock, tr("Earlier versions"), Do::Versions(uri.to_owned(), name.to_owned())))
         }
+        if own {
+            let there = self.smart_of(uri).is_some();
+            let label = if there { tr("Edit smart playlist") } else { tr("Make it a smart playlist") };
+            list.push(Entry::new(Icon::Layers, label, Do::Smart(smart::Wish::Edit(uri.to_owned(), name.to_owned()))));
+            if there {
+                list.push(Entry::new(Icon::Repeat, tr("Update now"), Do::Smart(smart::Wish::Now(uri.to_owned()))))
+            }
+        }
+        list.push(Entry::new(Icon::Layers, tr("Smart playlist from this"), Do::Smart(smart::Wish::Of(uri.to_owned(), name.to_owned()))));
         list.push(Entry::new(Icon::Download, tr("Save as a file"), Do::SaveList(uri.to_owned(), name.to_owned())));
         list
     }
@@ -792,6 +809,7 @@ impl Desk {
                         }),
                     ))
                 }
+                list.push(Entry::new(Icon::Layers, tr("Smart playlist"), Do::Smart(smart::Wish::New)));
                 list.push(Entry::new(Icon::NoteList, tr("Playlist from a file"), Do::LoadList).divider());
                 list.push(Entry::new(Icon::Journey, tr("Path between two songs"), Do::Journey(None)))
             }
@@ -801,6 +819,7 @@ impl Desk {
                 for (part, divider) in [
                     (Part::List, false),
                     (Part::Like, false),
+                    (Part::Stars, false),
                     (Part::Queue, false),
                     (Part::After, false),
                     (Part::Radio, true),
@@ -907,6 +926,11 @@ impl Desk {
                 }
                 if let Some(label) = self.after_entry() {
                     list.push(Entry::new(Icon::MusicQueue, label, Do::After(Arc::from([track.clone()]))))
+                }
+                if !rustify_player::is_speech(&track) {
+                    let n = self.v.stars.of(&track.uri).stars;
+                    let entry = Entry::new(Icon::Star, tr("Stars and tags"), Do::Stars(Box::new(track.clone())));
+                    list.push(if n > 0 { entry.hint(stars::told(n)) } else { entry.hint(self.extra.shortcuts.label(shortcuts::Action::Stars)) })
                 }
                 if !local && offline::can_download(&track) {
                     if self
@@ -1367,6 +1391,11 @@ impl Desk {
                 list.push(Entry::mark(all, !loved, Do::Loved(false)));
                 if some {
                     list.push(Entry::mark(tr("Only favourites"), loved, Do::Loved(true)))
+                }
+                if let Sorted::Songs { uri, .. } = what {
+                    if self.focus_list().is_some_and(|l| l == uri || pages::is_liked(l) && pages::is_liked(uri)) {
+                        list.push(Entry::new(Icon::Decrease, tr("Filter songs"), Do::Focus).hint(self.extra.shortcuts.label(shortcuts::Action::Filter)).divider())
+                    }
                 }
                 list.push(Entry::submenu(Icon::Decrease, tr("Sort options"), SubKind::Order(what.clone())).divider())
             }
@@ -2361,6 +2390,8 @@ impl Desk {
                 Do::Paste(u) => self.ask_paste(ctx, u),
                 Do::Versions(u, name) => self.open_versions(ctx, &u, &name),
                 Do::Clean(u, name) => self.open_clean(ctx, &u, &name),
+                Do::Smart(wish) => self.wish_smart(ctx, wish),
+                Do::Stars(t) => self.open_stars(ctx, vec![*t]),
                 Do::SaveList(u, name) => self.ask_tables(ctx, Some((u, name))),
                 Do::LoadList => self.ask_list_file(ctx),
                 Do::Journey(song) => self.open_journey(song),
@@ -2375,6 +2406,7 @@ impl Desk {
                 Do::Order(what, pick) => self.set_order(&what, pick),
                 Do::Column(..) | Do::UsualColumns(_) => (),
                 Do::ShowPlaying => self.show_playing(ctx),
+                Do::Focus => self.open_focus(ctx),
                 Do::Loved(on) => {
                     self.v.apple.loved = on;
                     if on {

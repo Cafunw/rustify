@@ -22,6 +22,8 @@ mod debug_info;
 mod device_names;
 mod devices;
 mod compare;
+mod dials;
+mod focus;
 mod distance;
 mod dj;
 mod ears;
@@ -52,6 +54,7 @@ mod mixer;
 mod mix_ui;
 mod model;
 mod sheet;
+mod smart;
 mod signal;
 mod sing;
 mod stage;
@@ -88,6 +91,7 @@ mod playback;
 mod proxy;
 mod queue;
 mod repeats;
+mod rules;
 mod scrobble;
 mod session;
 mod shows;
@@ -102,6 +106,7 @@ mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+mod stars;
 mod stats;
 mod tables;
 mod taste;
@@ -696,6 +701,9 @@ impl App for Rustify {
         let away = !self.on_screen();
         if let Some(d) = self.desk.as_mut().filter(|d| d.v.behind) {
             d.finish_behind(ctx, away)
+        }
+        if let Some(d) = self.desk.as_mut().filter(|_| away) {
+            d.smart_tick(ctx)
         }
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {

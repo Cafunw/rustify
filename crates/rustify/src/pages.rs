@@ -512,6 +512,7 @@ impl Desk {
                 // Play and Shuffle take those that are shown.
                 order = order.map(|o| self.in_mood(&l.tracks, o))
             }
+            order = order.map(|o| self.in_focus(ui.ctx, &l.tracks, o))
         }
         if let Page::Album(a) = p {
             order = self.album_order(a)
@@ -535,6 +536,7 @@ impl Desk {
             return self.artist_apple(ui, a, &h);
         }
         self.head(ui, &h, order.as_deref());
+        self.smart_line(ui, p);
         self.place_line(ui, p);
         if let Page::Artist(a) = p {
             self.ai_line(ui, &a.uri);
@@ -614,6 +616,7 @@ impl Desk {
                         ui.space(8.)
                     }
                 }
+                self.filter_strip(ui, &l.tracks);
                 let art = h.rows.art && ui.available_width() >= TIGHT;
                 if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
                     self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
@@ -624,13 +627,13 @@ impl Desk {
                 }
                 let found = self.found_in_page(ui.ctx, &l.tracks, order.as_deref());
                 self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
-                self.nothing_found(ui, found.as_deref())
+                self.nothing_found(ui, found.as_deref(), &l.tracks)
             }
             _ => {
                 let art = h.rows.art && ui.available_width() >= TIGHT;
                 let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref());
                 self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
-                self.nothing_found(ui, found.as_deref());
+                self.nothing_found(ui, found.as_deref(), h.rows.tracks);
                 if let Page::Album(a) = p {
                     ui.space(16.);
                     para(ui, &a.copyright);
@@ -667,14 +670,14 @@ impl Desk {
         }
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
-        let combo = self.order_place(ui, 38., labels[idx]);
+        let combo = self.order_place(ui, 76., labels[idx]);
         // In front of it in Spotify, whose list of orders is at the end of the line. Elsewhere behind it, and
         // behind the direction where there is one.
-        let to = if css::spotify() { -40. } else { combo.width() + if current.key == PlaylistSort::Custom { 6. } else { 42. } };
+        let ends = css::spotify() && combo.left() - 76. >= self.v.head_actions.left();
+        let to = if ends { -40. } else { combo.width() + if current.key == PlaylistSort::Custom { 6. } else { 42. } };
         let x = ui.ctx.animate(ui.make_id("find-at"), to, Tuning::SNAP);
-        if !css::spotify() || combo.left() - 40. >= self.v.head_actions.left() {
-            self.find_button(ui, sub(combo, x, 1., 32., 32.))
-        }
+        self.find_button(ui, sub(combo, x, 1., 32., 32.));
+        self.filter_button(ui, sub(combo, x + if ends { -36. } else { 36. }, 1., 32., 32.));
         if css::spotify() && self.mixes(uri) {
             let r = ui.interact(ui.make_id(("mixed-sort", uri)), combo, Sense::Hover);
             text(ui, sub(combo, 12., 0., combo.width() - 36., combo.height()), tr("Custom order"), 14., Weight::Medium, MUTED);

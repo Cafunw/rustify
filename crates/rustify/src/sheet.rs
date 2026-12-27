@@ -14,6 +14,9 @@ pub struct Sheet {
 pub enum What {
     Versions(versions::Versions),
     Clean(clean::Clean),
+    Stars(stars::Open),
+    Focus(focus::Open),
+    Smart(Box<smart::Open>),
 }
 impl What {
     /// What stands above it: a title, what it is about, and how tall the window is.
@@ -21,7 +24,16 @@ impl What {
         match self {
             What::Versions(v) => v.head(deep),
             What::Clean(c) => c.head(),
+            What::Stars(o) => o.head(),
+            What::Focus(o) => o.head(deep),
+            What::Smart(o) => o.head(deep),
         }
+    }
+}
+#[cfg(test)]
+impl Sheet {
+    pub fn about(&self) -> String {
+        self.what.head(self.deep).1
     }
 }
 /// How a step further in comes and goes.
@@ -91,6 +103,9 @@ impl Desk {
         }
         .clamp(0., 1.);
         if s.closing.is_some() && t <= 0.001 {
+            if let What::Stars(o) = s.what {
+                self.stars_left(ctx, o)
+            }
             return;
         }
         if t < 1. {
@@ -108,7 +123,9 @@ impl Desk {
             p.blur(screen, 0., 16. * t)
         }
         p.fill(screen, 0., Color::black(0.44 * t));
-        let mut leaves = s.closing.is_none() && ctx.pressed_outside(area) && self.v.menu.is_none();
+        // The button of a message is over it.
+        let told = ctx.input.pointer.is_some_and(|p| ctx.toast_buttons().any(|b| b.contains(p)));
+        let mut leaves = s.closing.is_none() && ctx.pressed_outside(area) && !told && self.v.menu.is_none();
         let small = 1. - 0.05 * (1. - t);
         ctx.clear_focus_list();
         let corner = if css::apple() { SHEET_CORNER } else if css::spotify() { 12. } else { 30. };
@@ -163,6 +180,12 @@ impl Desk {
         match &mut s.what {
             What::Versions(v) => self.versions(ui, v, &mut s.deep, inner),
             What::Clean(c) => self.clean(ui, c),
+            What::Stars(o) => {
+                self.stars_sheet(ui, o);
+                false
+            }
+            What::Focus(o) => self.focus_sheet(ui, o, &mut s.deep, inner),
+            What::Smart(o) => self.smart_sheet(ui, o, &mut s.deep, inner),
         }
     }
 }

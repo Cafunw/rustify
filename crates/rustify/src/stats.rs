@@ -48,7 +48,7 @@ pub struct Piece {
     pub speech: bool,
 }
 impl Piece {
-    fn of(t: &Track) -> Self {
+    pub fn of(t: &Track) -> Self {
         Self {
             uri: t.uri.clone(),
             title: t.title.clone(),
@@ -60,7 +60,7 @@ impl Piece {
             ..Default::default()
         }
     }
-    fn track(&self, plays: u64) -> Track {
+    pub fn track(&self, plays: u64) -> Track {
         let source = |url: &String| ImageSource { url: url.clone(), width: None, height: None };
         Track {
             uri: self.uri.clone(),
@@ -281,7 +281,7 @@ impl Meter {
         // It is tried again with the next piece.
         if add().is_some() {
             r.written = r.heard;
-            self.own.add(&r.piece.uri, r.piece.play, self.lines);
+            self.own.add(&r.piece.uri, r.piece.play, r.piece.day, self.lines);
             r.piece.play = false;
             self.lines += 1
         }
@@ -299,7 +299,8 @@ impl Meter {
             for p in pieces(file) {
                 own.1 = Some(own.1.map_or(p.day, |d| d.min(p.day)));
                 if p.play {
-                    *own.0.entry(columns::mark(&p.uri)).or_default() += 1
+                    let song: &mut (u32, i64) = own.0.entry(columns::mark(&p.uri)).or_default();
+                    *song = (song.0 + 1, song.1.max(p.day))
                 }
             }
             own
@@ -473,6 +474,17 @@ pub fn songs_back_then(file: Option<PathBuf>, today: i64) -> Option<(i64, Vec<Tr
 }
 fn read(file: Option<PathBuf>, today: i64) -> Sums {
     sums(pieces(file), today)
+}
+/// All songs that were played, the last one first. The day that it was added is the one when it was heard first.
+pub fn heard(file: Option<PathBuf>) -> Vec<Track> {
+    let mut songs: HashMap<String, (u64, Piece)> = HashMap::new();
+    for p in pieces(file).filter(|p| p.play && !p.speech) {
+        let first = songs.get(&p.uri).map_or(p.at, |s| s.0);
+        songs.insert(p.uri.clone(), (first, p));
+    }
+    let mut all: Vec<_> = songs.into_values().collect();
+    all.sort_by_key(|s| std::cmp::Reverse(s.1.at));
+    all.into_iter().map(|(first, p)| Track { playcount: None, added_at: session::iso(first * 1000), ..p.track(0) }).collect()
 }
 /// The lines of the file.
 fn pieces(file: Option<PathBuf>) -> impl Iterator<Item = Piece> {
@@ -868,6 +880,24 @@ mod tests {
         Piece { day, ms, play, uri: uri.into(), title: uri.into(), by: vec![(format!("artist:{by}"), by.into())], len: 200_000, ..Default::default() }
     }
 
+    #[test]
+    fn what_was_heard_is_a_list_of_songs() {
+        let file = std::env::temp_dir().join(format!("rustify-heard-{}.jsonl", std::process::id()));
+        let at = |at: u64, p: Piece| serde_json::to_string(&Piece { at, ..p }).unwrap();
+        let lines = [
+            at(100, song("a", "x", 0, 9, true)),
+            at(200, song("b", "x", 0, 9, true)),
+            at(300, song("c", "x", 0, 9, false)),
+            at(400, Piece { speech: true, ..song("d", "x", 0, 9, true) }),
+            at(500, song("a", "x", 0, 9, true)),
+        ];
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let all = heard(Some(file.clone()));
+        _ = std::fs::remove_file(file);
+        assert_eq!(all.iter().map(|t| t.uri.as_str()).collect::<Vec<_>>(), ["a", "b"], "the last one first, each once");
+        assert_eq!(parse_iso_seconds(&all[0].added_at), Some(100), "when it was heard first");
+        assert!(heard(None).is_empty())
+    }
     #[test]
     fn a_song_counts_once_it_was_heard_for_a_while() {
         let dir = std::env::temp_dir().join(format!("rustify-stats-{}", std::process::id()));

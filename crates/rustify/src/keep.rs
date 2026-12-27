@@ -269,6 +269,16 @@ impl Default for Keep {
         Self { on: !cfg!(test), dir: None, user: String::new(), asks: None, held: Vec::new(), read: false, looked: false, next: None, looking: None }
     }
 }
+impl Keep {
+    /// Whether one of the listener's own playlists has a song. Nothing if it was not looked through yet.
+    pub fn has(&self, list: &str, song: u64) -> Option<bool> {
+        self.held.iter().find(|h| h.uri == list).map(|h| h.has(song))
+    }
+    /// Another number once there is something else in them.
+    pub fn sign(&self) -> u64 {
+        self.held.iter().flat_map(|h| h.songs.iter().copied().chain([mark(&h.uri)])).fold(0, u64::wrapping_add)
+    }
+}
 #[cfg(test)]
 impl Keep {
     /// As if this playlist had never been seen.
