@@ -1633,7 +1633,7 @@ impl Desk {
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
         self.v.starts.as_ref().map_or(state.clone(), |s| Arc::new(s.over(&state)))
     }
-    fn expect_start(&mut self, label: &str, uri: &str, track: &Track, ms: u64) {
+    pub fn expect_start(&mut self, label: &str, uri: &str, track: &Track, ms: u64) {
         let now = self.player.snapshot();
         self.v.starts = Some(Starts {
             track: track.clone(),
@@ -2018,6 +2018,7 @@ impl Desk {
         self.tell_song();
         self.follow_heard();
         self.follow_queue(ctx);
+        self.follow_past(ctx);
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         self.add_when_known(ctx);

@@ -1197,6 +1197,8 @@ pub struct View {
     pub queue_saving: Option<queue::Saving>,
     /// What was cleared in it, while it goes out of sight.
     pub queue_gone: Option<queue::Gone>,
+    /// Queues that played before this one.
+    pub earlier: past::Earlier,
     /// The number that takes back what was cleared in the queue last, and the context it belongs to.
     pub queue_cleared: Option<(u64, u64)>,
     pub stats: stats::Board,

@@ -57,6 +57,7 @@ mod native;
 mod notices;
 mod offline;
 mod orders;
+mod past;
 mod pace;
 mod pages;
 mod picking;

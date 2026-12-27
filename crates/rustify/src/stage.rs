@@ -13,7 +13,7 @@ pub struct Stage {
     /// 1 shows the lyrics next to the cover.
     pub mode: usize,
     /// Direction the listener skipped in, until the next track arrives.
-    requested: i8,
+    pub requested: i8,
     /// Where the player is once nothing around it moves, and the size of the window at that time.
     rest: (Rect, Vec2),
     /// The song of the lyrics, whether they are there, where, in which window, and since when.

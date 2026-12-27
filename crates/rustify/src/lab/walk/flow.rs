@@ -134,3 +134,151 @@ async fn headphones_leave_a_small_window() {
     }
     css::set_skin(Skin::Glass);
 }
+
+fn undo(w: &mut Walk) {
+    w.key(Key::Char('z'), true, false);
+    w.frames(2)
+}
+/// The songs that come, as they are told of.
+fn coming(d: &Desk) -> Vec<String> {
+    d.local.upcoming.iter().map(|u| u.track.uri.clone()).collect()
+}
+/// Plays the song `n` of a playlist over what is on, by a double click on its row.
+async fn play_row(w: &mut Walk, name: &str, n: usize) {
+    w.go(list(name)).await;
+    let title = titles(w, name)[n].clone();
+    let at = song_row(w, &title).center();
+    w.press(at);
+    w.press(at);
+    let uri = format!("spotify:playlist:{name}");
+    until(w, "the other list plays", |d| d.local.context_uri == uri && d.local.is_playing()).await;
+}
+/// Long enough for a queue to count as one that was listened to.
+async fn a_while() {
+    tokio::time::sleep(Duration::from_millis(4200)).await
+}
+
+/// A wrong double click takes the queue away. The message brings it back, and so do the key and the list.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_replaced_queue_comes_back() {
+    for (skin, tag) in skins() {
+        let (mut w, songs) = kitchen(skin, NORMAL, false).await;
+        let shot = |n: &str| format!("past-{tag}-{n}");
+        w.play("water", 1, 100_000, false).await;
+        w.desk().v.pane = Pane::Queue;
+        w.wait().await;
+        w.desk().player.set_shuffle(true);
+        let own = fixture::all_tracks().into_iter().find(|t| t.title == "Cabin 412").unwrap();
+        w.desk().player.add_to_queue(own);
+        w.wait().await;
+        a_while().await;
+        w.wait().await;
+        let before = coming(w.desk_ref());
+        assert!(before.len() > 3 && w.node("Earlier queues").is_none(), "{tag}");
+
+        play_row(&mut w, "m_road", 2).await;
+        let left = w.desk().local.past[0].position_ms;
+        w.wait().await;
+        w.save(&shot("message"));
+        assert!(coming(w.desk_ref()) != before && w.node("Earlier queues").is_some(), "{tag}");
+        a_while().await;
+        w.click("Back: Playing something else now");
+        until(&mut w, "the album is back", |d| d.local.context_uri == "spotify:album:water").await;
+        let s = w.host.ctx.screen;
+        let at = if css::apple() { rect(s.right() - 420., 0., 420., 480.) } else { rect(s.right() - 760., 0., 760., 480.) };
+        assert!(w.strip(&shot("comes"), at, 72, 2) > 6, "{tag}: it is just there");
+        until(&mut w, "it plays", |d| d.local.is_playing()).await;
+        assert_eq!(coming(w.desk_ref()), before, "{tag}: in the same order, with the own songs");
+        let now = w.desk().local.position_ms;
+        assert!(w.desk().local.shuffle && (left..left + 2500).contains(&now), "{tag}: {now} after {left}");
+        w.wait().await;
+        w.save(&shot("back"));
+
+        // The key takes back what was done last, whatever that was.
+        play_row(&mut w, "m_road", 1).await;
+        w.go(list("m_kitchen")).await;
+        let (uri, uid) = match w.desk().pages.get(&list("m_kitchen")).map(AsRef::as_ref) {
+            Some(Page::List(l)) => (l.uri.clone(), l.uids[1].clone()),
+            _ => panic!("no list"),
+        };
+        w.app.0.change(&mut w.host.ctx, changes::Change::Remove(uri, vec![uid]));
+        until(&mut w, "the song is gone", |d| d.v.undos.len() == 1).await;
+        w.wait().await;
+        undo(&mut w);
+        until(&mut w, "the song is there again", |d| d.v.undos.is_empty() && d.pending.is_none()).await;
+        assert_eq!(titles(&mut w, "m_kitchen"), songs, "{tag}");
+        assert_eq!(w.desk().local.context_uri, "spotify:playlist:m_road", "{tag}");
+        undo(&mut w);
+        until(&mut w, "the album is back", |d| d.local.context_uri == "spotify:album:water" && d.local.is_playing()).await;
+        assert_eq!(coming(w.desk_ref()), before, "{tag}");
+
+        // Out of the list. That can be taken back too.
+        w.wait().await;
+        a_while().await;
+        play_row(&mut w, "m_road", 0).await;
+        w.wait().await;
+        a_while().await;
+        w.click("Earlier queues");
+        w.frames(5);
+        w.save(&shot("opens"));
+        w.wait().await;
+        w.save(&shot("list"));
+        let album = w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Long Way Down to Water, ")).expect("the album").rect.center();
+        w.press(album);
+        until(&mut w, "the album is back", |d| d.local.context_uri == "spotify:album:water" && d.local.is_playing()).await;
+        w.wait().await;
+        assert_eq!(coming(w.desk_ref()), before, "{tag}");
+        undo(&mut w);
+        until(&mut w, "the playlist is back", |d| d.local.context_uri == "spotify:playlist:m_road" && d.local.is_playing()).await;
+
+        // A long jump in the song.
+        w.wait().await;
+        w.desk().player.seek_ms(20_000);
+        until(&mut w, "it is there", |d| (20_000..30_000).contains(&d.local.position_ms)).await;
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        w.desk().player.seek_ms(120_000);
+        until(&mut w, "it is there", |d| d.local.position_ms >= 120_000).await;
+        undo(&mut w);
+        until(&mut w, "the place is back", |d| (20_000..30_000).contains(&d.local.position_ms)).await;
+        assert_eq!(w.desk().local.context_uri, "spotify:playlist:m_road", "{tag}: only the jump");
+    }
+    css::set_skin(Skin::Glass);
+}
+
+/// The same in a small window whose queue is closed, where the last song was the only one and nothing comes after it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_replaced_queue_comes_back_in_a_small_window() {
+    for (skin, tag) in skins() {
+        let mut w = Walk::new(SMALL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().player.set_autoplay(false);
+        w.play("water", 1, 100_000, false).await;
+        a_while().await;
+        let song = fixture::all_tracks().into_iter().find(|t| t.title == "Cabin 412").unwrap();
+        w.desk().single(&song);
+        until(&mut w, "the song plays", |d| d.local.context_len == 1 && d.local.is_playing()).await;
+        w.wait().await;
+        w.save(&format!("past-{tag}-small"));
+        w.desk().v.pane = Pane::Queue;
+        w.wait().await;
+        w.save(&format!("past-{tag}-small-empty"));
+        // With the keyboard.
+        let id = w.node("Earlier queues").expect("a button").id;
+        w.host.ctx.set_focus(Some(id));
+        w.tap(Key::Enter);
+        w.wait().await;
+        w.save(&format!("past-{tag}-small-list"));
+        w.tap(Key::Escape);
+        w.wait().await;
+        w.desk().v.pane = Pane::None;
+        w.wait().await;
+        undo(&mut w);
+        until(&mut w, "the album is back", |d| d.local.context_uri == "spotify:album:water").await;
+        let at = w.host.ctx.screen;
+        w.strip(&format!("past-{tag}-small-comes"), at, 60, 6);
+        until(&mut w, "it plays", |d| d.local.is_playing()).await;
+    }
+    css::set_skin(Skin::Glass);
+}

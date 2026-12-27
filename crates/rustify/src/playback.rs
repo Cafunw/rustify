@@ -1161,8 +1161,9 @@ impl Desk {
             // The copy in the hand is on a layer of its own.
             let b = if ui.layer == layer {
                 let (off, shown) = self.v.queue_seats.seat(ui.ctx, Id::new(("queue-seat", &entry.key)), vec2(0., b.top() - top), b.height(), |_| vec2(0., b.top() - top));
-                ui.opacity *= shown;
-                b.translate(off)
+                let (way, there) = self.past_row(ui.ctx, entry.snapshot);
+                ui.opacity *= shown * there;
+                b.translate(off + way)
             } else {
                 b
             };
@@ -1278,6 +1279,10 @@ impl Desk {
     /// What comes next. The current track stays out, the player already shows it.
     pub fn queue(&mut self, ui: &mut Ui) {
         if self.audio.upcoming.is_empty() {
+            if self.has_earlier() {
+                let a = row(ui, 32.);
+                self.queue_tools(ui, a, None)
+            }
             let from = ui.next_pos().y;
             state(ui, Icon::Queue, tr("Nothing up next"), tr("Right-click a song to queue it"), None);
             self.v.queue_rows.clear();
@@ -1342,7 +1347,18 @@ impl Desk {
         let from = ui.next_pos().y;
         self.v.queue_rows.clear();
         self.v.queue_top = from;
+        let page = self.past_page(ui.ctx);
+        let (clip, a) = (ui.clip, ui.available());
+        let edge = page.map_or(clip.right(), |t| a.left() + a.width() * t);
+        ui.clip.max.x = edge.min(clip.right());
         self.queue_lists(ui);
+        ui.clip = clip;
+        if let Some(t) = page.filter(|t| *t < 1.) {
+            // The shadow of the page that turns.
+            let shade = 26. * (std::f32::consts::PI * t).sin();
+            let fold = rect(edge - shade, from, shade, (ui.next_pos().y - from).max(0.));
+            ui.painter().gradient(fold, 0., Color::black(0.), Color::black(0.34), vec2(1., 0.))
+        }
         self.queue_target(ui, from)
     }
     fn queue_lists(&mut self, ui: &mut Ui) {

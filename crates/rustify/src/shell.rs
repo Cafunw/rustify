@@ -301,6 +301,8 @@ impl Desk {
         }
         self.queue_asked(ctx);
         self.unplugged_card(ctx);
+        self.earlier_list(ctx);
+        self.past_flight(ctx);
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]
         self.tuner(ctx);

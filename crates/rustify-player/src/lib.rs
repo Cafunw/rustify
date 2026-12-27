@@ -7,11 +7,13 @@ mod fresh;
 mod level;
 mod loader;
 mod outputs;
+mod past;
 mod preview;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 pub use fresh::{Freshness, Heard};
 pub use outputs::Gone;
+pub use past::{Jump, Past};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
@@ -168,6 +170,11 @@ pub struct PlayerState {
     /// How long everything lasts that comes after this song, in ms. `None` where there is no end, or where
     /// the length of a song is not known.
     pub upcoming_ms: Option<u64>,
+    /// Earlier queues that can be brought back, the newest first, and how many times one was replaced.
+    pub past: Arc<Vec<Arc<Past>>>,
+    pub past_serial: u64,
+    /// The last long jump in this song.
+    pub jumped: Option<Jump>,
 }
 
 impl Default for PlayerState {
@@ -214,6 +221,9 @@ impl Default for PlayerState {
             upcoming: Arc::new(Vec::new()),
             upcoming_more: 0,
             upcoming_ms: None,
+            past: Default::default(),
+            past_serial: 0,
+            jumped: None,
         }
     }
 }
@@ -250,6 +260,8 @@ pub enum PlayerCommand {
         start: usize,
     },
     PlayTrack(Track),
+    /// Plays an earlier queue on, by the id of its [`Past`]. `undo` takes back that it was replaced.
+    BringBack { id: u64, undo: bool },
     Prefetch(String),
     TogglePause,
     SetPaused(bool),
@@ -510,7 +522,8 @@ impl Player {
 
 /// Pure queue/context state machine, independent of audio I/O.
 pub struct QueueModel {
-    pub context_tracks: Vec<Track>,
+    /// Shared with earlier queues, which may be the same list.
+    pub context_tracks: Arc<Vec<Track>>,
     pub context_label: String,
     pub context_uri: String,
     pub context_index: usize,
@@ -542,7 +555,7 @@ pub struct QueueModel {
 impl Default for QueueModel {
     fn default() -> Self {
         Self {
-            context_tracks: Vec::new(),
+            context_tracks: Default::default(),
             context_label: String::new(),
             context_uri: String::new(),
             context_index: 0,
@@ -619,7 +632,11 @@ impl QueueModel {
             self.auto_advance = advance;
         }
         self.revision = self.revision.wrapping_add(1);
-        self.context_tracks = tracks;
+        // Mostly it is another song of the list that plays.
+        let same = |(a, b): (&Track, &Track)| a.uri == b.uri && a.playable == b.playable && a.title == b.title;
+        if self.context_tracks.len() != len || !self.context_tracks.iter().zip(&tracks).all(same) {
+            self.context_tracks = Arc::new(tracks);
+        }
         self.context_label = label;
         self.context_uri = uri;
         self.context_index = start;
@@ -631,7 +648,7 @@ impl QueueModel {
         self.autoplay_next = 0;
         self.autoplay_current = None;
         self.seen_uris.clear();
-        for t in &self.context_tracks {
+        for t in self.context_tracks.iter() {
             if !t.uri.is_empty() {
                 self.seen_uris.insert(t.uri.clone());
             }
@@ -650,9 +667,10 @@ impl QueueModel {
         self.revision = self.revision.wrapping_add(1);
         // Keep a short rewind history without retaining hours of narration.
         let drop_count = self.context_index.saturating_sub(32);
-        self.context_tracks.drain(..drop_count);
+        let list = Arc::make_mut(&mut self.context_tracks);
+        list.drain(..drop_count);
         self.context_index -= drop_count;
-        self.context_tracks.extend(tracks);
+        list.extend(tracks);
     }
 
     /// Appends an autoplay continuation, skipping tracks already seen in this
@@ -1112,8 +1130,9 @@ impl QueueModel {
                         return false;
                     }
                     let current = self.context_index;
-                    let track = self.context_tracks.remove(fi);
-                    self.context_tracks.insert(ti, track);
+                    let list = Arc::make_mut(&mut self.context_tracks);
+                    let track = list.remove(fi);
+                    list.insert(ti, track);
                     let mut c = current;
                     if fi < c {
                         c -= 1;
@@ -1177,7 +1196,7 @@ impl QueueModel {
             Some(UpcomingSource::Context(i)) if self.shuffle && self.shuffle_order.len() == self.context_tracks.len() => {
                 let Some(place) = self.shuffle_order.iter().position(|x| *x == i) else { return false };
                 let from = self.context_tracks.len();
-                self.context_tracks.extend(tracks);
+                Arc::make_mut(&mut self.context_tracks).extend(tracks);
                 self.shuffle_order.splice(place + 1..place + 1, from..from + many);
                 // One of a context that starts over.
                 if place < self.shuffle_pos {
@@ -1185,7 +1204,7 @@ impl QueueModel {
                 }
             }
             Some(UpcomingSource::Context(i)) => {
-                self.context_tracks.splice(i + 1..i + 1, tracks);
+                Arc::make_mut(&mut self.context_tracks).splice(i + 1..i + 1, tracks);
                 if i < self.context_index {
                     self.context_index += many
                 }
@@ -1289,6 +1308,7 @@ struct Engine {
     dj_levels: Vec<f32>,
     device_losses: Vec<Instant>,
     outputs: outputs::Outputs,
+    past: past::Kept,
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
     preview: Option<preview::Preview>,
@@ -1335,6 +1355,7 @@ impl Engine {
             dj_levels: Vec::new(),
             device_losses: Vec::new(),
             outputs: Default::default(),
+            past: Default::default(),
             coming: None,
             bypassed_from: None,
             preview: None,
@@ -1509,6 +1530,7 @@ impl Engine {
                     }
                     PlayerCommand::TogglePause => {}
                     other => {
+                        self.keep_past(&other);
                         let changes = self.apply_meta_command(other);
                         if changes {
                             self.autoplay = None;
@@ -2212,7 +2234,7 @@ impl Engine {
                     self.state.paused = false;
                     self.state.audio_loading = true;
                 }
-                cmd @ PlayerCommand::Transfer { .. } => {
+                cmd @ (PlayerCommand::Transfer { .. } | PlayerCommand::BringBack { .. }) => {
                     self.apply_meta_command(cmd);
                     interrupted = true;
                 }
@@ -2447,6 +2469,7 @@ impl Engine {
                 self.pending_seek = None;
                 return true;
             }
+            PlayerCommand::BringBack { id, undo } => return self.bring_back(id, undo),
             PlayerCommand::Next => {
                 if let Some(t) = self.queue.next_track(false) {
                     self.sync_queue_state();
@@ -3510,7 +3533,7 @@ mod blends {
         q.blends.insert((a.uri.clone(), "spotify:track:x".into()), blend(1500));
         assert_eq!(next(&q, &a).as_deref(), Some("x"));
         let mut q = queue();
-        q.context_tracks[1].playable = false;
+        Arc::make_mut(&mut q.context_tracks)[1].playable = false;
         assert_eq!(next(&q, &a), None, "c comes next, and nothing is known about that");
         q.blends.insert((a.uri.clone(), tracks[2].uri.clone()), blend(1500));
         assert_eq!(next(&q, &a).as_deref(), Some("c"));
