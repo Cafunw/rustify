@@ -179,7 +179,9 @@ fn unpack(extra: &mut Extras, prefs: &mut user_data::Preferences, parts: &[Part]
     for part in parts {
         let fields = file.get(part.key()).and_then(Value::as_object).into_iter().flatten();
         // The file may come from anybody, so only what belongs into this part is taken.
-        new.extend(fields.filter(|(k, v)| all.contains_key(*k) && part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())));
+        // Some are only read, and [`themes::convert`] puts them where they belong now.
+        let known = |k: &String| all.contains_key(k) || part.fields().contains(&k.as_str());
+        new.extend(fields.filter(|(k, v)| known(k) && part.has(k, v)).map(|(k, v)| (k.clone(), v.clone())));
     }
     // Through text, as the settings are read at the start. Reading them straight from the fields would put a second
     // copy of all that code into the program, a megabyte for something that is done once in a year.
@@ -206,6 +208,9 @@ fn unpack(extra: &mut Extras, prefs: &mut user_data::Preferences, parts: &[Part]
         prefs.autoplay = on("autoplay", prefs.autoplay);
         prefs.audio_cache_limit_mb = player["audio_cache_limit_mb"].as_u64().unwrap_or(prefs.audio_cache_limit_mb).clamp(64, 16384);
     }
+    // A file of an older version has some of it where that version kept it, as its settings do.
+    columns::convert(extra);
+    themes::convert(extra);
     tidy(extra)
 }
 /// Numbers in a file that somebody wrote by hand are not always in their places.
@@ -549,8 +554,8 @@ impl Desk {
                 }
                 Look => {
                     icons::set(e.icon);
-                    css::set_colors(e.colors);
-                    css::set_backdrop(e.theme_background, false)
+                    css::set_colors(e.palette().copied().unwrap_or_default());
+                    css::set_backdrop(e.theme_choice("background") == "From the theme", false)
                 }
                 Equalizer => e.tune(self.player.equalizer()),
                 Mixes => {
@@ -693,12 +698,14 @@ mod tests {
     }
     #[test]
     fn colors_of_older_files_go_to_their_theme() {
-        let text = r#"{"rustify": 1, "look": {"skin": "Apple", "theme": "nord", "colors": {"accent": 3516772}}}"#;
+        let text = r#"{"rustify": 1, "look": {"skin": "Apple", "theme": "nord", "colors": {"accent": 3516772}, "theme_background": true}}"#;
         let found = Found::parse(text.as_bytes()).ok().unwrap();
         let (mut e, mut p) = (Extras::default(), user_data::Preferences::default());
         unpack(&mut e, &mut p, &Part::ALL, &found.file);
         assert_eq!((e.skin, e.color_theme(), e.theme_colors.len()), (Some(Skin::Apple), Some("nord"), 1));
         assert_eq!(e.palettes.iter().map(|p| (p.0.as_str(), p.1.accent)).collect::<Vec<_>>(), [("spotify", Some(3516772))]);
+        e.skin = Some(Skin::Glass);
+        assert_eq!(e.theme_choice("background"), "From the theme", "without a start in between");
     }
     #[test]
     fn files_of_this_computer_keep_their_settings() {

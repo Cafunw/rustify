@@ -6530,7 +6530,7 @@ async fn dragged_songs_look_like(base: &str, light: bool) {
         w.desk().extra.appearance = if light { Appearance::Light } else { Appearance::Dark };
         w.go(list("m_kitchen")).await;
         w.wait().await;
-        assert_eq!(w.desk().extra.theme.as_deref(), own, "{base}");
+        assert_eq!(w.desk().extra.color_theme(), own, "{base}");
         let accent = accent_color().to_hex();
         assert!(light || !accents.contains(&accent), "{base} {own:?} looks like another theme");
         accents.push(accent);

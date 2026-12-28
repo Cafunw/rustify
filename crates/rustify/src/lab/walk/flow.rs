@@ -38,7 +38,7 @@ async fn headphones_leave_and_come_back() {
         pretend::unplug("Headphones");
         until(&mut w, "the music stops", |d| d.audio.gone.is_some()).await;
         let at = over_the_bar(&w);
-        assert!(w.strip(&shot("comes"), at, 48, 2) > 5, "{tag}: the card just stands there");
+        assert!(w.strip(&shot("comes"), at, 36, 1) > 5, "{tag}: the card just stands there");
         w.wait().await;
         let gone = w.desk().audio.gone.clone().unwrap();
         assert_eq!(gone.name, "Headphones");
