@@ -162,7 +162,7 @@ impl Desk {
         let t = ui.ctx.animate_bool(id, any, Tuning::SNAP).clamp(0., 1.);
         (ui.enabled, ui.opacity) = (before.0 && any, before.1 * (0.7 + 0.3 * t));
         let b = library::setting_row(ui, own, 52.);
-        if library::switch(ui, b, own, self.extra.skip_own) {
+        if library::toggle_in(ui, b, own, self.extra.skip_own) {
             self.extra.skip_own ^= true;
             self.save()
         }

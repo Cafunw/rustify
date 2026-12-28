@@ -54,9 +54,11 @@ struct Now {
     seen: u64,
     jumps: Option<Instant>,
     climbs: bool,
-    /// The speed and the key of the song before that, and what became of them here.
-    before: (f32, Option<i8>),
-    speed: f32,
+    /// The song's own speed and key before that, and what became of them here.
+    before: (Option<f32>, Option<i8>),
+    /// How fast it went before, by itself or with all songs.
+    top: f32,
+    speed: Option<f32>,
     key: Option<i8>,
 }
 impl Lines {
@@ -306,7 +308,7 @@ impl Desk {
             _ => {
                 self.leave_lines();
                 let key = self.extra.transpose.songs.get(uri).copied();
-                let speed = self.song_speed();
+                let speed = self.extra.paces.songs.get(uri).copied();
                 self.v.lines.now = Some(Now {
                     uri: uri.into(),
                     rows: [a, b],
@@ -319,6 +321,7 @@ impl Desk {
                     jumps: None,
                     climbs: false,
                     before: (speed, key),
+                    top: self.song_speed(),
                     speed,
                     key,
                 })
@@ -340,9 +343,13 @@ impl Desk {
             None => false,
         }
     }
-    fn loop_speed(&mut self, to: f32) {
-        self.set_song_speed(to);
-        let speed = self.song_speed();
+    fn loop_speed(&mut self, uri: &str, to: Option<f32>) {
+        self.change_paces(|p| match to {
+            Some(to) => p.set(uri, to),
+            None => _ = p.songs.remove(uri),
+        });
+        self.save();
+        let speed = self.extra.paces.songs.get(uri).copied();
         if let Some(n) = &mut self.v.lines.now {
             n.speed = speed
         }
@@ -360,8 +367,8 @@ impl Desk {
     /// The lines are like the others again. What was changed for them goes back, unless somebody else changed it since.
     fn leave_lines(&mut self) {
         let Some(n) = self.v.lines.now.take() else { return };
-        if self.song_speed() == n.speed {
-            self.set_song_speed(n.before.0)
+        if n.speed != n.before.0 && self.extra.paces.songs.get(&n.uri).copied() == n.speed {
+            self.loop_speed(&n.uri, n.before.0)
         }
         if n.key != n.before.1 && self.extra.transpose.songs.get(&n.uri).copied() == n.key {
             self.loop_key(&n.uri, n.before.1)
@@ -409,10 +416,10 @@ impl Desk {
         let least = ((n.span[1] - n.span[0]) / 3).max(250);
         let back = at + least < std::mem::replace(&mut n.seen, at);
         if back && n.jumps.is_none_or(|until| Instant::now() > until) {
-            let (climbs, speed, top) = (n.climbs, n.speed, n.before.0);
+            let (climbs, top, uri) = (n.climbs, n.top, n.uri.clone());
             self.v.lines.pass = Some(Instant::now());
-            if climbs && speed < top {
-                self.loop_speed(faster(speed, top))
+            if climbs && self.song_speed() < top {
+                self.loop_speed(&uri, Some(faster(self.song_speed(), top)))
             }
         }
     }
@@ -792,7 +799,7 @@ impl Desk {
                     0 => {
                         let now = self.song_speed();
                         let names = [tr("Slower"), tr("Faster"), tr("Playback speed")];
-                        let by = steps(ui, "loop-speed", a, None, &speed::label(now), now != 1., names, [now > rustify_player::SLOWEST, now < rustify_player::FASTEST]);
+                        let by = steps(ui, "loop-speed", a, None, &speed::label(now), now != 1., names, [now > speed::SLOWEST, now < speed::FASTEST]);
                         picked = picked.or(by.map(|by| (0, by)))
                     }
                     1 => {
@@ -834,16 +841,16 @@ impl Desk {
         }
         (ui.opacity, ui.enabled) = (opacity, enabled);
         match picked {
-            Some((0, 0)) => self.loop_speed(1.),
-            Some((0, by)) => self.loop_speed(speed::stepped(self.song_speed(), by as i32)),
+            Some((0, 0)) => self.loop_speed(uri, Some(1.)),
+            Some((0, by)) => self.loop_speed(uri, Some(speed::stepped(self.song_speed(), by as i32))),
             Some((1, 0)) => self.loop_key(uri, Some(0)),
             Some((1, by)) => self.loop_key(uri, Some(self.extra.transpose.of(uri) + by)),
             Some((3, _)) => {
                 let Some(n) = &mut self.v.lines.now else { return };
                 n.climbs ^= true;
                 // All the way up is as fast as the song went before.
-                let to = if n.climbs { n.before.0 * SLOW } else { n.before.0 };
-                self.loop_speed(to)
+                let to = if n.climbs { n.top * SLOW } else { n.top };
+                self.loop_speed(uri, Some(to))
             }
             _ => (),
         }

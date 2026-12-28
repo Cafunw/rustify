@@ -90,9 +90,8 @@ own! {
     afloat: [Rect; 2],
     more: Rect,
     more_has_volume: bool,
-    key_from: Option<rust_glass::widgets::popup::PopupFrom>,
-    key_from_more: bool,
-    key_at: Option<f32>,
+    key_menu: transpose::SongMenu,
+    tempo_menu: transpose::SongMenu,
     signal: signal::Shown,
     away: distance::Away,
     speed_from: speed::Opener,
@@ -223,6 +222,7 @@ impl Desk {
         if css::apple() { self.aside_apple(ctx) } else { self.aside_plain(ctx, glow) }
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.tempo_menu(ctx);
         self.speed_menu(ctx);
         self.part_menu(ctx);
         self.signal_path(ctx);

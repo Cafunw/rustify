@@ -218,8 +218,8 @@ mod tests {
     }
     fn loudness(samples: &[f32]) -> f32 {
         let mut m = Meter::new(RATE as u32, 1);
-        m.add(samples);
-        m.finish().unwrap().lufs
+        m.push(samples);
+        m.read().unwrap().0
     }
 
     #[test]

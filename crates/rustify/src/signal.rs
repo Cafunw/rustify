@@ -74,7 +74,7 @@ impl Part {
     /// Where its setting is found, by the name of it.
     fn setting(self) -> Option<&'static str> {
         match self {
-            Self::Level => Some("Same loudness for all songs"),
+            Self::Level => Some("Normalize volume"),
             Self::Equalizer | Self::Effect | Self::Crossfeed | Self::Balance | Self::Headphones => Some("Equalizer"),
             _ => None,
         }
@@ -251,24 +251,12 @@ fn blend(ui: &mut Ui, id: Id, to: Color) -> Color {
 }
 
 impl Desk {
-    pub fn level_setting(&mut self, ui: &mut Ui) {
-        if self.setting_switch(ui, tr("Same loudness for all songs"), self.extra.even_out) {
-            self.extra.even_out ^= true;
-            self.player.even_out(self.extra.even_out);
-            self.save()
-        }
-        if self.v.settings_query.trim().is_empty() {
-            let s = tr("Loud songs are turned down and quiet ones up, without clipping. An album played in its order keeps its own differences.");
-            ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
-        }
-    }
-
     pub fn signal_id() -> Id {
         Id::new("signal-path")
     }
     /// Those that open from the bar. While one is, a press beside it only closes it.
-    pub fn small_popups() -> [Id; 8] {
-        [Self::sort_id(), Self::more_id(), Self::key_menu_id(), Self::signal_id(), Self::away_popup(), Self::reasons_id(), Self::speed_id(), Self::part_id()]
+    pub fn small_popups() -> [Id; 9] {
+        [Self::sort_id(), Self::more_id(), Self::key_menu_id(), Self::tempo_menu_id(), Self::signal_id(), Self::away_popup(), Self::reasons_id(), Self::speed_id(), Self::part_id()]
     }
     fn signal(&self) -> Vec<Step> {
         // What plays elsewhere takes another way, and nobody tells which.

@@ -299,7 +299,7 @@ async fn songs_are_recommended_below_a_playlist() {
         w.wait().await;
         assert!(w.node("Refresh").is_none() && w.desk().extra.no_suggestions, "{tag}");
         w.save(&shot("hidden"));
-        w.go(Route::Settings).await;
+        w.adjust().await;
         w.scroll_to("Recommended songs below my playlists", 300.).await;
         w.save(&shot("setting"));
         w.click("Recommended songs below my playlists");

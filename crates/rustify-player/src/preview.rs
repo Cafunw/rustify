@@ -43,7 +43,7 @@ impl Engine {
 
     fn open_clip(&self, uri: &str, data: &Arc<Vec<u8>>, muted: bool) -> Result<AudioOutput, String> {
         let volume = if muted { 0. } else { self.own_volume() };
-        let decoder = self.as_it_plays(uri, StreamDecoder::bytes(data.clone(), "mp3")?);
+        let decoder = self.as_it_plays(uri, StreamDecoder::bytes(data.clone(), "mp3")?).levelled(self.clip_gain());
         AudioOutput::play_decoder(decoder, 0, self.own_output(), self.eq.clone(), volume, "Rustify Preview")
     }
 
@@ -294,7 +294,7 @@ impl Engine {
 impl Preview {
     fn tick(&mut self, engine: &Engine) -> Result<Option<f32>, String> {
         let b = self.blend;
-        if self.requested.elapsed() > Duration::from_millis(25_000 + b.length_ms) {
+        if self.requested.elapsed() > Duration::from_millis(25_000 + 2 * b.length_ms) {
             return Err("Transition preview timed out".into());
         }
         if self.output.is_none() {
@@ -315,7 +315,7 @@ impl Preview {
                     .ok_or("Transition preview unavailable")?;
                 StreamDecoder::cached(file)
             };
-            let decoder = |uri: &str| open(uri).map(|d| engine.as_it_plays(uri, d));
+            let decoder = |uri: &str| open(uri).map(|d| engine.as_it_plays(uri, d).paced(engine.paces.of(uri), engine.paces.way()));
             let [(a, first), (c, second)] = &self.songs;
             let output = AudioOutput::cue_decoder(decoder(a)?, *first, engine.own_output(), engine.eq.clone(), engine.own_volume())?;
             output.seek_ms(
@@ -348,8 +348,7 @@ impl Preview {
             return Ok(Some(0.));
         }
         let position = out.position_ms();
-        let elapsed = position.saturating_sub(b.enter_ms) as f32 / b.speed.max(0.01);
-        Ok((elapsed < b.length_ms as f32 + 1500.)
-            .then(|| (elapsed / b.length_ms.max(1) as f32).min(1.)))
+        let (elapsed, all) = (position.saturating_sub(b.enter_ms) as f32, b.entered_ms([0, 1].map(|n| engine.paces.of(&self.songs[n].0))).max(1.));
+        Ok((elapsed < all + 1500.).then(|| (elapsed / all).min(1.)))
     }
 }

@@ -395,7 +395,8 @@ mod tests {
             let audio = silence();
             let player = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels, Some(id), engine.eq.clone(), engine.state.volume, "volumes").unwrap();
             engine.meet_output(&player);
-            assert_eq!(player.volume(), engine.state.volume);
+            let heard = if engine.state.volume > 0. { 10f32.powf(2.5 * (engine.state.volume - 1.)) } else { 0. };
+            assert!((player.volume() - heard).abs() < 1e-6);
             engine.player = Some(player);
             engine.state.volume
         };

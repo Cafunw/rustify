@@ -210,7 +210,7 @@ impl Desk {
             let a = row(ui, 50.);
             text(ui, sub(a, 12., 5., a.width() - 80., 20.), tr("AutoPlay"), 14.5, Weight::Semibold, WHITE);
             text_snug(ui, sub(a, 12., 25., a.width() - 80., 18.), tr("Goes on with similar songs."), 12.5, Weight::Regular, MUTED);
-            if library::switch(ui, sub(a, a.width() - 60., 6., 52., 38.), tr("AutoPlay"), self.audio.autoplay) {
+            if library::toggle_in(ui, sub(a, a.width() - 60., 6., 52., 38.), tr("AutoPlay"), self.audio.autoplay) {
                 self.player.set_autoplay(!self.audio.autoplay)
             }
             let a = row(ui, 34.);

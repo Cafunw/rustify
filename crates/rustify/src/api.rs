@@ -7,7 +7,7 @@
 use super::*;
 use crate::orders::{Answer, Kind, Line, Order, ORDERS};
 use serde_json::{json, Value};
-use crate::library::{setting_row, settings_hit_any, settings_mark, switch};
+use crate::library::{setting_row, settings_hit_any, settings_mark, toggle_in};
 use std::{net::Ipv4Addr, path::Path, sync::Mutex};
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -566,7 +566,7 @@ impl Desk {
             settings_mark()
         }
         let a = setting_row(ui, tr(SWITCH), 52.);
-        if switch(ui, a, tr(SWITCH), self.extra.control) {
+        if toggle_in(ui, a, tr(SWITCH), self.extra.control) {
             self.extra.control ^= true;
             self.save()
         }

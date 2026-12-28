@@ -5,7 +5,7 @@
 //! names and addresses of devices, folders and files of this computer, and what was searched for. A number or
 //! a switch that nobody listed goes along with the settings, as it cannot hold a secret.
 use super::*;
-use crate::library::{settings_hit_any, switch};
+use crate::library::{settings_hit_any, toggle_in};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -65,16 +65,16 @@ impl Part {
             Settings => &[
                 "discord", "discord_source", "canvas", "reduce", "eco", "fps_limit", "no_tune", "close_behavior", "song_notes", "audio_quality",
                 "download_quality", "artwork", "language", "no_connect", "skip_dj_speech", "pace", "lyric_size", "offset", "lyric_mode",
-                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "even_out", "loud_for", "skip_quiet",
+                "no_furigana", "lyric_latin", "plain_shuffle", "guests", "tuned_out", "spare_days", "skip_kinds", "skip_own", "no_places", "no_normalize", "volume_level", "loud_for", "skip_quiet",
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
                 "columns", "artists_width", "spotify_panel", "side_width", "zoom", "plain", "custom_css", "shapes", "theme",
-                "theme_background", "colors", "glass", "record_grid", "beat", "visual",
+                "theme_background", "colors", "glass", "record_grid", "beat", "visual", "theme_settings", "glasses",
             ],
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_headphones", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
-            Mixes => &["mixes", "transpose", "mix_effects", "marks"],
+            Mixes => &["mixes", "transpose", "paces", "mix_effects", "marks"],
             Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "ai_allowed", "places", "filters", "smart", "goals", "row_notes", "prompts"],
             Stats | Stars => &[],
         }
@@ -87,10 +87,10 @@ impl Part {
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
 /// others in or sends something to them.
-const STAYS: [&str; 29] = [
+const STAYS: [&str; 28] = [
     "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
     "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "eq_sink", "eq_ears", "playlist_covers", "download_dir", "custom", "pre_saved",
-    "listenbrainz", "lastfm", "cast_used", "smart_on", "translate",
+    "listenbrainz", "lastfm", "cast_used", "translate",
 ];
 /// The same for the settings of the player, all of which are among the settings.
 const PLAYER: [&str; 3] = ["auto_advance", "autoplay", "audio_cache_limit_mb"];
@@ -231,7 +231,7 @@ impl Extras {
         player.send(PlayerCommand::SkipDjSpeech(self.skip_dj_speech));
         player.send(PlayerCommand::SetPace(self.pace.unwrap_or(1.)));
         player.send(PlayerCommand::SkipQuiet(self.skip_quiet));
-        player.even_out(self.even_out)
+        player.normalize(self.normalized())
     }
 }
 
@@ -278,7 +278,7 @@ impl Found {
             let label = part.label();
             let l = clamp(ui, label, 14.5, Weight::Medium, a.width() - 64., 2);
             ui.painter().text(vec2(a.left(), (a.center().y - l.size.y * 0.5).round()), &l, WHITE);
-            *on ^= switch(ui, sub(a, a.width() - 52., 4., 52., PART), label, *on)
+            *on ^= toggle_in(ui, sub(a, a.width() - 52., 4., 52., PART), label, *on)
         }
         ui.spacing = spacing
     }
@@ -540,6 +540,7 @@ impl Desk {
                 Equalizer => e.tune(self.player.equalizer()),
                 Mixes => {
                     self.player.set_transpose(e.transpose.clone());
+                    self.player.set_paces(e.paces.clone());
                     self.player.send(PlayerCommand::SetMarks(e.marks.clone()))
                 }
                 Library => {

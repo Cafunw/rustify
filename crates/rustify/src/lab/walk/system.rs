@@ -488,14 +488,22 @@ async fn settings_stand_under_their_headings() {
         w.app.0.set_skin(&mut w.host.ctx, skin);
         w.go(Route::Settings).await;
         w.save(&format!("settings-{tag}-all"));
-        let all: Vec<(String, f32)> = w.host.ctx.access_nodes().iter().map(|n| (n.label.clone(), n.rect.top())).collect();
+        let named = |w: &Walk| -> Vec<(String, f32)> { w.host.ctx.access_nodes().iter().map(|n| (n.label.clone(), n.rect.top())).collect() };
+        let all = named(&w);
         let at = |label: &str| all.iter().find(|n| n.0 == label).unwrap_or_else(|| panic!("{tag}: no {label}")).1;
-        let (loads, looks) = (at("Change…"), at("Themes"));
+        let loads = at("Change…");
         for label in ["Shuffle", "Auto-advance", "Remember my place in lists", "Media keys", "Spotify Connect (beta)"] {
             assert!(at(label) < loads, "{tag}: {label} is no download")
         }
         for label in ["Waveform as the progress bar", "Your memories on Home", "Recommended songs below my playlists", "Canvas in Now Playing"] {
-            assert!(at(label) > looks, "{tag}: {label} is how it looks")
+            assert!(!all.iter().any(|n| n.0 == label), "{tag}: {label} is how it looks")
+        }
+        // Those have a page of their own beside the themes.
+        w.adjust().await;
+        w.save(&format!("settings-{tag}-looks"));
+        let looks = named(&w);
+        for label in ["Waveform as the progress bar", "Your memories on Home", "Recommended songs below my playlists", "Canvas in Now Playing", "Traces on the progress bar", "Lively", "Reduce motion"] {
+            assert_eq!(looks.iter().filter(|n| n.0 == label).count(), 1, "{tag}: {label}")
         }
     }
     css::set_skin(Skin::Glass);

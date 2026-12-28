@@ -307,7 +307,9 @@ impl Desk {
         if on {
             // Mixed playlists play in their own order, as Spotify does when Mix is turned on.
             self.player.set_shuffle(false);
-            self.extra.playlist_sort.insert(list.into(), PlaylistSortSetting::new(PlaylistSort::Custom));
+            if !list.starts_with("spotify:album:") {
+                self.extra.playlist_sort.insert(list.into(), PlaylistSortSetting::new(PlaylistSort::Custom));
+            }
         } else if self.local.context_uri == list {
             if let (Some((from, _)), Some(to)) = (&self.local.mixing_from, &self.local.now_playing) {
                 self.player.send(PlayerCommand::EditMix {
@@ -467,17 +469,41 @@ impl Desk {
 
     /// Mix behind the buttons at the top of the Spotify version, and whether there was room for it.
     /// The order of the list takes what is left of that line, so this comes first.
-    pub fn mix_beside(&mut self, ui: &mut Ui, l: &PlaylistPage) -> bool {
+    pub fn mix_beside(&mut self, ui: &mut Ui, uri: &str) -> bool {
         let a = self.v.head_actions;
         let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
         if !css::spotify() || a.width() < w {
             return false;
         }
-        if mix_button(ui, sub(a, 0., (a.height() - 32.) * 0.5, w, 32.), self.mixes(&l.uri)) {
-            self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
+        if mix_button(ui, sub(a, 0., (a.height() - 32.) * 0.5, w, 32.), self.mixes(uri)) {
+            self.request_mix_action(MixAction::Toggle(uri.into()), ui.ctx)
         }
         self.v.head_actions.min.x += w + 12.;
         true
+    }
+    /// Albums have no playlist sort row to hold Mix when the header is narrow.
+    pub fn mix_album(&mut self, ui: &mut Ui, uri: &str) {
+        if self.mix_beside(ui, uri) {
+            return;
+        }
+        let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
+        let free = self.v.head_actions;
+        let a = if !css::spotify() && free.width() >= w {
+            free
+        } else {
+            let a = row(ui, 36.);
+            ui.space(8.);
+            a
+        };
+        let on = self.mixes(uri);
+        let clicked = if css::spotify() {
+            mix_button(ui, sub(a, 0., 0., w, 32.), on)
+        } else {
+            pill(ui, "mix", sub(a, a.width() - w, (a.height() - 36.) * 0.5, w, 36.), tr("Mix"), Some(Icon::Crossfade), on)
+        };
+        if clicked {
+            self.request_mix_action(MixAction::Toggle(uri.into()), ui.ctx)
+        }
     }
     /// Turns Mix on and off, next to what else changes the whole list. In the Spotify version it may be
     /// `above` already, see [`Self::mix_beside`].
@@ -492,8 +518,8 @@ impl Desk {
             let w = if word { whole } else { 36. };
             let b = sub(a, a.width() - w, 1., w, 36.);
             let pressed = match word {
-                true => pill(ui, "mix", b, tr("Mix"), Some(Icon::Sliders), on),
-                false => apple::round(ui, "mix", b.center(), 36., Icon::Sliders, tr("Mix"), on),
+                true => pill(ui, "mix", b, tr("Mix"), Some(Icon::Crossfade), on),
+                false => apple::round(ui, "mix", b.center(), 36., Icon::Crossfade, tr("Mix"), on),
             };
             if pressed {
                 self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
@@ -506,7 +532,7 @@ impl Desk {
         }
         let a = row(ui, 32.);
         let mut x = 0.;
-        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Sliders, tr("Mix"), !above), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
+        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Crossfade, tr("Mix"), !above), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
             if !shown {
                 continue;
             }

@@ -172,7 +172,9 @@ impl Desk {
     }
 }
 fn ask_again(ctx: &mut Context) {
-    let ms = if ctx.quality == Quality::Low { 125 } else { 66 };
+    // Each step has the system put the whole window on the screen again. While another window is in use they make do
+    // with the frames that the time of the song needs anyway.
+    let ms = if ctx.quality == Quality::Low || !ctx.input.focused { 125 } else { 66 };
     ctx.request_repaint_after(Duration::from_millis(ms))
 }
 

@@ -3,7 +3,7 @@ use super::*;
 use changes::Change;
 use library::{readable, Rows};
 use menus::Menu;
-use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to};
+use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to, set_scroll_offset};
 use std::hash::Hash;
 
 /// Lines of a table get no longer than this on a very wide window.
@@ -313,7 +313,8 @@ impl Desk {
     /// Below a page of which some is missing: says so, and asks for it again.
     fn cut_line(&mut self, ui: &mut Ui, route: &Route) {
         ui.space(24.);
-        let a = row(ui, 56.);
+        let r = row(ui, 56.);
+        let a = visible_row(ui, r);
         if self.loading.contains_key(route) {
             return sized_spinner(ui, a.center(), 0.8, 9.);
         }
@@ -440,6 +441,9 @@ impl Desk {
                 }
                 self.v.search_list = None;
             }
+            if *route == Route::Themes && std::mem::take(&mut self.themes.from_top) {
+                set_scroll_offset(ui, "page", Vec2::ZERO)
+            }
             self.keep_grids(ui, "page", route);
             self.follow_find(ui, area.top() + insets.0);
             self.follow_jump(ui, (area.top() + insets.0, area.bottom() - insets.1));
@@ -495,7 +499,7 @@ impl Desk {
     pub fn pending(&mut self, ui: &mut Ui, route: &Route) {
         if let Some(why) = self.errors.get(route).copied() {
             lower(ui);
-            if state(ui, Icon::Wifi, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Repeat))) {
+            if state(ui, Icon::WifiOff, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Refresh))) {
                 self.reload(route.clone())
             }
         } else {
@@ -610,7 +614,7 @@ impl Desk {
                 if own {
                     self.prompt_line(ui, l)
                 }
-                let above = self.mix_beside(ui, l);
+                let above = self.mix_beside(ui, &l.uri);
                 let picked = if css::apple() {
                     // The button next to the search field has the orders there.
                     self.playlist_sort_for(&l.uri, liked_list)
@@ -650,6 +654,9 @@ impl Desk {
                 }
             }
             _ => {
+                if matches!(p, Page::Album(a) if a.tracks.len() > 1) && !css::apple() {
+                    self.mix_album(ui, h.rows.uri);
+                }
                 let art = h.rows.art && ui.available_width() >= TIGHT;
                 let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref());
                 self.rows(ui, Rows { art, order: found.as_deref().or(order.as_deref()), ..h.rows });
@@ -857,7 +864,9 @@ impl Desk {
             x += ui.ctx.measure(", ", 14., Weight::Regular).x;
         }
         text(ui, sub(b, x, y, w - x, 20.), &h.facts.join(", "), 14., Weight::Regular, MUTED);
-        self.actions(ui, sub(b, 0., z - 44., w, 44.), h, order);
+        let a = sub(b, 0., z - 44., w, 44.);
+        let end = self.actions(ui, a, h, order);
+        self.v.head_actions = Rect { min: a.min + vec2(end + 8., 0.), max: a.max };
     }
     /// The head of a page without songs: a cover and a name, in one of two `sizes`. Returns what is
     /// next to the cover, its height, and where the lines under the name begin.
@@ -918,10 +927,8 @@ impl Desk {
             x = z + if flat { 20. } else { 14. };
             // Episodes have an order, and one song has nothing to shuffle.
             if ts.len() > 1 && !uri.starts_with("spotify:show:") {
-                let b = mid(x - 4., side, side);
-                let pressed = icon(ui, "random", b, Icon::Shuffle, if on { self.shuffle_name() } else { tr("Shuffle") }, on && self.audio.shuffle);
-                self.shuffle_star(ui, "random", on, b.center(), side.min(40.) * 0.63);
-                if pressed {
+                let (i, label) = self.shuffle_look(on);
+                if icon(ui, "random", mid(x - 4., side, side), i, label, on && self.audio.shuffle) {
                     if on {
                         self.toggle_shuffle_active()
                     } else if flat && self.mixes(uri) {
@@ -2022,7 +2029,7 @@ impl Desk {
                 ("search-retry", group),
                 b,
                 tr("Try again"),
-                Some(Icon::Repeat),
+                Some(Icon::Refresh),
                 false,
             ) {
                 self.v.search_errors.remove(&key);

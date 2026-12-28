@@ -140,7 +140,6 @@ impl Desk {
                 ui.styled_text(what, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
             }
         }
-        self.smart_shuffle_setting(ui);
         let times = [tr("Off"), tr("1 day"), tr("1 week"), tr("1 month")];
         if let Some(b) = self.setting_of(ui, tr("Avoid recently heard songs"), &times) {
             let mut at = DAYS.iter().position(|d| *d == self.extra.spare_days).unwrap_or(0);

@@ -404,7 +404,7 @@ async fn the_bar_is_the_wave_of_the_song() {
         w.save(&shot("0-line"));
 
         // It is a choice in the settings, which shows at once.
-        w.go(Route::Settings).await;
+        w.adjust().await;
         w.scroll_to("Waveform as the progress bar", 300.).await;
         w.click("Waveform as the progress bar");
         assert!(w.desk().extra.wave_bar);

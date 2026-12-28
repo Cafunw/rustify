@@ -375,6 +375,8 @@ pub struct Snapshot {
     pub lyrics: LyricsPanel,
     pub lyric_mode: LyricMode,
     pub lyric_offset: i64,
+    /// The least time between two frames while they light up.
+    pub light_gap: Duration,
     pub shortcuts: shortcuts::Shortcuts,
     /// While the next song waits for its bar.
     pub ring: Option<on_beat::Ring>,
@@ -694,9 +696,9 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
             if snapshot.lyrics.can_load&&!snapshot.lyrics.loading {
                 let row=row(ui,34.);
                 let (key,label,icon)=if snapshot.lyrics.local{
-                    ("mini-load-local-lyrics",tr("Retry"),Icon::Repeat)
+                    ("mini-load-local-lyrics",tr("Retry"),Icon::Refresh)
                 }else{
-                    ("mini-retry-lyrics",tr("Retry"),Icon::Repeat)
+                    ("mini-retry-lyrics",tr("Retry"),Icon::Refresh)
                 };
                 return pill(ui,key,row,label,Some(icon),false);
             }
@@ -812,7 +814,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
         });
         if synced&&snapshot.playing{
             if let Some(ms)=wake{
-                ui.ctx.request_repaint_after(Duration::from_millis(ms.clamp(8,250)));
+                verse::next_light(ui.ctx,ms.min(250),snapshot.light_gap);
             }
         }
         if synced&&ui.ctx.time>=resume&&(last!=Some(n)||resume>0.){
@@ -912,7 +914,7 @@ pub fn draw(
             action=Some(MiniAction::Restore);
         }
         if ui.add_enabled(snapshot.has_track||snapshot.lyrics.open,|ui|
-            icon(ui,"mini-lyrics-toggle",l.lyrics,Icon::Mic,tr("Lyrics"),snapshot.lyrics.open)){
+            icon(ui,"mini-lyrics-toggle",l.lyrics,Icon::Lyrics,tr("Lyrics"),snapshot.lyrics.open)){
             action=Some(MiniAction::Lyrics);
         }
         if ui.add_enabled(snapshot.can_previous,|ui|
@@ -1093,7 +1095,7 @@ impl Desk {
             can_toggle:caps.toggle,can_previous:caps.previous,can_next:caps.next,
             can_seek:caps.seek,can_volume:caps.volume,position_ms:self.audio.position_ms,
             duration_ms:self.audio.duration_ms,volume,ab_available:self.ab_available(),ab:self.audio.ab_repeat,
-            lyrics:lyric_panel,lyric_mode:self.extra.lyric_mode,lyric_offset:self.extra.offset as i64,
+            lyrics:lyric_panel,lyric_mode:self.extra.lyric_mode,lyric_offset:self.extra.offset as i64,light_gap:self.light_gap(),
             shortcuts:self.extra.shortcuts.clone(),ring:self.next_ring(ctx),
         };
         draw(ctx,glow,wall,tint,&snap,|ui,a| {
@@ -1374,7 +1376,7 @@ mod tests {
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:42000,duration_ms:225000,volume:0.65,
                 ab_available:true,ab:AbRepeat::Off,lyrics:LyricsPanel::default(),
-                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),ring:None,
+                lyric_mode:LyricMode::Fill,lyric_offset:0,light_gap:Duration::ZERO,shortcuts:Default::default(),ring:None,
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..8 {host.step(&mut app,0.05,&[])}
@@ -1534,7 +1536,7 @@ mod tests {
                 can_seek:true,can_volume:true,position_ms:1000,duration_ms:24000,volume:0.68,
                 ab_available:false,ab:rustify_player::AbRepeat::Off,
                 lyrics:LyricsPanel{page:Some(page),local:true,..Default::default()},
-                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),ring:None,
+                lyric_mode:LyricMode::Fill,lyric_offset:0,light_gap:Duration::ZERO,shortcuts:Default::default(),ring:None,
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..5{host.step(&mut app,0.05,&[]);}

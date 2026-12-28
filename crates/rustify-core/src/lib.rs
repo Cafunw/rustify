@@ -49,5 +49,6 @@ pub use login::{await_device_login, load_stored_session, refresh_stored_session,
 pub use cache::AudioCache;
 pub use client::ApiClient;
 pub use error::SpotifyError;
+pub use loudness::{Loudness, SongLoudness, VolumeLevel};
 pub use pathfinder::Pathfinder;
 pub use spclient::{AutoplayContext, SpClient};

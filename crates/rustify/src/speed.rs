@@ -1,13 +1,14 @@
-//! Music that goes slower or faster: slowed, sped up, or anything between. It holds for every song until the listener
-//! changes it back, and a mark beside the time says so meanwhile.
+//! Music that goes slower or faster: slowed, sped up, or anything between. It holds for every song or only for the one
+//! that plays, until the listener changes it back, and a mark beside the time says so meanwhile. The menu of the tempo,
+//! see [`crate::song_tempo`], changes the same by the BPM.
 use super::*;
 use rust_glass::geometry::lerp;
 use rust_glass::widgets::popup::{popup, popup_shown, PopupFrom};
-use rustify_player::{Speed, FASTEST, SLOWEST};
+use rustify_player::SONG_PACE;
 
+pub const SLOWEST: f32 = *SONG_PACE.start();
+pub const FASTEST: f32 = *SONG_PACE.end();
 const WIDTH: f32 = 300.;
-/// While the slider moves, the decoder starts over no more often than this.
-const PAUSE: Duration = Duration::from_millis(140);
 /// What the words stand for.
 const SLOWED: f32 = 0.8;
 const SPED_UP: f32 = 1.25;
@@ -37,33 +38,6 @@ impl Opener {
     }
 }
 
-pub struct Pace {
-    to: f32,
-    /// What the player was told last, and when.
-    sent: Speed,
-    at: Option<Instant>,
-    /// How far the record in the menu has turned.
-    turned: f32,
-}
-impl Default for Pace {
-    fn default() -> Self {
-        Self { to: 1., sent: Speed::default(), at: None, turned: 0. }
-    }
-}
-impl Pace {
-    /// What the player is to be told now, if there is something new.
-    fn due(&mut self, keep: bool, held: bool, now: Instant) -> Option<Speed> {
-        let to = Speed::new(self.to, keep);
-        let early = held && self.at.is_some_and(|at| now.duration_since(at) < PAUSE);
-        // At their own speed songs keep their key either way.
-        let same = to.speed == self.sent.speed && (to.keep == self.sent.keep || to.speed == 1.);
-        if same || early {
-            return None;
-        }
-        (self.sent, self.at) = (to, Some(now));
-        Some(to)
-    }
-}
 /// In steps of a hundredth, and with a small stop at the speed of the song.
 fn near(speed: f32) -> f32 {
     let speed = (speed.clamp(SLOWEST, FASTEST) * 100.).round() / 100.;
@@ -100,29 +74,31 @@ impl Desk {
     pub fn has_speed(&self) -> bool {
         !self.plays_elsewhere() && self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none() && !rustify_player::is_speech(t))
     }
-    /// How fast songs go, if that is not as they were recorded.
+    /// How fast the song goes, if that is not as it was recorded.
     pub fn other_speed(&self) -> Option<f32> {
-        Some(self.v.pace.to).filter(|to| *to != 1. && self.has_speed())
+        Some(self.song_speed()).filter(|to| *to != 1.)
     }
     pub fn song_speed(&self) -> f32 {
-        self.v.pace.to
+        self.audio.now_playing.as_ref().filter(|_| self.has_speed()).map_or(1., |t| self.extra.paces.of(&t.uri))
     }
+    /// Changes the speed of all songs, or only that of the one that plays where it has its own.
     pub fn set_song_speed(&mut self, to: f32) {
-        self.v.pace.to = near(to);
-        self.send_speed(false);
-    }
-    /// Whether there is still something to tell.
-    fn send_speed(&mut self, held: bool) -> bool {
-        if let Some(speed) = self.v.pace.due(!self.extra.speed_moves_key, held, Instant::now()) {
-            self.player.send(PlayerCommand::SetSpeed(speed))
+        let Some(uri) = self.audio.now_playing.as_ref().filter(|_| self.has_speed()).map(|t| t.uri.clone()) else { return };
+        let (to, alone) = (near(to), self.speed_alone(&uri));
+        self.change_paces(|p| if alone { p.set(&uri, to) } else { p.all = to });
+        if alone {
+            self.v.speed_alone = Some(uri)
         }
-        self.v.pace.to != self.v.pace.sent.speed
+    }
+    /// Whether another speed is only for this song. It has none of its own while it is as fast as all of them.
+    fn speed_alone(&self, uri: &str) -> bool {
+        self.extra.paces.songs.contains_key(uri) || self.v.speed_alone.as_deref() == Some(uri)
     }
     /// One step slower or faster, for whatever plays.
     pub fn step_speed(&mut self, by: i32) {
         if self.has_speed() {
-            self.v.pace.to = stepped(self.v.pace.to, by);
-            self.send_speed(false);
+            self.set_song_speed(stepped(self.song_speed(), by));
+            self.save()
         } else if !self.plays_elsewhere() && self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
             let pace = ((self.audio.pace * 10.).round() + by as f32).clamp(5., 30.) / 10.;
             self.extra.pace = (pace != 1.).then_some(pace);
@@ -154,7 +130,7 @@ impl Desk {
         let (opacity, enabled) = (ui.opacity, ui.enabled);
         ui.opacity *= there.min(1.);
         ui.enabled &= there > 0.6;
-        let words = label(self.v.pace.to);
+        let words = label(self.song_speed());
         let w = (ui.ctx.measure("0.88×", 11., Weight::Semibold).x + 13.).min(a.width());
         let b = Rect::from_center_size(a.center(), vec2(w, 19.) * lerp(0.7, 1., there));
         let (r, h) = hit(ui, "speed-mark", b.expand2(vec2(2., 5.)), &format!("{}: {words}", tr("Playback speed")));
@@ -185,22 +161,23 @@ impl Desk {
     pub fn speed_menu(&mut self, ctx: &mut Context) {
         let id = Self::speed_id();
         let Some(from) = self.v.speed_from.from.filter(|_| popup_shown(ctx, id)) else { return };
-        if !self.has_speed() {
+        let Some(uri) = self.audio.now_playing.as_ref().filter(|_| self.has_speed()).map(|t| t.uri.clone()) else {
             ctx.set_popup(id, false);
             return;
-        }
+        };
         popup(ctx, id, from, WIDTH, |ui| {
             let line = |ui: &mut Ui, h: f32| row(ui, h).shrink2(vec2(8., 0.));
-            let now = self.v.pace.to;
+            let now = self.song_speed();
+            let mut to = now;
             let a = line(ui, 58.);
             self.record(ui, Rect::from_center_size(vec2(a.left() + 23., a.center().y), Vec2::splat(46.)));
-            let keep = !self.extra.speed_moves_key;
+            let keep = self.extra.paces.keep;
             let words = sub(a, 58., 0., a.width() - 58., 58.);
             text_snug(ui, sub(words, 0., 9., words.width(), 22.), tr("Playback speed"), 15.5, Weight::Bold, WHITE);
             let about = match () {
                 _ if now == 1. => tr("As recorded").to_owned(),
                 _ if keep => tr("The key stays").to_owned(),
-                _ => tf("{n} semitones", &[("n", &tenths(Speed::new(now, false).shift()))]),
+                _ => tf("{n} semitones", &[("n", &tenths(self.extra.paces.shift(&uri)))]),
             };
             text_snug(ui, sub(words, 0., 31., words.width(), 18.), &about, 12.5, Weight::Regular, MUTED);
 
@@ -210,7 +187,7 @@ impl Desk {
             let widest = names.iter().map(|n| ui.ctx.measure(n.0, 13., Weight::Semibold).x).fold(0., f32::max);
             for (n, (name, speed)) in names.into_iter().enumerate() {
                 if chip(ui, ("speed", n), sub(a, n as f32 * (w + 6.), 4., w, 32.), name, 13. * ((w - 14.) / widest).min(1.), now == speed) {
-                    self.v.pace.to = speed
+                    to = speed
                 }
             }
 
@@ -220,7 +197,7 @@ impl Desk {
                 let enabled = ui.enabled;
                 ui.enabled &= stepped(now, by) != now;
                 if icon(ui, key, sub(a, x, 5., 32., 32.), i, name, false) {
-                    self.v.pace.to = stepped(now, by)
+                    to = stepped(now, by)
                 }
                 ui.enabled = enabled
             }
@@ -229,44 +206,58 @@ impl Desk {
             let inset = Slider::inset(ui.ctx, 0.56);
             let own = lerp(b.left() + inset, b.right() - inset, (1. - SLOWEST) / (FASTEST - SLOWEST));
             ui.painter().fill(Rect::from_center_size(vec2(own, b.center().y + 11.), vec2(2., 5.)), Corner::Capsule, Color::white(0.3));
-            let mut to = now;
+            let mut slid = now;
             let r = ui.in_rect("speed", b, |ui| {
-                ui.add(Slider::new(&mut to, SLOWEST..=FASTEST).fill_from(1.).width(b.width()).scale(0.56).tint(accent_color()).track_color(Color::white(0.18)))
+                ui.add(Slider::new(&mut slid, SONG_PACE).fill_from(1.).width(b.width()).scale(0.56).tint(accent_color()).track_color(Color::white(0.18)))
             });
             ui.ctx.access_label(r.id, tr("Playback speed"));
-            if (to - now).abs() > 1e-4 && self.v.pace.to == now {
-                self.v.pace.to = near(to)
+            if (slid - now).abs() > 1e-4 && to == now {
+                to = near(slid)
             }
-            let on = self.v.pace.to != 1.;
-            right(ui, sub(a, a.width() - end, 0., end, 42.), &label(self.v.pace.to), 13., Weight::Semibold, if on { accent_color() } else { muted_color() });
+            let on = to != 1.;
+            right(ui, sub(a, a.width() - end, 0., end, 42.), &label(to), 13., Weight::Semibold, if on { accent_color() } else { muted_color() });
 
             let a = line(ui, 40.);
             text_snug(ui, sub(a, 0., 0., a.width() - 60., 40.), tr("Keep pitch"), 14., Weight::Medium, WHITE);
-            let mut keeps = keep;
+            let (mut keeps, own) = (keep, self.speed_alone(&uri));
             let t = ui.in_rect("keep-pitch", switch_place(a), |ui| ui.add(Toggle::new(&mut keeps).scale(0.86).tint(accent_color())));
             ui.ctx.access_label(t.id, tr("Keep pitch"));
-            if keeps != keep {
-                self.extra.speed_moves_key = !keeps;
-                self.save()
+            let a = line(ui, 40.);
+            text_snug(ui, sub(a, 0., 0., a.width() - 60., 40.), tr("For all songs"), 14., Weight::Medium, WHITE);
+            let mut all = !own;
+            let t = ui.in_rect("all", switch_place(a), |ui| ui.add(Toggle::new(&mut all).scale(0.86).tint(accent_color())));
+            ui.ctx.access_label(t.id, tr("For all songs"));
+            hint(ui, if own { tr("Holds for this song until you change it back.") } else { tr("Holds for every song until you change it back.") });
+            if to != now {
+                self.set_song_speed(to)
             }
-            let words = if on { tr("Songs are not mixed while they play at another speed.") } else { tr("Holds for every song until you change it back.") };
-            hint(ui, words);
-            if self.send_speed(r.held) {
-                // Also when the pointer rests, the last place is heard.
-                ui.ctx.request_repaint_after(PAUSE)
+            if keeps != keep {
+                self.change_paces(|p| p.keep = keeps)
+            }
+            if all == own {
+                self.change_paces(|p| {
+                    p.songs.remove(&uri);
+                    p.all = if all { to } else { 1. };
+                    p.set(&uri, to)
+                });
+                self.v.speed_alone = (!all).then_some(uri)
+            }
+            // A drag is written down when it ends.
+            if r.released || !r.held && to != now || keeps != keep || all == own {
+                self.save()
             }
         })
     }
     /// A record that turns as fast as the songs go.
     fn record(&mut self, ui: &mut Ui, a: Rect) {
-        let speed = ui.ctx.animate(ui.make_id("turns"), if self.audio.is_playing() { self.v.pace.to } else { 0. }, Tuning::new(0.7, 1.));
+        let speed = ui.ctx.animate(ui.make_id("turns"), if self.audio.is_playing() { self.song_speed() } else { 0. }, Tuning::new(0.7, 1.));
         if !self.extra.reduce && speed > 0.01 {
             // 33 times in a minute.
-            self.v.pace.turned = (self.v.pace.turned + ui.ctx.dt.min(0.1) * speed * 0.55).fract();
+            self.v.turned = (self.v.turned + ui.ctx.dt.min(0.1) * speed * 0.55).fract();
             ui.ctx.request_repaint()
         }
         let (mid, r, flat) = (a.center(), a.width() * 0.5, css::spotify());
-        let angle = self.v.pace.turned * std::f32::consts::TAU;
+        let angle = self.v.turned * std::f32::consts::TAU;
         let accent = accent_color();
         on_color(ui, |ui| {
             let mut p = ui.painter();
@@ -302,21 +293,6 @@ fn tenths(n: f32) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_speed_is_told_once_and_not_too_often() {
-        let (start, ms) = (Instant::now(), Duration::from_millis);
-        let mut p = Pace::default();
-        assert!(p.due(true, false, start).is_none() && p.due(false, false, start).is_none(), "nothing is to be heard of it");
-        let mut told = Vec::new();
-        for n in 1..=60 {
-            p.to = near(1. - n as f32 / 200.);
-            told.extend(p.due(true, true, start + ms(n * 10)))
-        }
-        assert!(told.len() <= 5, "{told:?}");
-        assert_eq!(p.due(true, false, start + ms(601)), Some(Speed { speed: 0.7, keep: true }));
-        assert_eq!(p.due(true, false, start + ms(900)), None);
-        assert_eq!(p.due(false, false, start + ms(900)), Some(Speed { speed: 0.7, keep: false }));
-    }
     #[test]
     fn the_slider_stops_at_the_speed_of_the_song() {
         assert_eq!([0.98, 1.02, 1.03, 0.2, 9., 0.8049].map(near), [1., 1., 1.03, 0.5, 1.5, 0.8]);

@@ -54,7 +54,7 @@ impl Engine {
     /// The song sounds the way it does when it plays: in its key, with as much of its voice, and as loud.
     pub(super) fn as_it_plays(&self, uri: &str, decoder: StreamDecoder) -> StreamDecoder {
         let song = Track { uri: uri.to_owned(), ..Default::default() };
-        decoder.transposed(self.transpose.shift(&song)).without_voice(transpose::voice_off(self.voice, &song)).leveled(self.level(&song).0)
+        decoder.transposed(self.transpose.shift(&song)).without_voice(transpose::voice_off(self.voice, &song)).levelled(self.gain(uri))
     }
     /// Says whether what plays has to wait for something else.
     pub(super) fn note_held(&mut self) {

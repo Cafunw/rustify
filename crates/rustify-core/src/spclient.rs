@@ -1,6 +1,7 @@
 use crate::cache::AudioCache;
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
+use crate::loudness::SongLoudness;
 use crate::playplay::{PlayPlayEngine, PLAYPLAY_TOKEN, PLAYPLAY_VERSION};
 use crate::proto::{
     field_bytes, field_string, field_varint, first_bytes, first_varint, parse_fields,
@@ -169,8 +170,6 @@ pub struct SpClient {
     pub(crate) api: ApiClient,
     /// Overrides the global streaming quality for this client (downloads).
     quality: Option<AudioQuality>,
-    /// Takes what Spotify tells about the loudness of songs.
-    loudness: Option<Arc<crate::loudness::Store>>,
 }
 
 const MEMORY_CACHE_ENTRIES: usize = 3;
@@ -344,13 +343,7 @@ fn shared_playplay() -> &'static Mutex<()> {
 
 impl SpClient {
     pub fn new(api: ApiClient) -> Self {
-        Self { api, quality: None, loudness: None }
-    }
-
-    /// Remembers there how loud the songs are whose files are asked for.
-    pub fn with_loudness(mut self, store: Arc<crate::loudness::Store>) -> Self {
-        self.loudness = Some(store);
-        self
+        Self { api, quality: None }
     }
 
     /// Uses an explicit quality tier instead of the listener's streaming setting.
@@ -894,18 +887,15 @@ impl SpClient {
         parse_alternatives(extension_value(&raw)?)
     }
 
-    /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats).
+    /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats), and how loud the song is.
     pub async fn audio_files_for_track(
         &self,
         track_uri: &str,
-    ) -> Result<Vec<AudioFileEntry>, SpotifyError> {
+    ) -> Result<(Vec<AudioFileEntry>, Option<SongLoudness>), SpotifyError> {
         // Audio files = extension kind 5 (verified against live backend).
         let raw = self.extended_metadata(&[track_uri], 5).await?;
-        let answer = extension_value(&raw)?;
-        let value_fields = parse_fields(answer)?;
-        if let Some(store) = &self.loudness {
-            store.add(track_uri, crate::loudness::told(answer));
-        }
+        let value_fields = parse_fields(extension_value(&raw)?)?;
+        let loudness = SongLoudness::of_files(&value_fields);
 
         let mut out = Vec::new();
         for field in value_fields {
@@ -934,7 +924,7 @@ impl SpClient {
         if out.is_empty() {
             return Err(metadata_error("xmeta: no audio files found"));
         }
-        Ok(out)
+        Ok((out, loudness))
     }
 
     /// `[verified]` POST /playplay/v1/key/{file_id} -> 24-byte raw response.
@@ -1014,7 +1004,7 @@ impl SpClient {
             });
         }
         crate::playplay::preload();
-        let files = self.audio_files_for_track(track_uri).await?;
+        let (files, _) = self.audio_files_for_track(track_uri).await?;
         let candidates = shared_format_access()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1207,10 +1197,9 @@ impl SpClient {
             self.audio_files_for_track(track_uri),
             self.client_token_cached()
         );
-        let files = files?;
-        // The player knows the song by the address that was asked for.
-        if let Some((store, known)) = self.loudness.as_ref().and_then(|s| Some((s, s.get(track_uri)?))) {
-            store.add(cache_uri, known);
+        let (files, loudness) = files?;
+        if let (Some(cache), Some(loudness)) = (cache, loudness) {
+            cache.levels().note(cache_uri, loudness)
         }
         let mut token = token?;
         let candidates = shared_format_access()

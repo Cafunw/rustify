@@ -222,6 +222,9 @@ async fn a_dot_says_why() {
         let mut w = Walk::new(NORMAL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
         let shot = |n: &str| format!("why-{tag}-{n}");
+        // Another volume for the first song would be news as well.
+        w.desk().extra.no_normalize = true;
+        w.desk().player.normalize(None);
         w.go(list("m_gym")).await;
         let Some(Page::List(l)) = w.desk().pages.get(&list("m_gym")).map(AsRef::as_ref) else { panic!("no list") };
         let mut songs = l.tracks.clone();

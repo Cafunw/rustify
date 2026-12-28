@@ -3,7 +3,7 @@
 //! a connection or when the program closes.
 use super::*;
 use crate::i18n::tn;
-use crate::library::{setting_row, settings_hit_any, settings_mark, switch};
+use crate::library::{setting_row, settings_hit_any, settings_mark, toggle_in};
 use rust_glass::context::HostCommand;
 use rust_glass::geometry::smoothstep;
 use rustify_core::scrobble::{self as wire, Accounts, Answer, Listen, Session, Stop, Token};
@@ -597,7 +597,7 @@ impl Desk {
             }
             let on = self.scrobbles()[s as usize];
             let a = setting_row(ui, tr(label), 52.);
-            if switch(ui, a, tr(label), on) {
+            if toggle_in(ui, a, tr(label), on) {
                 match s {
                     ListenBrainz => self.extra.listenbrainz ^= true,
                     LastFm => self.extra.lastfm ^= true,

@@ -286,7 +286,7 @@ impl Desk {
             What::Room(p, _) => (!self.extra.loud_for.contains_key(&p.key)).then(|| tf("Keep the music loud for {name}", &[("name", &p.name)])),
             What::Slept => (!self.local.is_on() && self.local.now_playing.is_some()).then(|| tr("Keep playing").into()),
             What::Refused(_) => Some(tr("Audio output").into()),
-            What::Level(_) => again(self.extra.even_out),
+            What::Level(_) => again(!self.extra.no_normalize),
         }
     }
     fn open_setting(&mut self, name: &str) {
@@ -348,8 +348,9 @@ impl Desk {
                 return true;
             }
             What::Level(_) => {
-                self.extra.even_out ^= true;
-                self.player.even_out(self.extra.even_out)
+                self.extra.no_normalize ^= true;
+                self.player.normalize(self.extra.normalized());
+                self.extra.tune(self.player.equalizer())
             }
             What::Equalizer(_) | What::Headphones(_) => {
                 self.open_setting(tr("Equalizer"));

@@ -10,6 +10,29 @@ fn restore_for_account(saved: &str, current: &str) -> bool {
     saved.is_empty() || current.is_empty() || saved.eq_ignore_ascii_case(current)
 }
 
+/// The song to open again next time, and where in it.
+fn left_at(a: &PlayerState, on: &Track) -> (String, u64) {
+    // A guest is not in its list, so the list would not be found by it.
+    if a.guests.plays && !a.context_song.is_empty() {
+        return (a.context_song.clone(), 0);
+    }
+    let position = if a.position_ms >= a.duration_ms { 0 } else { a.position_ms };
+    (on.uri.clone(), position)
+}
+#[test]
+fn a_guest_leaves_its_list_to_open_again() {
+    let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+    let mut a = PlayerState { position_ms: 5, duration_ms: 9, ..Default::default() };
+    assert_eq!(left_at(&a, &song("a")), ("a".into(), 5));
+    a.context_song = "b".into();
+    assert_eq!(left_at(&a, &song("queued")), ("queued".into(), 5));
+    a.guests.plays = true;
+    assert_eq!(left_at(&a, &song("x")), ("b".into(), 0), "it is not in the list, which could not be found by it");
+    a.guests.plays = false;
+    a.position_ms = 9;
+    assert_eq!(left_at(&a, &song("a")), ("a".into(), 0));
+}
+
 fn same_folder(a: &str, b: &str) -> bool {
     if cfg!(any(windows, target_os = "macos")) { a.eq_ignore_ascii_case(b) } else { a == b }
 }
@@ -261,7 +284,7 @@ impl Desk {
     }
     /// The order of the songs of a record, where the listener picked one.
     pub fn album_order(&self, a: &AlbumPage) -> Option<Vec<usize>> {
-        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| s.key != PlaylistSort::Custom)?;
+        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| !self.mixes(&a.uri) && s.key != PlaylistSort::Custom)?;
         Some(self.song_order(&a.tracks, sort))
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
@@ -301,7 +324,7 @@ impl Desk {
         }
     }
     pub fn new(s: AuthSession) -> Self {
-        let prefs = user_data::load_preferences();
+        let mut prefs = user_data::load_preferences();
         let mut extra: Extras = match user_data::read_settings(&extras_path()) {
             Some(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(extra) => extra,
@@ -345,12 +368,14 @@ impl Desk {
             extra.quality_split = true;
         }
         extra.validate_eq();
+        if let Some(moved) = prefs.move_volume() {
+            extra.last_volume = extra.last_volume.map(moved)
+        }
         css::set_colors(extra.colors);
-        css::set_backdrop(extra.theme_background, false);
+        css::set_backdrop(extra.theme_choice("background") == "From the theme", false);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
-        let glass = extra.glass;
         let account = s.username().unwrap_or_default();
         let (tx, rx) = mpsc::channel();
         let jobs = Jobs {
@@ -389,9 +414,10 @@ impl Desk {
         player.send(PlayerCommand::SetOutput(extra.output_id()));
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
+        player.set_paces(extra.paces.clone());
         player.send(PlayerCommand::SetMarks(extra.marks.clone()));
         player.set_shuffle(prefs.shuffle);
-        if prefs.shuffle && extra.smart_shuffle && extra.smart_on {
+        if prefs.shuffle && prefs.smart_shuffle && !extra.no_smart_shuffle {
             player.send(PlayerCommand::Guests(rustify_player::Guest::Smart(true)))
         }
         player.set_repeat(match prefs.repeat.as_str() {
@@ -452,9 +478,9 @@ impl Desk {
             news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
             v: View::default(),
             #[cfg(not(feature = "lab"))]
-            look: Look::of(skin, &glass),
+            look: Look::of(skin),
             #[cfg(feature = "lab")]
-            look: if skin == Skin::Glass { lab::look() } else { Look::of(skin, &glass) },
+            look: if skin == Skin::Glass { lab::look() } else { Look::of(skin) },
             #[cfg(feature = "lab")]
             lab: Default::default(),
         };
@@ -610,7 +636,7 @@ impl Desk {
             p.autoplay = a.autoplay;
             if a.context_uri != rustify_core::dj::URI {
                 p.shuffle = a.shuffle;
-                self.extra.smart_on = a.smart;
+                p.smart_shuffle = a.smart_shuffle;
                 p.auto_advance = a.auto_advance;
                 p.repeat = format!("{:?}", a.repeat).to_lowercase();
             }
@@ -619,18 +645,13 @@ impl Desk {
             if !self.jobs.user.is_empty() {
                 p.last_account = self.jobs.user.clone();
             }
-            p.last_track_uri = t.uri.clone();
+            (p.last_track_uri, p.last_position_ms) = left_at(&a, t);
             p.last_context_uri = if a.context_uri == rustify_core::dj::URI {
                 t.uri.clone()
             } else {
                 a.context_uri.clone()
             };
             p.last_context_label = a.context_label.clone();
-            p.last_position_ms = if a.position_ms >= a.duration_ms {
-                0
-            } else {
-                a.position_ms
-            };
         }
         self.v.unsaved = user_data::save_preferences(p).is_err();
         if let Ok(bytes) = serde_json::to_vec(&self.extra) {
@@ -858,6 +879,10 @@ impl Desk {
             self.v.library_plays.remove(&r);
             self.v.found[2] = None
         }
+        // The way back from there leads to the cards.
+        if matches!(r, Route::Theme(_)) {
+            self.themes.adjusting = false
+        }
         self.ensure(&r);
         self.route = r;
         if matches!(self.route, Route::Recents(_))
@@ -874,6 +899,9 @@ impl Desk {
     /// Switching from the sidebar moves the page vertically in the direction
     /// of the sidebar item (`1.0` from below, `-1.0` from above).
     pub fn navigate_side(&mut self, r: Route, index: usize) {
+        if r == Route::Themes {
+            self.themes.from_top |= std::mem::take(&mut self.themes.adjusting)
+        }
         if r == self.route {
             self.v.next_transition = None;
             self.go(r);
@@ -1130,7 +1158,7 @@ impl Desk {
         let until = Instant::now() + Duration::from_secs(minutes * 60);
         self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
         ctx.toast(
-            Some(Icon::Clock),
+            Some(Icon::Sleep),
             &tf(
                 "Sleep timer set for {count} minutes",
                 &[("count", &minutes.to_string())],
@@ -1145,7 +1173,7 @@ impl Desk {
         };
         self.v.sleep = Some(SleepTimer::EndOfTrack { uri });
         ctx.toast(
-            Some(Icon::Clock),
+            Some(Icon::Sleep),
             tr("Sleep timer set for the end of this track"),
         );
         ctx.request_repaint();
@@ -1153,7 +1181,7 @@ impl Desk {
     pub fn clear_sleep(&mut self, ctx: Option<&mut Context>) {
         self.v.sleep = None;
         if let Some(c) = ctx {
-            c.toast(Some(Icon::Clock), tr("Sleep timer turned off"));
+            c.toast(Some(Icon::Sleep), tr("Sleep timer turned off"));
             c.request_repaint();
         }
     }
@@ -1278,13 +1306,18 @@ impl Desk {
             self.player.set_volume(volume);
         }
     }
+    /// Off, shuffle, Smart Shuffle and off again. Another device only has the first two, and so has this
+    /// one if the listener wants it.
     pub fn toggle_shuffle_active(&mut self) {
         if !self.smarter_shuffle() {
-            self.flip_shuffle()
+            self.set_shuffle_active(!self.audio.shuffle)
         }
     }
-    pub fn flip_shuffle(&mut self) {
-        let on = !self.audio.shuffle;
+    /// Symbol and name of the button for that. `on` is whether it belongs to what plays.
+    pub fn shuffle_look(&self, on: bool) -> (Icon, &'static str) {
+        if on && self.smart_shuffled() { (Icon::SmartShuffle, tr("Smart Shuffle")) } else { (Icon::Shuffle, tr("Shuffle")) }
+    }
+    pub fn set_shuffle_active(&mut self, on: bool) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.set_shuffle(&id, on);
         } else if on && css::spotify() && self.mixes(&self.audio.context_uri) {
@@ -1572,7 +1605,7 @@ impl Desk {
         }
         if ended {
             if let Some(c) = ctx {
-                c.toast(Some(Icon::Moon), tr("Sleep timer ended"));
+                c.toast(Some(Icon::Sleep), tr("Sleep timer ended"));
                 c.request_repaint();
             }
         }
@@ -1647,13 +1680,15 @@ impl Desk {
         }
         let Some(p) = self.presence.as_ref().filter(|_| self.v.own_presence) else { return };
         let a = &self.audio;
+        // Its timer goes by the clock, whatever the tempo is.
+        let by_clock = |ms: u64| (ms as f64 / a.speed() as f64) as u64;
         // Discord can show an elapsed timer even for a timestamp-free Listening activity.
         if let Some(t) = a.now_playing.as_ref().filter(|_| a.playing && !a.paused) {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as i64
-                - a.position_ms as i64;
+                - by_clock(a.position_ms) as i64;
             if self
                 .v
                 .last_presence
@@ -1668,7 +1703,7 @@ impl Desk {
             } else {
                 t.duration_ms
             };
-            p.set(discord::DiscordActivity::for_track(t, a.position_ms, duration));
+            p.set(discord::DiscordActivity::for_track(t, by_clock(a.position_ms), by_clock(duration)));
         } else if self.v.last_presence.take().is_some() {
             p.clear()
         }

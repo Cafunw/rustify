@@ -584,7 +584,7 @@ async fn a_light_comes_with_every_bar() {
         w.frames(120);
         assert_eq!(w.desk().v.feel.light, 0., "{tag}");
         // Where it is chosen.
-        w.go(Route::Settings).await;
+        w.adjust().await;
         w.scroll_to("Reduce motion", 300.).await;
         w.save(&shot("setting"));
         w.click("Off");

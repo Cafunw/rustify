@@ -280,7 +280,7 @@ impl Desk {
             .filter(|a| !a.sources.is_empty());
         self.art.wallpaper(
             ctx,
-            wall.filter(|_| !self.extra.plain),
+            wall.filter(|_| self.extra.theme_switch("blurred-artwork")),
             g,
             hint.or(color).unwrap_or(0x9a60ac),
             self.look.light,
@@ -291,17 +291,20 @@ impl Desk {
     pub fn apply_look(&mut self, ctx: &mut Context) {
         let skin = self.extra.skin.unwrap_or_default();
         css::set_skin(skin);
-        let from = Some((skin, self.extra.glass, css::active().sizes()));
+        if skin == Skin::Glass {
+            css::set_backdrop(self.extra.theme_choice("background") == "From the theme", true)
+        }
+        let from = Some((skin, css::active().sizes()));
         if self.v.look_from != from {
             // The first one is there already.
             if self.v.look_from.is_some() {
-                self.look = Look::of(skin, &self.extra.glass)
+                self.look = Look::of(skin)
             }
             self.v.look_from = from
         }
         self.look.apply(ctx);
         css::apply_to_context(ctx, ACCENT);
-        self.extra.glass.apply(ctx)
+        self.extra.glass().apply(ctx)
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
@@ -475,6 +478,7 @@ impl Desk {
         self.reasons_popup(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
+        self.tempo_menu(ctx);
         self.leave_mix(ctx)
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
@@ -904,8 +908,15 @@ impl Desk {
             0.
         };
         if spinner_alpha > 0.002 && !ctx.theme.reduce_motion {
-            region(ctx, "loading", body, |ui| {
-                spinner(ui, body.center(), spinner_alpha)
+            let mut spin_body = body;
+            if css::apple() {
+                let right = self.v.apple.sheet - apple::PAD;
+                if self.v.apple.sheet > 0. && spin_body.left() < right && spin_body.right() > right {
+                    spin_body.max.x = right.max(spin_body.left() + 80.);
+                }
+            }
+            region(ctx, "loading", spin_body, |ui| {
+                spinner(ui, spin_body.center(), spinner_alpha)
             });
         }
     }

@@ -296,36 +296,20 @@ impl Desk {
     }
     /// Whether the button for shuffle stands for more than that now.
     pub fn smart_shuffled(&self) -> bool {
-        self.audio.shuffle && self.local.smart && self.smart_fits()
-    }
-    /// What that button is called.
-    pub fn shuffle_name(&self) -> &'static str {
-        if self.smart_shuffled() { tr("Smart Shuffle") } else { tr("Shuffle") }
+        self.audio.shuffle && self.local.smart_shuffle && self.smart_fits()
     }
     /// Goes on to the next kind of shuffle, as the button and its key do. Returns whether there was one.
     pub fn smarter_shuffle(&mut self) -> bool {
-        let next = self.extra.smart_shuffle && self.audio.shuffle && !self.local.smart && self.smart_fits();
+        let next = !self.extra.no_smart_shuffle && self.audio.shuffle && !self.local.smart_shuffle && self.smart_fits();
         if next {
             self.player.send(PlayerCommand::Guests(Guest::Smart(true)))
         }
         next
     }
-    /// The setting for that, below the one for the order.
-    pub fn smart_shuffle_setting(&mut self, ui: &mut Ui) {
-        if self.setting_switch(ui, tr("Smart Shuffle in the shuffle button"), self.extra.smart_shuffle) {
-            self.extra.smart_shuffle ^= true;
-            if !self.extra.smart_shuffle && self.local.smart {
-                self.player.send(PlayerCommand::Guests(Guest::Smart(false)))
-            }
-            self.save()
-        }
-        library::setting_note(ui, tr("In playlists, another press slips in songs that fit. The playlist stays as it is."), !self.v.settings_query.trim().is_empty())
-    }
-
     /// Where guests come from now. What the listener picked in the panel goes before shuffle.
     fn guest_source(&self) -> Option<Source> {
         let a = &self.local;
-        let smart = || (a.smart && a.shuffle && self.smart_fits()).then_some(Source::List);
+        let smart = || (a.smart_shuffle && a.shuffle && self.smart_fits()).then_some(Source::List);
         if self.extra.guests.host == Host::Nobody { smart() } else { self.extra.guests.source().filter(|_| self.takes_guests()) }
     }
     /// Keeps guests coming, as long as somebody wants them.
@@ -617,24 +601,6 @@ impl Desk {
 
     // ----- how it looks -----
 
-    /// The star on the symbol for shuffle, which is `size` large and stands at `at`.
-    pub fn shuffle_star(&self, ui: &mut Ui, key: &str, on: bool, at: Vec2, size: f32) {
-        let id = ui.make_id(("shuffle-star", key));
-        let tuning = match css::skin() {
-            Skin::Glass => Tuning::new(0.5, 0.55),
-            Skin::Spotify => Tuning::new(0.16, 1.),
-            Skin::Apple => Tuning::new(0.42, 0.9),
-        };
-        let t = ui.ctx.animate_bool(id, on && self.smart_shuffled(), tuning).max(0.);
-        if t < 0.01 {
-            return;
-        }
-        let turn = if css::skin() == Skin::Glass { (1. - t) * -1.6 } else { 0. };
-        // Above the end of the upper line, where the arrows leave room.
-        let at = at + vec2(-0.17, -0.44) * size;
-        let z = size * 0.5 * if css::spotify() { lerp(0.8, 1., t) } else { t };
-        ui.painter().turned(turn, |p| p.icon(at, z, Icon::Spark, accent_color().fade(t.min(1.))))
-    }
     /// The star before the artist of a song that was slipped in. Returns the room it takes.
     pub fn guest_star(&self, ui: &mut Ui, a: Rect, h: f32) -> f32 {
         let size = if css::apple() { 16. } else { 18. };

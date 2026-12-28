@@ -1,105 +1,169 @@
-//! How loud songs are, so that all of them can be played at the same loudness. Spotify tells it together with the
-//! audio files. What it does not tell is measured once. Both are kept next to the audio.
-use crate::proto::{first_bytes, parse_fields};
-use rustify_audio::Loudness;
+//! How loud songs are, and what they are turned down by so that all of them sound alike.
+
+use crate::proto::{first_bytes, parse_fields, Field};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-/// So many songs are remembered, the ones that were added last.
-const MOST: usize = 5_000;
+/// How loud songs are played. The levels are those of Spotify.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VolumeLevel {
+    Loud,
+    #[default]
+    Normal,
+    Quiet,
+}
 
-/// That of a song, and of the album it is on.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Known {
-    pub song: Option<Loudness>,
+impl VolumeLevel {
+    /// In the order Spotify's settings show them.
+    pub const ALL: [Self; 3] = [Self::Loud, Self::Normal, Self::Quiet];
+
+    /// In LUFS.
+    pub fn level(self) -> f32 {
+        match self {
+            Self::Loud => -11.,
+            Self::Normal => -14.,
+            Self::Quiet => -19.,
+        }
+    }
+
+    /// How far below full scale the peaks of most songs are at this level, in dB.
+    pub fn room(self) -> f32 {
+        Loudness::TYPICAL.level - self.level()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loudness {
+    /// Integrated loudness in LUFS.
+    pub level: f32,
+    /// The highest peak in dB.
+    pub peak: f32,
+}
+
+impl Loudness {
+    /// A song of today, for one that nothing is known about yet.
+    pub const TYPICAL: Self = Self { level: -8., peak: 0. };
+    /// The same for a podcast.
+    pub const SPEECH: Self = Self { level: -14., peak: 0. };
+
+    /// `None` for silence and damaged numbers, which say nothing about how loud a song is.
+    pub fn new(level: f32, peak: f32) -> Option<Self> {
+        ((-60. ..10.).contains(&level) && (-60. ..20.).contains(&peak)).then_some(Self { level, peak })
+    }
+
+    /// What to multiply the samples by. A quiet song is raised as far as its peaks leave room,
+    /// and further only for [`VolumeLevel::Loud`], where the limiter takes care of them.
+    pub fn gain(self, wanted: VolumeLevel) -> f32 {
+        let room = match wanted {
+            VolumeLevel::Loud => 12.,
+            _ => (-1. - self.peak).max(0.),
+        };
+        10f32.powf((wanted.level() - self.level).min(room) / 20.)
+    }
+
+    /// How loud songs are together, each with its length. Loud and long ones count for more.
+    pub fn of_album(songs: &[(Self, u64)]) -> Option<Self> {
+        let length: f64 = songs.iter().map(|s| s.1 as f64).sum();
+        let power: f64 = songs.iter().map(|(l, ms)| 10f64.powf(l.level as f64 / 10.) * *ms as f64).sum();
+        let peak = songs.iter().map(|s| s.0.peak).fold(f32::NEG_INFINITY, f32::max);
+        Self::new((10. * (power / length).log10()) as f32, peak)
+    }
+
+    fn parse(raw: &[u8]) -> Option<Self> {
+        let fields = parse_fields(raw).ok()?;
+        Self::new(float(&fields, 1)?, float(&fields, 2).unwrap_or(0.))
+    }
+}
+
+/// A song on its own, and the whole album it is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SongLoudness {
+    pub song: Loudness,
     pub album: Option<Loudness>,
 }
-impl Known {
-    fn line(&self, uri: &str) -> String {
-        let pair = |l: Option<Loudness>| l.map_or("- -".into(), |l| format!("{:.2} {:.2}", l.lufs, l.peak));
-        format!("{uri} {} {}\n", pair(self.song), pair(self.album))
+
+impl SongLoudness {
+    /// Spotify's servers send it along with the list of audio files of a song.
+    pub(crate) fn of_files(fields: &[Field<'_>]) -> Option<Self> {
+        let [song, album] = [2, 3].map(|n| Loudness::parse(first_bytes(fields, n)?));
+        Some(Self { song: song.or(album)?, album })
     }
-    fn parse(line: &str) -> Option<(&str, Self)> {
-        let mut words = line.split(' ');
-        let uri = words.next().filter(|w| !w.is_empty())?;
-        let mut pair = || Some((words.next()?.parse::<f32>().ok(), words.next()?.parse::<f32>().ok()));
-        let of = |(lufs, peak): (Option<f32>, Option<f32>)| Loudness::new(lufs?, peak?);
-        let (song, album) = (of(pair()?), of(pair()?));
-        Some((uri, Self { song, album }))
+
+    fn write(&self, uri: &str) -> String {
+        let mut line = format!("{uri}\t{:.2}\t{:.2}", self.song.level, self.song.peak);
+        if let Some(album) = self.album {
+            line += &format!("\t{:.2}\t{:.2}", album.level, album.peak)
+        }
+        line + "\n"
+    }
+
+    fn read(line: &str) -> Option<(&str, Self)> {
+        let mut parts = line.split('\t');
+        let uri = parts.next().filter(|uri| !uri.is_empty())?;
+        let mut next = || Loudness::new(parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+        Some((uri, Self { song: next()?, album: next() }))
     }
 }
 
-/// The songs whose loudness is known. The file is read when somebody asks for the first time.
-#[derive(Debug)]
-pub struct Store {
-    file: PathBuf,
-    songs: OnceLock<Mutex<HashMap<String, Known>>>,
-    version: AtomicU64,
-}
-impl Store {
-    /// `folder` is where the audio is kept.
-    pub fn new(folder: impl Into<PathBuf>) -> Self {
-        Self { file: folder.into().join("loudness.txt"), songs: OnceLock::new(), version: AtomicU64::new(0) }
-    }
-    fn songs(&self) -> MutexGuard<'_, HashMap<String, Known>> {
-        let read = || {
-            let text = std::fs::read_to_string(&self.file).unwrap_or_default();
-            let lines: Vec<&str> = text.lines().collect();
-            let kept = &lines[lines.len().saturating_sub(MOST)..];
-            // Songs that were added again are in it more than once, and it only ever gets longer.
-            if lines.len() > MOST * 3 / 2 {
-                let _ = std::fs::write(&self.file, kept.join("\n") + "\n");
-            }
-            Mutex::new(kept.iter().filter_map(|l| Known::parse(l)).map(|(uri, k)| (uri.to_owned(), k)).collect())
-        };
-        self.songs.get_or_init(read).lock().unwrap_or_else(|e| e.into_inner())
-    }
-    pub fn get(&self, uri: &str) -> Option<Known> {
-        self.songs().get(uri).copied()
-    }
-    /// Changes with every song that was added.
-    pub fn version(&self) -> u64 {
-        self.version.load(Ordering::Acquire)
-    }
-    /// Adds what is known now. What is missing in it stays as it was.
-    pub fn add(&self, uri: &str, new: Known) {
-        if uri.is_empty() || uri.contains(char::is_whitespace) {
-            return;
-        }
-        let mut songs = self.songs();
-        let old = songs.get(uri).copied().unwrap_or_default();
-        let now = Known { song: new.song.or(old.song), album: new.album.or(old.album) };
-        if now == old {
-            return;
-        }
-        songs.insert(uri.to_owned(), now);
-        // While it is locked, so that lines of two threads do not get mixed up.
-        let _ = self.file.parent().map(std::fs::create_dir_all);
-        if let Ok(mut file) = std::fs::File::options().create(true).append(true).open(&self.file) {
-            let _ = file.write_all(now.line(uri).as_bytes());
-        }
-        drop(songs);
-        self.version.fetch_add(1, Ordering::Release);
-    }
+fn float(fields: &[Field<'_>], num: u32) -> Option<f32> {
+    let field = fields.iter().find(|f| f.num == num && f.wire == 5)?;
+    Some(f32::from_le_bytes(field.bytes.try_into().ok()?))
 }
 
-/// What an answer with the audio files of a song says about its loudness: two numbers each for the song and for its
-/// album, in LUFS and in dB. Nobody promises them, so anything unusual counts as nothing.
-pub(crate) fn told(files: &[u8]) -> Known {
-    let Ok(fields) = parse_fields(files) else { return Known::default() };
-    let pair = |num: u32| {
-        let inner = parse_fields(first_bytes(&fields, num)?).ok()?;
-        let float = |num: u32| {
-            let f = inner.iter().find(|f| f.num == num && f.wire == 5)?;
-            Some(f32::from_le_bytes(f.bytes.try_into().ok()?))
-        };
-        // A number that is zero is left out on the way. For a peak that is usual, for a song impossible.
-        Loudness::new(float(1).filter(|l| *l < 0.)?, float(2).unwrap_or(0.))
-    };
-    Known { song: pair(2), album: pair(3) }
+/// More lines than this are cut down to half of them.
+const MOST: usize = 20_000;
+
+/// What is known about the songs in a cache folder, for everyone in this process who opens it.
+pub struct Levels {
+    path: PathBuf,
+    known: Mutex<HashMap<String, SongLoudness>>,
+    serial: AtomicU64,
+}
+
+impl Levels {
+    pub(crate) fn of(dir: &Path) -> Arc<Self> {
+        static OPEN: OnceLock<Mutex<HashMap<PathBuf, Arc<Levels>>>> = OnceLock::new();
+        let mut open = OPEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        open.entry(dir.into()).or_insert_with(|| Arc::new(Self::read(dir.join("loudness.tsv")))).clone()
+    }
+
+    fn read(path: PathBuf) -> Self {
+        let text = fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let count = text.lines().count();
+        let lines = || text.lines().skip(if count > MOST { count - MOST / 2 } else { 0 });
+        if count > MOST {
+            let _ = fs::write(&path, lines().map(|l| format!("{l}\n")).collect::<String>());
+        }
+        // What was noted last counts.
+        let known = lines().filter_map(SongLoudness::read).map(|(uri, l)| (uri.to_owned(), l)).collect();
+        Self { path, known: Mutex::new(known), serial: AtomicU64::new(0) }
+    }
+
+    pub fn get(&self, uri: &str) -> Option<SongLoudness> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).get(uri).copied()
+    }
+
+    pub fn note(&self, uri: &str, loudness: SongLoudness) {
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        if uri.contains(['\t', '\n', '\r']) || known.insert(uri.into(), loudness) == Some(loudness) {
+            return;
+        }
+        self.serial.fetch_add(1, Ordering::Release);
+        let _ = self.path.parent().map(fs::create_dir_all);
+        if let Ok(mut file) = fs::File::options().append(true).create(true).open(&self.path) {
+            let _ = file.write_all(loudness.write(uri).as_bytes());
+        }
+    }
+
+    /// Goes up with every note.
+    pub fn serial(&self) -> u64 {
+        self.serial.load(Ordering::Acquire)
+    }
 }
 
 #[cfg(test)]
@@ -107,59 +171,91 @@ mod tests {
     use super::*;
     use crate::proto::field_bytes;
 
-    fn pair(lufs: Option<f32>, peak: Option<f32>) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (num, v) in [(1u8, lufs), (2, peak)] {
-            if let Some(v) = v {
-                out.push(num << 3 | 5);
-                out.extend(v.to_le_bytes())
-            }
-        }
-        out
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
     }
+
     #[test]
-    fn the_answer_with_the_files_tells_the_loudness() {
-        let answer = |song: &[u8], album: &[u8]| {
-            let mut out = Vec::new();
-            field_bytes(&mut out, 1, &[]);
-            field_bytes(&mut out, 2, song);
-            field_bytes(&mut out, 3, album);
-            field_bytes(&mut out, 4, b"id");
-            told(&out)
-        };
-        let known = answer(&pair(Some(-7.5), Some(0.4)), &pair(Some(-8.), None));
-        assert_eq!(known, Known { song: Loudness::new(-7.5, 0.4), album: Loudness::new(-8., 0.) });
-        assert_eq!(answer(&pair(None, Some(-1.)), &pair(Some(f32::NAN), None)), Known::default());
-        assert_eq!(answer(&[8, 200], b"nonsense"), Known::default());
-        assert_eq!([told(&[]), told(&[0xff; 9])], [Known::default(); 2]);
+    fn spotify_says_how_loud_a_song_and_its_album_are() {
+        // As it came for "Blinding Lights".
+        let mut raw = Vec::new();
+        field_bytes(&mut raw, 2, &[13, 128, 179, 5, 193, 21, 193, 218, 92, 63]);
+        field_bytes(&mut raw, 3, &[13, 13, 245, 234, 192, 21, 27, 229, 255, 63]);
+        let all = SongLoudness::of_files(&parse_fields(&raw).unwrap()).unwrap();
+        assert!(close(all.song.level, -8.356) && close(all.song.peak, 0.863), "{all:?}");
+        let album = all.album.unwrap();
+        assert!(close(album.level, -7.342) && close(album.peak, 1.999), "{all:?}");
+        // Only the album, nothing at all, and numbers that cannot be.
+        let mut raw = Vec::new();
+        field_bytes(&mut raw, 3, &[13, 13, 245, 234, 192]);
+        let all = SongLoudness::of_files(&parse_fields(&raw).unwrap()).unwrap();
+        assert!(all.song == all.album.unwrap() && all.song.peak == 0.);
+        assert!(SongLoudness::of_files(&[]).is_none());
+        let mut raw = Vec::new();
+        field_bytes(&mut raw, 2, &[13, 0, 0, 192, 127]);
+        assert!(SongLoudness::of_files(&parse_fields(&raw).unwrap()).is_none());
     }
+
     #[test]
-    fn songs_are_remembered() {
+    fn loud_songs_go_down_and_quiet_ones_up_as_far_as_they_can() {
+        let db = |level, peak, wanted| 20. * Loudness { level, peak }.gain(wanted).log10();
+        assert!(close(db(-8., 0.5, VolumeLevel::Normal), -6.));
+        assert!(close(db(-8., 0.5, VolumeLevel::Quiet), -11.));
+        assert!(close(db(-8., 0.5, VolumeLevel::Loud), -3.));
+        // Room for 4 dB, for nothing, and none needed as the limiter is there.
+        assert!(close(db(-23., -5., VolumeLevel::Normal), 4.));
+        assert!(close(db(-23., -0.2, VolumeLevel::Normal), 0.));
+        assert!(close(db(-16., -0.2, VolumeLevel::Loud), 5.));
+        assert!(close(db(-40., -0.2, VolumeLevel::Loud), 12.));
+    }
+
+    #[test]
+    fn an_album_is_as_loud_as_its_songs_together() {
+        let song = |level, peak| Loudness { level, peak };
+        let all = Loudness::of_album(&[(song(-10., -1.), 60_000), (song(-10., 0.5), 180_000)]).unwrap();
+        assert!(close(all.level, -10.) && close(all.peak, 0.5), "{all:?}");
+        // Half of the time without a sound worth speaking of is 3 dB less.
+        let all = Loudness::of_album(&[(song(-10., -1.), 60_000), (song(-59., -50.), 60_000)]).unwrap();
+        assert!((all.level + 13.01).abs() < 0.01, "{all:?}");
+        assert!(Loudness::of_album(&[]).is_none());
+    }
+
+    #[test]
+    fn what_is_known_outlives_the_program() {
         let dir = std::env::temp_dir().join(format!("rustify-loudness-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let [a, b] = ["spotify:track:a", "spotify:local:x+y"];
-        let (quiet, loud) = (Loudness::new(-20.25, -3.), Loudness::new(-6., 1.5));
-        let store = Store::new(&dir);
-        assert_eq!((store.get(a), store.version()), (None, 0));
-        store.add(a, Known { song: quiet, album: None });
-        store.add(b, Known { song: loud, album: loud });
-        store.add(a, Known { song: None, album: loud });
-        assert_eq!(store.version(), 3);
-        store.add(a, Known { song: quiet, album: None });
-        store.add("two words", Known { song: loud, album: None });
-        assert_eq!(store.version(), 3, "nothing new");
-        let again = Store::new(&dir);
-        assert_eq!(again.get(a), Some(Known { song: quiet, album: loud }));
-        assert_eq!(again.get(b), Some(Known { song: loud, album: loud }));
-        std::fs::write(dir.join("loudness.txt"), "x\n\nspotify:track:c 1 2 3\nspotify:track:d -9 0 - -\n").unwrap();
-        let broken = Store::new(&dir);
-        assert_eq!(broken.get("spotify:track:c"), None);
-        assert_eq!(broken.get("spotify:track:d").and_then(|k| k.song).map(|l| l.lufs), Some(-9.));
-        let long: String = (0..MOST * 2).map(|n| Known { song: loud, album: None }.line(&format!("u{n}"))).collect();
-        std::fs::write(dir.join("loudness.txt"), long).unwrap();
-        let long = Store::new(&dir);
-        assert_eq!((long.get("u0"), long.get(&format!("u{}", MOST * 2 - 1)).is_some()), (None, true));
-        assert_eq!(std::fs::read_to_string(dir.join("loudness.txt")).unwrap().lines().count(), MOST);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        let song = |level| SongLoudness { song: Loudness { level, peak: -0.5 }, album: None };
+        let both = SongLoudness { album: Some(Loudness { level: -7.25, peak: 1.5 }), ..song(-9.) };
+        let levels = Levels::of(&dir);
+        assert!(Arc::ptr_eq(&levels, &Levels::of(&dir)) && levels.get("a").is_none());
+        levels.note("a", song(-5.));
+        levels.note("b", both);
+        levels.note("b", both);
+        levels.note("a", song(-6.5));
+        levels.note("bad\tname", song(-6.5));
+        assert_eq!(levels.serial(), 3);
+        let path = dir.join("loudness.tsv");
+        let again = Levels::read(path.clone());
+        assert_eq!((again.get("a"), again.get("b")), (Some(song(-6.5)), Some(both)));
+        // A cut line at the end, and far too many of them.
+        let many: String = (0..MOST + 1).map(|n| song(-7.).write(&format!("s{n}"))).collect();
+        fs::write(&path, many + "cut\t-7").unwrap();
+        let again = Levels::read(path.clone());
+        assert!(again.get("s0").is_none() && again.get("cut").is_none());
+        assert_eq!(again.get(&format!("s{MOST}")), Some(song(-7.)));
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), MOST / 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "Uses a signed-in Spotify session"]
+    async fn live_loudness() {
+        let s = crate::AuthSession::from_default().await.ok().unwrap();
+        let sp = crate::SpClient::new(crate::ApiClient::from_session(&s));
+        for id in ["0VjIjW4GlUZAMYd2vXMi3b", "4cOdK2wGLETKBW3PvgPWqT"] {
+            let (_, loudness) = sp.audio_files_for_track(&format!("spotify:track:{id}")).await.unwrap();
+            println!("{id} {loudness:?}");
+            assert!(loudness.unwrap().album.is_some());
+        }
     }
 }

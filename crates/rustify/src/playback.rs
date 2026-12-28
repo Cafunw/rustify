@@ -1,6 +1,6 @@
 use super::*;
 use menus::Menu;
-use rust_glass::widgets::popup::{popup_cover, popup_progress, PopupFrom};
+use rust_glass::widgets::popup::{popup_cover, popup_progress};
 use rustify_player::{UpcomingItem, UpcomingSource};
 use std::hash::{Hash, Hasher};
 /// Where the cover is in a line of the queue.
@@ -264,24 +264,41 @@ struct TempoBlock {
     bpm_w: f32,
     key: Option<rustify_core::mix::Tempo>,
     chip_w: f32,
+    /// Whether the song is played at another tempo.
+    paced: bool,
     /// How far the song is moved from its own key, left of the key.
     shift: Option<String>,
     shift_w: f32,
+    /// The same at every tempo and in every key, or all that follows would move with each step.
     width: f32,
 }
+/// What of it was pressed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TempoPart {
+    Bpm,
+    Key,
+}
 impl TempoBlock {
-    fn new(ui: &mut Ui, t: &rustify_core::mix::Tempo, shift: i8) -> Option<Self> {
-        let bpm = bpm_text(t.bpm);
+    /// `t` with the key it is moved to, but its own tempo.
+    fn new(ui: &mut Ui, t: &rustify_core::mix::Tempo, shift: i8, pace: f32) -> Option<Self> {
+        let bpm = bpm_text(t.bpm * pace);
         let bpm_w = bpm.as_ref().map_or(0., |s| ui.ctx.measure(s, BPM_SIZE, Weight::Regular).x);
         let chip_w = (!t.key.is_empty()).then(|| mixer::key_chip_width(ui, &t.key));
         let shift = (shift != 0).then(|| transpose::signed(shift));
         let shift_w = shift.as_ref().map_or(0., |s| ui.ctx.measure(s, BPM_SIZE, Weight::Semibold).x + 5.);
-        let width = bpm_w.max(chip_w.unwrap_or(0.) + shift_w);
+        let width = if bpm.is_some() {
+            // The longest shift goes a little into the gap before it.
+            let widest = format!("000 {}", tr("BPM"));
+            ui.ctx.measure(&widest, BPM_SIZE, Weight::Regular).x.max(bpm_w).max(chip_w.unwrap_or(0.))
+        } else {
+            chip_w.unwrap_or(0.) + shift_w
+        };
         (width > 0.).then(|| Self {
             bpm,
             bpm_w,
             key: chip_w.map(|_| t.clone()),
             chip_w: chip_w.unwrap_or(0.),
+            paced: pace != 1.,
             shift,
             shift_w,
             width,
@@ -301,10 +318,10 @@ impl TempoBlock {
             (false, false) => (None, None),
         }
     }
-    /// With `live` it can be pressed. Returns whether it was.
-    fn draw(&self, ui: &mut Ui, key: impl Hash, right: f32, outer: Rect, live: bool) -> bool {
+    /// With `live` the tempo and the key can be pressed. Returns which one was.
+    fn draw(&self, ui: &mut Ui, key: impl Hash, right: f32, outer: Rect, live: bool) -> Option<TempoPart> {
         let (bpm_a, key_a) = self.rects(outer, right);
-        let Some(first) = bpm_a.or(key_a) else { return false };
+        let first = bpm_a.or(key_a)?;
         let block = bpm_a.zip(key_a).map_or(first, |(a, b)| Rect {
             min: vec2(a.left().min(b.left()), a.top().min(b.top())),
             max: vec2(a.right().max(b.right()), a.bottom().max(b.bottom())),
@@ -316,31 +333,46 @@ impl TempoBlock {
         if let Some(t) = &self.key {
             parts.push(format!("{} {}", tr("Key"), t.key));
         }
-        let (label, mut pressed, mut hover, mut lifted) = (parts.join(", "), false, 0., 0.);
+        let mut pressed = None;
+        // How far the pointer is over each, and how much of it its menu took along.
+        let mut looks = [(0., 0.); 2];
+        let base = ui.make_id(key);
         if live {
-            let (r, h) = hit(ui, key, block, &label);
-            // The menu takes the glass of the key along and leaves the key where it was.
-            let id = Desk::key_menu_id();
-            if r.hovered && !ui.ctx.popup_open(id) {
-                tooltip(ui.ctx, r.id, block, tr("Change the key"))
+            // Half of the gap belongs to each of them.
+            let grown = |a: Rect, up: f32, down: f32| Rect { min: a.min - vec2(4., up), max: a.max + vec2(4., down) };
+            let gap = CHIP_GAP * 0.5;
+            for (n, (part, a, menu, hint)) in [
+                (TempoPart::Bpm, bpm_a.map(|a| grown(a, 5., gap)), Desk::tempo_menu_id(), tr("Change the tempo")),
+                (TempoPart::Key, key_a.map(|a| grown(sub(a, -self.shift_w, 0., a.width() + self.shift_w, a.height()), gap, 5.)), Desk::key_menu_id(), tr("Change the key")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let Some(a) = a else { continue };
+                let (r, h) = hit(ui, base.with(n), a, &parts[n.min(parts.len() - 1)]);
+                if r.hovered && !Desk::song_menu_open(ui.ctx) {
+                    tooltip(ui.ctx, r.id, block, hint)
+                }
+                looks[n] = (h, popup_cover(ui.ctx, menu) * (1. - popup_progress(ui.ctx, menu)));
+                if r.clicked() {
+                    pressed = Some(part)
+                }
             }
-            (hover, lifted) = (h, popup_cover(ui.ctx, id) * (1. - popup_progress(ui.ctx, id)));
-            pressed = r.clicked()
-        } else {
-            let id = ui.make_id(key);
-            if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Label, block) {
-                n.label(label);
-            }
+        } else if let Some(n) = ui.access(base, rust_glass::accessibility::Role::Label, block) {
+            n.label(parts.join(", "));
         }
-        let quiet = MUTED.lerp(WHITE, hover);
         if let (Some(a), Some(bpm)) = (bpm_a, &self.bpm) {
-            text(ui, a, bpm, BPM_SIZE, Weight::Regular, quiet);
+            let ((hover, lifted), opacity) = (looks[0], ui.opacity);
+            ui.opacity *= 1. - lifted;
+            let color = if self.paced { accent_color() } else { MUTED };
+            text(ui, a, bpm, BPM_SIZE, Weight::Regular, color.lerp(WHITE, hover));
+            ui.opacity = opacity
         }
         if let (Some(a), Some(t)) = (key_a, &self.key) {
             if let Some(shift) = &self.shift {
                 text(ui, sub(a, -self.shift_w, 0., self.shift_w, a.height()), shift, BPM_SIZE, Weight::Semibold, accent_color())
             }
-            let opacity = ui.opacity;
+            let ((hover, lifted), opacity) = (looks[1], ui.opacity);
             ui.opacity *= 1. - lifted;
             mixer::key_chip(ui, a.translate(vec2(0., -hover)), t);
             ui.opacity = opacity
@@ -622,7 +654,8 @@ impl Desk {
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
-            return if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, false, Icon::Music) };
+            if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, false, Icon::Music) }
+            return;
         }
         let angle = std::f32::consts::PI * if old.is_some() { x } else { 1. - x };
         let side = if old.is_some() { -self.v.bar_sign } else { self.v.bar_sign };
@@ -678,8 +711,8 @@ impl Desk {
         const GAP: f32 = 8.;
         const HEART: f32 = 34.;
         let outer = a;
-        let shift = self.transposed(&t.uri);
-        let block = if with_tempo { tempo.and_then(|t| TempoBlock::new(ui, &self.key_color(transpose::moved(t, shift)), shift)) } else { None };
+        let (shift, pace) = (self.transposed(&t.uri), self.paced(&t.uri));
+        let block = if with_tempo { tempo.and_then(|t| TempoBlock::new(ui, &self.key_color(transpose::moved(t, shift)), shift, pace)) } else { None };
         let show_tempo = block.as_ref().filter(|b| tempo_fits(a.width(), b.width));
         let star = if self.guest_plays() { wander::STAR } else { 0. };
         let natural = |ui: &mut Ui, t: &Track| {
@@ -751,7 +784,7 @@ impl Desk {
                 }
                 let old_tempo = old.as_ref().and_then(|s| self.tempo(&s.uri).cloned());
                 let old_at = old.as_ref().zip(old_tempo).and_then(|(s, t)| {
-                    let b = TempoBlock::new(ui, &t, 0)?;
+                    let b = TempoBlock::new(ui, &t, 0, 1.)?;
                     let room = (outer.width() - TEMPO_GAP - b.width).max(0.);
                     let at = outer.left() + natural(ui, s).min(room) + TEMPO_GAP + b.width - 26. * x * self.v.bar_sign;
                     Some((b, at))
@@ -794,19 +827,16 @@ impl Desk {
         }
         ui.clip = clip.intersect(outer);
         if let Some((b, at)) = tempo_at {
-            let live = b.key.is_some() && self.movable().is_some();
+            let live = self.movable().is_some();
             let pressed = b.draw(ui, "tempo", at, outer, live);
-            let (_, chip) = b.rects(outer, at);
-            if let Some(rect) = chip.filter(|_| live) {
-                let from = PopupFrom::Fill { rect, corner: Corner::Radius(4.) };
-                if pressed {
-                    self.v.key_from_more = false;
-                    ui.ctx.toggle_popup(Self::key_menu_id())
+            let (bpm, chip) = b.rects(outer, at);
+            for (part, rect, id, menu) in [(TempoPart::Bpm, bpm, Self::tempo_menu_id(), &mut self.v.tempo_menu), (TempoPart::Key, chip, Self::key_menu_id(), &mut self.v.key_menu)] {
+                let Some(rect) = rect.filter(|_| live) else { continue };
+                if pressed == Some(part) {
+                    menu.on_bar();
+                    ui.ctx.toggle_popup(id)
                 }
-                // It goes with the chip, whose place depends on the name of the song.
-                if !self.v.key_from_more {
-                    self.v.key_from = Some(from)
-                }
+                menu.follow(rect, Corner::Radius(4.))
             }
         }
         ui.clip = clip;
@@ -833,8 +863,9 @@ impl Desk {
             RepeatMode::Track => (Icon::RepeatOne, tr("Repeating this song")),
         };
         let flat = css::spotify();
+        let (shuffle, shuffles) = self.shuffle_look(true);
         for (dx, i, label, on, shown) in [
-            (-104f32, Icon::Shuffle, self.shuffle_name(), a.shuffle, !dj),
+            (-104f32, shuffle, shuffles, a.shuffle, !dj),
             (-54., Icon::Backward, tr("Previous"), false, true),
             (54., Icon::Forward, tr("Next"), false, true),
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
@@ -850,15 +881,12 @@ impl Desk {
             }
             if shown && icon(ui, dx as i32, Rect::from_center_size(at, Vec2::splat(38. * k)), drawn, label, on) {
                 match i {
-                    Icon::Shuffle => self.toggle_shuffle_active(),
+                    Icon::Shuffle | Icon::SmartShuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
                     Icon::Forward => self.skip(1),
                     Icon::Music => self.dj_skip_speech(ui.ctx),
                     _ => self.cycle_repeat_active(),
                 }
-            }
-            if shown && i == Icon::Shuffle {
-                self.shuffle_star(ui, "transport", true, at, 38. * k * 0.63)
             }
         }
     }
@@ -1089,7 +1117,8 @@ impl Desk {
             }
             let audio = self.audio.clone();
             if all && width < SMALL_BAR && audio.context_uri != rustify_core::dj::URI {
-                if ui.add(MenuItem::new(self.shuffle_name()).icon(Icon::Shuffle).checked(audio.shuffle)).clicked() {
+                let (i, label) = self.shuffle_look(true);
+                if ui.add(MenuItem::new(label).icon(i).checked(audio.shuffle)).clicked() {
                     self.toggle_shuffle_active()
                 }
                 let (i, label) = if audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
@@ -1115,7 +1144,7 @@ impl Desk {
             if let Some(t) = self.movable().filter(|_| here) {
                 let shift = self.extra.transpose.of(&t.uri);
                 let shown = if shift == 0 { String::new() } else { transpose::signed(shift) };
-                if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
+                if ui.add(MenuItem::new(tr("Key")).icon(Icon::Piano).shortcut(&shown)).clicked() {
                     (close, key) = (true, true)
                 }
                 if self.can_stretch() && ui.add(MenuItem::new(tr("Song length")).icon(Icon::Journey).shortcut(&self.length_label())).clicked() {
@@ -1124,7 +1153,7 @@ impl Desk {
             }
             if here && self.has_speed() {
                 let now = self.other_speed().map(speed::label).unwrap_or_default();
-                if ui.add(MenuItem::new(tr("Playback speed")).icon(Icon::Clock).shortcut(&now)).clicked() {
+                if ui.add(MenuItem::new(tr("Playback speed")).icon(Icon::Metronome).shortcut(&now)).clicked() {
                     (close, speed) = (true, true)
                 }
             }
@@ -1156,7 +1185,7 @@ impl Desk {
                     }
                 }
             }
-            for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Volume, "Audio output", Pane::AudioOutput), (Icon::Friends, "Friend activity", Pane::Friends)] {
+            for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Speaker, "Audio output", Pane::AudioOutput), (Icon::Friends, "Friend activity", Pane::Friends)] {
                 // In the Spotify version the edge of the window opens the song.
                 if !all || pane == Pane::Details && css::spotify() {
                     continue;
@@ -1166,7 +1195,7 @@ impl Desk {
                     close = true
                 }
             }
-            if all && self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Photo).checked(self.extra.canvas)).clicked() {
+            if all && self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Video).checked(self.extra.canvas)).clicked() {
                 self.extra.canvas ^= true;
                 self.save()
             }
@@ -1177,7 +1206,7 @@ impl Desk {
                 return;
             }
             if self.can_mini_player()
-                && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::ArrowsIn).shortcut(&mini)).clicked()
+                && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::MiniPlayer).shortcut(&mini)).clicked()
             {
                 self.v.mini_requested = true;
                 close = true
@@ -1236,7 +1265,7 @@ impl Desk {
             self.open_part(ctx)
         }
         if key {
-            (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);
+            self.v.key_menu = transpose::SongMenu::from_more(self.v.more);
             ctx.set_popup(Self::key_menu_id(), true)
         }
     }

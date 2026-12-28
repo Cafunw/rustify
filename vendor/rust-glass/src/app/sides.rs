@@ -302,7 +302,8 @@ impl<A: App> Host<A> {
         let mut config = surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).ok_or("the surface is not supported by the adapter")?;
         config.format = format;
         config.present_mode = if self.options.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        config.desired_maximum_frame_latency = 1;
+        // As for the main window.
+        config.desired_maximum_frame_latency = if cfg!(target_os = "macos") { 2 } else { 1 };
         let corner = if clear { round_corners(&window, &caps, &mut config, spec.corner, spec.see_through) } else { 0.0 };
         let see_through = spec.see_through && !matches!(config.alpha_mode, wgpu::CompositeAlphaMode::Auto | wgpu::CompositeAlphaMode::Opaque);
         surface.configure(&gpu.device, &config);

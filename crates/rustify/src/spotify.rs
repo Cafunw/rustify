@@ -24,6 +24,8 @@ const PLACE: f32 = 48.;
 const APART: f32 = 10.;
 const PICTURE: f32 = 24.;
 const LEAD: f32 = (PLACE + PICTURE) * 0.5 + 8.;
+/// What this theme lets people change.
+pub const SETTINGS: &[appearance::Setting] = &[appearance::Setting::slider("cover-color", "Color from the cover", (0., 100.), 100., "%")];
 /// Without a page it is the panel with the friends.
 const PLACES: [(Icon, &str, Option<Route>); 5] = [(Icon::Palette, "Themes", Some(Route::Themes)), (Icon::Clock, "Recents", Some(Route::Recents(0))), (Icon::Folder, "Local files", Some(Route::Files)), (Icon::Chart, "Listening stats", Some(Route::Stats)), (Icon::Friends, "Friend activity", None)];
 
@@ -207,6 +209,7 @@ impl Desk {
         self.reasons_popup(ctx);
         self.headphones_menu(ctx);
         self.away_room(ctx);
+        self.tempo_menu(ctx);
         self.leave_mix(ctx)
     }
     /// The color Spotify picked for a cover, or its average, dark enough for white text.
@@ -287,6 +290,7 @@ impl Desk {
             _ if home => (self.cover_color(self.audio.now_playing.as_ref().map(|t| (&t.art, t.color))).lerp(panel, 0.45), 0.),
             _ => (panel, 0.),
         };
+        let tint = panel.lerp(tint, self.extra.theme_number("cover-color") / 100.);
         let mut channel = |n: u8, v: f32| ctx.animate(Id::new(("page-tint", n)), v, Tuning::SMOOTH);
         let tint = Color::rgb(channel(0, tint.r), channel(1, tint.g), channel(2, tint.b));
         let scrolled = self.v.page_scroll;
@@ -408,7 +412,6 @@ impl Desk {
         }
     }
     fn spotify_shelf(&mut self, ui: &mut Ui) {
-        self.v.liked_apart = false;
         let a = ui.available();
         let w = a.width() - 32.;
         let shift = self.spotify_download_header(ui, a);
@@ -485,7 +488,6 @@ impl Desk {
         self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 40.), max: a.max }, false)
     }
     fn spotify_rail(&mut self, ui: &mut Ui) {
-        self.v.liked_apart = false;
         let a = ui.available();
         let b = sub(a, a.width() * 0.5 - 20., 12., 40., 40.);
         let (r, h) = hit(ui, "unfold", b, tr("Open library"));

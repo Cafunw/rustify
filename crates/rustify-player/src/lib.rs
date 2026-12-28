@@ -18,9 +18,9 @@ mod rest;
 mod watch;
 mod preview;
 mod quiet;
-mod speed;
 mod taste;
 mod rules;
+mod paces;
 mod transpose;
 mod why;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
@@ -36,9 +36,9 @@ pub use outputs::Gone;
 pub use past::{Jump, Past};
 pub use quiet::SkipQuiet;
 pub use rest::{Again, GoOn, MOST_BACK};
-pub use speed::{Speed, FASTEST, SLOWEST};
 pub use taste::TASTE_END;
 pub use rules::{Kinds, Rules};
+pub use paces::{Paces, SONG_PACE};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 pub use why::{Passed, Why, Whys};
 
@@ -52,7 +52,8 @@ pub use rustify_audio::{Others, Program};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, exclusive_id, Bands, Correction, Crossfeed, Exclusive, Listen, Live, Pcm, Refusal, Scope, Source, Spectrum, Tones, Unusable, BANDS, EXCLUSIVE, TONES};
 use rustify_core::catalog::{self, Track};
-use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
+pub use rustify_core::VolumeLevel;
+use rustify_core::{loudness::Levels, ApiClient, AudioCache, AuthSession, Loudness, SongLoudness, SpClient, SpotifyError};
 
 /// How many consecutive license-restricted tracks auto-advance may skip before
 /// stopping with the last error.
@@ -149,7 +150,7 @@ pub struct PlayerState {
     pub context_song: String,
     pub shuffle: bool,
     /// Shuffle with songs in between that fit the list.
-    pub smart: bool,
+    pub smart_shuffle: bool,
     pub guests: GuestState,
     pub repeat: RepeatMode,
     pub auto_advance: bool,
@@ -189,8 +190,8 @@ pub struct PlayerState {
     pub gone: Option<Arc<Gone>>,
     /// How fast podcasts are played.
     pub pace: f32,
-    /// How fast songs are played.
-    pub song_speed: Speed,
+    /// How many times as fast as it was recorded the song is played.
+    pub song_pace: f32,
     /// A speaker in the network plays, and at no other speed than that of the song.
     pub away: bool,
     /// The silent parts of this song that are skipped, in ms.
@@ -252,7 +253,7 @@ impl Default for PlayerState {
             context_index: 0,
             context_song: String::new(),
             shuffle: false,
-            smart: false,
+            smart_shuffle: false,
             guests: Default::default(),
             repeat: RepeatMode::Off,
             auto_advance: true,
@@ -273,7 +274,7 @@ impl Default for PlayerState {
             longer: None,
             duration_ms: 0,
             pace: 1.,
-            song_speed: Speed::default(),
+            song_pace: 1.,
             away: false,
             skips: Default::default(),
             ends_ms: None,
@@ -315,8 +316,7 @@ impl PlayerState {
         match &self.now_playing {
             _ if self.away => 1.,
             Some(t) if is_speech(t) => self.pace,
-            Some(t) if t.narration.is_none() => self.song_speed.speed,
-            _ => 1.,
+            _ => self.song_pace,
         }
     }
     pub fn is_playing(&self) -> bool {
@@ -394,12 +394,14 @@ pub enum PlayerCommand {
         enabled: bool,
         gains: [f32; EQ_BANDS],
     },
+    /// Plays all songs equally loud, or as they are.
+    Normalize(Option<VolumeLevel>),
     /// Plays songs in other keys from here on.
     SetTranspose(Transpose),
     /// How loud the voice of songs is, from 0, gone, to 1, as it was recorded.
     SetVoice(f32),
-    /// Whether all songs are played at the same loudness.
-    EvenOut(bool),
+    /// Plays songs at other tempos from here on.
+    SetPaces(Paces),
     ToggleShuffle,
     SetShuffle(bool),
     /// How songs that were heard lately are treated. `anew` orders what is still to come again.
@@ -460,7 +462,6 @@ pub enum PlayerCommand {
     /// How fast podcasts are played.
     SetPace(f32),
     /// How fast songs are played. They are not mixed at another speed than their own.
-    SetSpeed(Speed),
     /// Where songs begin and end for the listener.
     SetMarks(Marks),
     /// Which silent parts of songs are skipped.
@@ -578,12 +579,17 @@ impl Player {
         self.eq.set(enabled, &gains);
     }
 
+    /// Plays all songs equally loud, or as they are.
+    pub fn normalize(&self, level: Option<VolumeLevel>) {
+        self.send(PlayerCommand::Normalize(level));
+    }
+
     pub fn set_transpose(&self, transpose: Transpose) {
         self.send(PlayerCommand::SetTranspose(transpose));
     }
 
-    pub fn even_out(&self, on: bool) {
-        self.send(PlayerCommand::EvenOut(on));
+    pub fn set_paces(&self, paces: Paces) {
+        self.send(PlayerCommand::SetPaces(paces));
     }
 
     pub fn equalizer(&self) -> &EqShared {
@@ -684,8 +690,7 @@ pub struct QueueModel {
     /// What it did on its own since that was told.
     whys: Vec<Why>,
     marks: Marks,
-    /// How fast songs go.
-    speed: f32,
+    paces: Arc<Paces>,
 }
 
 impl Default for QueueModel {
@@ -723,7 +728,7 @@ impl Default for QueueModel {
             blends: HashMap::new(),
             whys: Vec::new(),
             marks: Marks::default(),
-            speed: 1.,
+            paces: Default::default(),
         }
     }
 }
@@ -1056,7 +1061,7 @@ impl QueueModel {
     /// The song `current` is to be blended into, and how.
     fn next_blend(&self, current: &Track) -> Option<(&Track, Blend)> {
         if !self.auto_advance || self.repeat == RepeatMode::Track
-            || self.blends.is_empty() || self.context_uri != self.mix_context || self.speed != 1. {
+            || self.blends.is_empty() || self.context_uri != self.mix_context {
             return None;
         }
         let next = self.peek_next().filter(|t| t.narration.is_none())?;
@@ -1235,25 +1240,26 @@ impl QueueModel {
         if self.repeat != RepeatMode::Off || self.before_dj.is_some() {
             return None;
         }
-        let mixes = self.auto_advance && !self.blends.is_empty() && self.context_uri == self.mix_context && self.speed == 1.;
+        let mixes = self.auto_advance && !self.blends.is_empty() && self.context_uri == self.mix_context;
         let mut sum = 0u64;
         // The length of the song that plays is cut where the next one takes over. That is known for it already.
-        let mut last = now.map(|t| (&t.uri, 0u64));
+        let pace_of = |t: &Track| if is_speech(t) { pace } else { self.paces.pace(t) } as f64;
+        let mut last = now.map(|t| (t, 0u64));
         for t in self.to_come().filter(|t| t.is_playable()) {
             if t.duration_ms == 0 {
                 return None;
             }
             let (from, to) = self.marks.part(&t.uri, t.duration_ms);
             let mut ms = to - from;
-            if let Some((uri, end)) = last.filter(|_| mixes) {
-                if let Some(blend) = self.blends.get(&(uri.clone(), t.uri.clone())) {
-                    let blend = self.marks.fit(*blend, uri, &t.uri);
-                    sum = sum.saturating_sub(end.saturating_sub(blend.leave_ms));
+            if let Some((before, end)) = last.filter(|_| mixes) {
+                if let Some(blend) = self.blends.get(&(before.uri.clone(), t.uri.clone())) {
+                    let blend = self.marks.fit(*blend, &before.uri, &t.uri);
+                    sum = sum.saturating_sub((end.saturating_sub(blend.leave_ms) as f64 / pace_of(before)) as u64);
                     ms = to.saturating_sub(blend.enter_ms)
                 }
             }
-            sum += (ms as f64 / if is_speech(t) { pace } else { self.speed } as f64) as u64;
-            last = Some((&t.uri, to))
+            sum += (ms as f64 / pace_of(t)) as u64;
+            last = Some((t, to))
         }
         Some(sum)
     }
@@ -1512,9 +1518,17 @@ struct Engine {
     eq: Arc<EqShared>,
     transpose: Transpose,
     voice: f32,
-    levels: level::Levels,
-    /// The output is still to be told how fast it goes.
-    speed_due: bool,
+    paces: Arc<Paces>,
+    normalize: Option<VolumeLevel>,
+    levels: Arc<Levels>,
+    /// What the gain was set for: the state of `levels`, and whether songs are shuffled.
+    levels_seen: (u64, bool),
+    /// Songs whose loudness was or is being measured since the start.
+    measured: HashSet<String>,
+    /// One song is measured at a time.
+    measuring: Arc<Mutex<()>>,
+    /// The playback whose song was looked at once it was there as a whole.
+    measured_whole: Option<u64>,
     ends: marks::Ends,
     quiet: quiet::Quiet,
     /// The pending track was chosen by playback finishing, not by a user action.
@@ -1551,13 +1565,16 @@ impl Engine {
             auto_advance: true,
             ..Default::default()
         };
-        let levels = level::Levels::new(loader.loudness.clone());
         Self {
             output: None,
             shared,
             rx,
             loader,
             active: None,
+            levels: cache.levels(),
+            levels_seen: (0, false),
+            measured: HashSet::new(),
+            normalize: Some(VolumeLevel::default()),
             cache,
             queue: QueueModel::new(),
             state,
@@ -1572,8 +1589,9 @@ impl Engine {
             eq,
             transpose: Transpose::default(),
             voice: 1.,
-            levels,
-            speed_due: false,
+            paces: Default::default(),
+            measuring: Default::default(),
+            measured_whole: None,
             ends: Default::default(),
             quiet: Default::default(),
             pending_auto: false,
@@ -1640,6 +1658,12 @@ impl Engine {
         if self.autoplay.as_ref().is_some_and(|j| j.key == key) {
             return;
         }
+        self.autoplay = Some(self.request_similar(key));
+    }
+
+    /// Asks for songs that go with a context and one of its songs.
+    fn request_similar(&self, key: (String, String)) -> AutoplayJob {
+        let (context, recent) = key.clone();
         let (tx, rx) = mpsc::channel();
         let (sp, api) = (self.loader.sp.clone(), self.loader.api.clone());
         let seen = self.queue.seen_uris.clone();
@@ -1653,7 +1677,7 @@ impl Engine {
             let res = res.map_err(|e| e.to_string());
             let _ = tx.send(res);
         });
-        self.autoplay = Some(AutoplayJob { key, rx });
+        AutoplayJob { key, rx }
     }
 
     /// Moves a finished autoplay prefetch into the queue while the last context
@@ -1803,6 +1827,7 @@ impl Engine {
     }
 
     fn prefetch_uri(&mut self, uri: &str) {
+        self.measure(uri);
         if uri.is_empty()
             || self.is_away()
             || rustify_core::local_files::is_local_uri(uri)
@@ -1836,13 +1861,13 @@ impl Engine {
         if next.duration_ms > 10 * 60 * 1000 {
             return;
         }
-        self.ask_level(&next);
         self.prefetch_uri(&next.uri);
     }
 
     fn publish(&self) {
+        let song_pace = self.state.now_playing.as_ref().map_or(1., |t| self.pace(t));
         let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Arc::new(self.state.clone());
+        *g = Arc::new(PlayerState { song_pace, ..self.state.clone() });
     }
 
     fn sync_queue_state(&mut self) {
@@ -1855,7 +1880,7 @@ impl Engine {
         let song = self.queue.context_tracks.get(self.queue.context_index).filter(|_| self.queue.autoplay_current.is_none());
         self.state.context_song = song.map_or(String::new(), |t| t.uri.clone());
         self.state.shuffle = self.queue.shuffle;
-        self.state.smart = self.queue.shuffle && self.queue.smart;
+        self.state.smart_shuffle = self.queue.shuffle && self.queue.smart;
         self.state.guests = self.queue.guest_state();
         self.state.repeat = self.queue.repeat;
         self.state.auto_advance = self.queue.auto_advance;
@@ -2047,7 +2072,7 @@ impl Engine {
 
     /// Opens the coming song and gives it to the output. It may also come from a download that still runs.
     fn open_coming(&mut self, load: Option<&Load>) {
-        let level = self.coming.as_ref().map_or(1., |c| self.level(&c.track).0);
+        let (gain, pace, way) = self.coming.as_ref().map_or((1., 1., rustify_audio::Way::Music), |c| (self.gain(&c.track.uri), self.pace(&c.track), self.paces.way()));
         let (Some(coming), Some(player)) = (&mut self.coming, &self.player) else { return };
         match &coming.stage {
             ComingStage::Fetching => {
@@ -2079,7 +2104,7 @@ impl Engine {
                 Ok(Ok((format, audio))) => {
                     let source = audio.source;
                     let label = Self::audio_format_label(format, source.rate);
-                    let audio = audio.transposed(self.transpose.shift(&coming.track)).without_voice(transpose::voice_off(self.voice, &coming.track)).leveled(level);
+                    let audio = audio.transposed(self.transpose.shift(&coming.track)).without_voice(transpose::voice_off(self.voice, &coming.track)).paced(pace, way).levelled(gain);
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
                         ComingStage::Ready(label, format, source)
                     } else {
@@ -2140,9 +2165,9 @@ impl Engine {
             self.ends = Default::default();
             self.show_skips();
             // It may have been changed while the output went over to this song.
-            self.speed_due = self.state.song_speed.speed != 1.;
             self.apply_transpose();
-            self.apply_levels();
+            self.apply_paces();
+            self.apply_gain();
         }
         if changed {
             self.publish();
@@ -2334,8 +2359,9 @@ impl Engine {
 
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
         let source = audio.source;
+        self.measure(&track.uri);
         let output = AudioOutput::play_decoder(
-            audio.transposed(self.transpose.shift(&track)).without_voice(transpose::voice_off(self.voice, &track)).leveled(self.level(&track).0), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)).without_voice(transpose::voice_off(self.voice, &track)).paced(self.pace(&track), self.paces.way()).levelled(self.gain(&track.uri)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
         self.start_output(output, track.duration_ms, format, source);
     }
@@ -2627,7 +2653,7 @@ impl Engine {
                     return self.apply_meta_command(PlayerCommand::Next);
                 }
             }
-            PlayerCommand::ToggleShuffle | PlayerCommand::SetShuffle(_)
+            PlayerCommand::ToggleShuffle | PlayerCommand::SetShuffle(_) | PlayerCommand::Guests(Guest::Smart(_))
             | PlayerCommand::SetRepeat(_) | PlayerCommand::CycleRepeat | PlayerCommand::SetAutoAdvance(_)
                 if self.queue.before_dj.is_some() => {}
             PlayerCommand::SetBlockedArtists(artists) => {
@@ -2650,6 +2676,7 @@ impl Engine {
             PlayerCommand::SetEqualizer { enabled, gains } => {
                 self.eq.set(enabled, &gains);
             }
+            PlayerCommand::Normalize(level) => self.set_normalize(level),
             PlayerCommand::SetTranspose(transpose) => {
                 self.transpose = transpose;
                 self.apply_transpose();
@@ -2658,8 +2685,8 @@ impl Engine {
                 self.voice = if voice.is_finite() { voice.clamp(0., 1.) } else { 1. };
                 self.apply_transpose()
             }
-            PlayerCommand::EvenOut(on) => self.even_out(on),
             PlayerCommand::Guests(what) => self.guests(what),
+            PlayerCommand::SetPaces(paces) => self.set_paces(paces),
             PlayerCommand::ToggleShuffle => {
                 self.queue.toggle_shuffle();
                 self.sync_queue_state();
@@ -2705,11 +2732,10 @@ impl Engine {
             }
             PlayerCommand::SetPace(pace) => {
                 self.state.pace = if pace.is_finite() { pace.clamp(0.5, 3.) } else { 1. };
-                self.apply_speed();
+                self.pace_speech();
                 self.sync_queue_state();
                 self.publish();
             }
-            PlayerCommand::SetSpeed(speed) => self.set_speed(speed),
             PlayerCommand::SetMarks(marks) => self.set_marks(marks),
             PlayerCommand::SkipQuiet(on) => self.skip_quiet(on),
             PlayerCommand::SetOutput(id) => {
@@ -2721,7 +2747,7 @@ impl Engine {
                 }
                 self.output = id;
                 self.state.away = goes;
-                self.queue.speed = if goes { 1. } else { self.state.song_speed.speed };
+                self.queue.paces = if goes { Default::default() } else { self.paces.clone() };
                 let sink = if goes { None } else { self.state.sink.take() };
                 if self.state.exclusive.take().is_some() || sink.is_some() {
                     self.publish()
@@ -2949,6 +2975,8 @@ impl Engine {
     fn play_audio(&mut self, track: Track, format: u32, mut audio: DecodedAudio) {
         // Level DJ narration before master volume, outside music EQ/effects.
         level_narration(&mut audio.samples);
+        let gain = self.voice_gain();
+        audio.samples.iter_mut().for_each(|x| *x *= gain);
         let output = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels,
             self.output.as_deref(), Arc::new(self.eq.for_speech()), self.state.volume, &stream_title(&track));
         let source = Source { codec: "", rate: audio.sample_rate, channels: audio.channels as u32, ..Default::default() };
@@ -3185,9 +3213,6 @@ impl Engine {
             self.prepare_blend(pos);
             if self.pending.is_some() {
                 continue;
-            }
-            if self.speed_due {
-                self.apply_speed()
             }
             self.go_around();
             if let Some(to) = self.over_quiet(pos) {
@@ -4179,6 +4204,10 @@ mod blends {
     /// Half a second of sound, four of silence and one of sound again. The registry knows it, and no list has it.
     pub(crate) const GAP: &str = "spotify:local:x:x:gap:5";
 
+    fn no_cache() -> AudioCache {
+        AudioCache::new(std::env::current_exe().unwrap().with_extension("no-cache"), 0)
+    }
+
     /// Four local songs of three seconds, and a player that is neither heard nor signed in.
     pub(crate) fn play(start: usize) -> (Player, Vec<Track>) {
         static SONGS: std::sync::LazyLock<Vec<Track>> = std::sync::LazyLock::new(|| {
@@ -4189,6 +4218,7 @@ mod blends {
             std::env::set_var("SPOTIFY_ACCESS_TOKEN", "none");
             std::env::set_var("RUSTIFY_FIXTURE", &dir);
             std::fs::create_dir_all(&dir).unwrap();
+            let _ = std::fs::remove_dir_all(no_cache().dir());
             let mut files: Vec<_> = ["a", "b", "c", "d", "gap"].map(|title| {
                 let path = dir.join(format!("{title}.wav"));
                 let (uri, frames, silent) = if title == "gap" { (GAP.into(), 44_000, 4_000..36_000) } else { (format!("spotify:local:x:x:{title}:3"), 24_000, 0..0) };
@@ -4212,7 +4242,7 @@ mod blends {
         let tracks = SONGS.clone();
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let session = rt.block_on(AuthSession::from_default()).unwrap();
-        let player = Player::spawn_with(session, AudioCache::new(std::env::current_exe().unwrap().with_extension("no-cache"), 0));
+        let player = Player::spawn_with(session, no_cache());
         player.play_context("Mix".into(), CONTEXT.into(), tracks.clone(), start);
         until(&player, "the start", |s| s.playing);
         assert_eq!(player.snapshot().audio_backend, "silent lab output");
@@ -4232,6 +4262,17 @@ mod blends {
     }
     pub(crate) fn title(state: &PlayerState) -> &str {
         &state.now_playing.as_ref().unwrap().title
+    }
+
+    #[test]
+    fn songs_on_this_computer_are_measured_when_they_play_and_when_they_are_next() {
+        let (player, tracks) = play(0);
+        let levels = no_cache().levels();
+        until(&player, "both levels", |_| tracks[..2].iter().all(|t| levels.get(&t.uri).is_some()));
+        let song = levels.get(&tracks[0].uri).unwrap().song;
+        // A saw of 100 Hz with peaks at a quarter of full scale.
+        assert!((-20. ..-14.).contains(&song.level) && (song.peak + 12.2).abs() < 0.1, "{song:?}");
+        assert_eq!(levels.get(&tracks[1].uri).unwrap().song, song);
     }
 
     #[test]
@@ -4340,7 +4381,6 @@ mod blends {
         let mut keys = Transpose::default();
         keys.set(&tracks[1].uri, 3);
         player.set_transpose(keys);
-        player.send(PlayerCommand::EvenOut(true));
         // Only that song has this key, so it is not the paused one that tells.
         let as_set = |what: &str, on: &dyn Fn(&PlayerState) -> bool| {
             until(&player, what, |s| {
@@ -4364,7 +4404,7 @@ mod blends {
     fn live_drafts_follow_the_audible_pair_after_the_bar_changes_song() {
         let (player, tracks) = play(0);
         player.send(mix(&tracks[..2]));
-        let before = until(&player, "overlap", |s| s.mixing && s.position_ms >= 600);
+        let before = until(&player, "overlap", |s| s.mixing && s.position_ms >= 300);
         let edit = |blend, audition| PlayerCommand::EditMix {
             context_uri: CONTEXT.into(), songs: [0, 1].map(|i| (tracks[i].uri.clone(), tracks[i].duration_ms)),
             blend, audition,
@@ -4375,7 +4415,7 @@ mod blends {
         player.send(edit(Some(changed), true));
         let after = until(&player, "live timing", |s| {
             assert!(s.mix_preview.is_none());
-            s.mixing_from.as_ref().is_some_and(|(a, b)| a == &tracks[0].uri && *b == changed) && s.position_ms >= 1000
+            s.mixing_from.as_ref().is_some_and(|(a, b)| a == &tracks[0].uri && *b == changed) && s.position_ms >= 700
         });
         assert_eq!(title(&after), "b");
         assert_eq!(before.playback_generation, after.playback_generation);

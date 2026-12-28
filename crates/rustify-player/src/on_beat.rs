@@ -117,7 +117,7 @@ impl Engine {
         let skims = self.on_beat.asked.replace(Instant::now()).is_some_and(|at| at.elapsed() < SKIMS);
         let (Some(track), Some(now), Some(player)) = (&self.pending, &self.state.now_playing, &self.player) else { return false };
         if skims || !self.state.is_playing() || self.state.mixing || self.state.ab_repeat != AbRepeat::Off || self.pending_seek.is_some()
-            || self.queue.speed != 1. || track.uri == now.uri || track.narration.is_some() || is_speech(track) || self.preview.is_some() || player.is_lost()
+            || self.pace(now) != 1. || self.pace(track) != 1. || track.uri == now.uri || track.narration.is_some() || is_speech(track) || self.preview.is_some() || player.is_lost()
             || self.jumps_within(player.position_ms(), LONGEST_WAIT + LATE + LEAD)
         {
             return false;
@@ -128,7 +128,7 @@ impl Engine {
         let Some(at) = at.filter(|_| player.drop_next()) else { return false };
         let blend = self.join_at(at, &now.uri, track);
         let track = self.pending.take().unwrap();
-        self.ask_level(&track);
+        self.measure(&track.uri);
         let load = (!rustify_core::local_files::is_local_uri(&track.uri) && self.cache.open(&track.uri).is_none())
             .then(|| self.loader.open(&track.uri, true));
         let since = Instant::now();
@@ -438,7 +438,7 @@ mod tests {
         assert!(came.mixing && (1_000..1_300).contains(&came.position_ms), "{}", came.position_ms);
         // At another speed no song waits for a beat.
         until(&player, "the end of the blend", |s| !s.mixing);
-        player.send(PlayerCommand::SetSpeed(Speed::new(1.25, true)));
+        player.send(PlayerCommand::SetPaces(Paces { all: 1.25, ..Default::default() }));
         std::thread::sleep(SKIMS);
         player.next();
         until(&player, "the one after that", |s| {

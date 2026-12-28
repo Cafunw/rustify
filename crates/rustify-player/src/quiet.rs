@@ -59,7 +59,7 @@ impl Engine {
     fn skips(&self, track: &Track) -> Vec<(u32, u32)> {
         let Some(quiet) = self.quiet.known.get(&track.uri).filter(|_| self.quiet.on != SkipQuiet::Off && track.narration.is_none()) else { return Vec::new() };
         // A mix knows where its songs begin and end.
-        let edges = self.queue.album_in_order(track).is_none() && self.queue.next_blend(track).is_none();
+        let edges = self.queue.album_in_order(&track.uri).is_none() && self.queue.next_blend(track).is_none();
         skipped(quiet, track.duration_ms as u32, self.quiet.on, edges)
     }
     /// Tells what is skipped of the song that plays, and where it ends.

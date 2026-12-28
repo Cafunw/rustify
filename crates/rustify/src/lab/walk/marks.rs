@@ -14,8 +14,8 @@ async fn song_speed() {
             play_sound(&mut w, "water").await;
             w.wait().await;
             let speed = |w: &mut Walk| {
-                let s = w.desk().player.snapshot().song_speed;
-                (s.speed, s.keep)
+                let now = w.desk().player.snapshot().speed();
+                (now, w.desk().extra.paces.keep)
             };
             assert!(w.node("Playback speed: 1×").is_none(), "nothing on the bar says what is as usual");
             w.click("More controls");
@@ -26,7 +26,7 @@ async fn song_speed() {
             w.wait().await;
             w.save(&format!("speed-{tag}-usual"));
             let chip = w.node("Slowed").unwrap().rect;
-            let menu = Rect { min: chip.min - vec2(8., 66.), max: chip.min + vec2(292., 170.) };
+            let menu = Rect { min: chip.min - vec2(8., 66.), max: chip.min + vec2(292., 210.) };
             w.click("Slowed");
             w.strip(&format!("speed-{tag}-slows"), menu, 24, 3);
             w.wait().await;
@@ -59,6 +59,24 @@ async fn song_speed() {
             let fast = speed(&mut w).0;
             assert!((1.3..1.5).contains(&fast), "{fast}");
             w.save(&format!("speed-{tag}-fast"));
+            // It holds for all songs, or for this one alone.
+            for own in [1, 0] {
+                w.click("For all songs");
+                w.wait().await;
+                let paces = w.desk().extra.paces.clone();
+                assert_eq!((paces.songs.len(), paces.all == 1., speed(&mut w).0), (own, own == 1, fast), "{tag}");
+                w.save(&format!("speed-{tag}-own-{own}"));
+                if own == 1 {
+                    // It stays the only one, also when it was as fast as the others for a moment.
+                    for (name, to) in [("Normal", 1.), ("Slowed", 0.8), ("Normal", 1.), ("Sped up", 1.25)] {
+                        w.click(name);
+                        w.wait().await;
+                        assert_eq!((speed(&mut w).0, w.desk().extra.paces.all), (to, 1.), "{tag}");
+                    }
+                    w.desk().set_song_speed(fast);
+                    w.wait().await;
+                }
+            }
             w.click("Keep pitch");
             w.tap(Key::Escape);
             w.at(vec2(4., 4.));
@@ -208,7 +226,7 @@ async fn skipped_silence() {
         let mut w = Walk::new(NORMAL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
         w.go(Route::Settings).await;
-        w.scroll_to("Same loudness for all songs", 200.).await;
+        w.scroll_to("Everywhere", 300.).await;
         w.save(&format!("silence-{tag}-off"));
         // Four silent seconds, a song, half a minute of nothing, and a hidden one.
         play_parts(&mut w, "water", 1, "hidden", 120, |t| (4. ..50.).contains(&t) || (80. ..116.).contains(&t)).await;
