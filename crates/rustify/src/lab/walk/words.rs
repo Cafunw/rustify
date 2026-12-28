@@ -201,7 +201,7 @@ async fn the_own_past_comes_back() {
         w.save(&shot("4-week"));
 
         // Who does not want that turns it off, and it is gone at once.
-        w.go(Route::Settings).await;
+        w.adjust().await;
         w.scroll_to("Your memories on Home", 300.).await;
         w.save(&shot("5-settings"));
         w.click("Your memories on Home");
