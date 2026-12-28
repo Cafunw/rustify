@@ -39,7 +39,7 @@ async fn songs_get_stars_and_tags() {
             if small {
                 w.scroll_to(&songs[0], 300.).await
             }
-            w.right_press(song_row(&w, &songs[0]).center());
+            w.right_press(w.song_at(&songs[0]));
             w.frames(40);
             w.save(&shot("menu"));
             w.click("Stars and tags");

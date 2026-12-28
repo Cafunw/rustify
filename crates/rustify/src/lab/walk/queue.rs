@@ -268,7 +268,7 @@ async fn songs_play_after_the_album() {
         let album = coming(&mut w);
         assert!(album.len() > 2 && w.desk().audio.context_uri.starts_with("spotify:album:"), "{tag}: an album plays");
         // Out of the menu of a song, with the pointer.
-        let row = w.top(&songs[0]);
+        let row = w.song_at(&songs[0]);
         w.right_press(row);
         w.wait().await;
         w.save(&shot("menu"));

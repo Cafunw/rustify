@@ -329,7 +329,7 @@ async fn songs_have_notes() {
         let shot = |s: &str| format!("e7-notes-{tag}-{s}");
         let words = "Mira played this on the way home from the lake, with the windows down and nobody talking.";
         let song = names[2].clone();
-        let at = w.top(&song);
+        let at = w.song_at(&song);
         w.right_press(at);
         w.frames(30);
         w.save(&shot("menu"));
@@ -365,7 +365,7 @@ async fn songs_have_notes() {
         assert_eq!(titles(&mut w, "m_kitchen")[0], song, "{tag}");
         assert!(song_row(&w, &song).contains(w.top(&mark)), "{tag}: it went with the song");
         // Taken out of the playlist and back.
-        let at = w.top(&song);
+        let at = w.song_at(&song);
         w.right_press(at);
         w.frames(20);
         w.click("Remove from playlist");
@@ -407,7 +407,7 @@ async fn songs_have_notes() {
         // The list of another person has none.
         w.go(list("m_rain")).await;
         let theirs = titles(&mut w, "m_rain")[0].clone();
-        let at = w.top(&theirs);
+        let at = w.song_at(&theirs);
         w.right_press(at);
         w.frames(20);
         assert!(w.find("Add note").is_none(), "{tag}");

@@ -200,7 +200,7 @@ async fn a_song_tells_which_playlists_have_it() {
 
             // Out of the other one from here, which is not even open, and back in.
             w.desk().pages.remove(&list("m_kitchen"));
-            w.right_press(w.find(&song).expect("the song"));
+            w.right_press(w.song_at(&song));
             w.frames(40);
             held(&mut w);
             let mut kitchen = w.find("Kitchen radio").expect("the playlist in the menu");
