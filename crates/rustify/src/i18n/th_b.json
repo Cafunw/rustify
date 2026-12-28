@@ -1250,6 +1250,7 @@
  "Play here": "เล่นที่นี่",
  "Play on this computer again": "กลับมาเล่นบนคอมพิวเตอร์เครื่องนี้",
  "Play {song}, last played by {name}": "เล่น {song} ซึ่ง {name} เล่นล่าสุด",
+ "Play {song}, which {name} listens to": "เล่น {song} ที่ {name} กำลังฟังอยู่",
  "Played in the last day": "เล่นใน 1 วันที่ผ่านมา",
  "Played in the last month": "เล่นใน 1 เดือนที่ผ่านมา",
  "Played in the last {count} days": "เล่นใน {count} วันที่ผ่านมา",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "การตั้งค่าธีม การซูม และประสิทธิภาพ",
  "Theme settings": "การตั้งค่าธีม",
  "Reset theme settings": "รีเซ็ตการตั้งค่าธีม",
- "Color from the cover": "สีจากภาพปก"
+ "Color from the cover": "สีจากภาพปก",
+ "now": "ตอนนี้"
 }

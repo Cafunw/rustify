@@ -1250,6 +1250,7 @@
  "Play here": "Hier afspelen",
  "Play on this computer again": "Weer op deze computer afspelen",
  "Play {song}, last played by {name}": "{song} afspelen, laatst beluisterd door {name}",
+ "Play {song}, which {name} listens to": "{song} afspelen, nu beluisterd door {name}",
  "Played in the last day": "Afgelopen dag afgespeeld",
  "Played in the last month": "Afgelopen maand afgespeeld",
  "Played in the last {count} days": "Afgelopen {count} dagen afgespeeld",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Thema-instellingen, zoom en prestaties",
  "Theme settings": "Thema-instellingen",
  "Reset theme settings": "Thema-instellingen resetten",
- "Color from the cover": "Kleur van de hoes"
+ "Color from the cover": "Kleur van de hoes",
+ "now": "nu"
 }

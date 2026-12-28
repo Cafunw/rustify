@@ -1250,6 +1250,7 @@
  "Play here": "ここで再生",
  "Play on this computer again": "このコンピューターでの再生に戻す",
  "Play {song}, last played by {name}": "{name}が最後に再生した{song}を再生",
+ "Play {song}, which {name} listens to": "{name}が再生中の{song}を再生",
  "Played in the last day": "過去1日以内に再生",
  "Played in the last month": "過去1か月以内に再生",
  "Played in the last {count} days": "過去{count}日以内に再生",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "テーマの設定、ズーム、パフォーマンス",
  "Theme settings": "テーマの設定",
  "Reset theme settings": "テーマの設定をリセット",
- "Color from the cover": "アートワークの色"
+ "Color from the cover": "アートワークの色",
+ "now": "たった今"
 }

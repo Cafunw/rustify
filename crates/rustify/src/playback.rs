@@ -540,13 +540,12 @@ impl Desk {
             return;
         }
         if let Some(target) = remote {
-            if let Some(rv) = self.v.connect_volume.as_mut() {
-                rv.target = target;
+            if let Some(rv) = self.v.connect_volume.as_mut().filter(|rv| rv.target == target) {
                 rv.value = v;
                 rv.changed_at = now;
             } else {
                 self.v.connect_volume = Some(RemoteVolume {
-                    target, value: v, changed_at: now, sent_at: f64::NEG_INFINITY,
+                    target, value: v, changed_at: now, sent: None,
                 });
             }
         } else {
@@ -864,27 +863,34 @@ impl Desk {
         };
         let flat = css::spotify();
         let (shuffle, shuffles) = self.shuffle_look(true);
+        let mix_on = self.extra.global_mix.on;
         for (dx, i, label, on, shown) in [
             (-104f32, shuffle, shuffles, a.shuffle, !dj),
             (-54., Icon::Backward, tr("Previous"), false, true),
             (54., Icon::Forward, tr("Next"), false, true),
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
+            (154., Icon::Crossfade, tr("Mix all songs"), mix_on, !dj),
         ] {
             let drawn = match i {
-                Icon::Backward if flat => Icon::SkipBack,
-                Icon::Forward if flat => Icon::SkipForward,
+                Icon::Backward if flat && !css::see_through() => Icon::SkipBack,
+                Icon::Forward if flat && !css::see_through() => Icon::SkipForward,
                 i => i,
             };
             let at = mid + vec2(dx * k, 0.);
             if let Some(ring) = self.next_ring(ui.ctx).filter(|_| i == Icon::Forward) {
                 ring.draw(ui, at, 38. * k)
             }
-            if shown && icon(ui, dx as i32, Rect::from_center_size(at, Vec2::splat(38. * k)), drawn, label, on) {
+            let b = Rect::from_center_size(at, Vec2::splat(38. * k));
+            if i == Icon::Crossfade {
+                self.v.mix_button = b;
+            }
+            if shown && icon(ui, dx as i32, b, drawn, label, on) {
                 match i {
                     Icon::Shuffle | Icon::SmartShuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
                     Icon::Forward => self.skip(1),
                     Icon::Music => self.dj_skip_speech(ui.ctx),
+                    Icon::Crossfade => ui.ctx.toggle_popup(Self::mix_menu_id()),
                     _ => self.cycle_repeat_active(),
                 }
             }
@@ -946,7 +952,8 @@ impl Desk {
         if !speaking {
             self.progress(ui, sub(a, mid - mid_w * 0.5, 47., mid_w, 32.));
         }
-        let (mut tools, mut spare) = Tool::fitting(w - 10. - mid - mid_w * 0.5 - 12., dj);
+        // The last button of the transport is further out than a short seek line.
+        let (mut tools, mut spare) = Tool::fitting(w - 10. - mid - (mid_w * 0.5).max(150.) - 12., dj);
         self.v.away.shown = tools.contains(&Tool::Away) && self.can_go_away();
         if !self.v.away.shown && tools.contains(&Tool::Away) {
             tools.retain(|t| *t != Tool::Away);
@@ -1079,7 +1086,7 @@ impl Desk {
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
         let (mut close, mut song, mut key, mut show, mut signal, mut away, mut visual, mut length, mut why) = (false, false, false, false, false, false, false, false, false);
-        let (mut speed, mut part) = (false, false);
+        let (mut speed, mut part, mut mix) = (false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full, own, find, sing] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen, shortcuts::Action::OwnWindow, shortcuts::Action::ShowPlaying, shortcuts::Action::SingAlong].map(|a| self.extra.shortcuts.label(a));
         let shapes = self.extra.shortcuts.label(shortcuts::Action::Visualizer);
@@ -1124,6 +1131,9 @@ impl Desk {
                 let (i, label) = if audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
                 if ui.add(MenuItem::new(label).icon(i).checked(audio.repeat != RepeatMode::Off)).clicked() {
                     self.cycle_repeat_active()
+                }
+                if ui.add(MenuItem::new(tr("Mix all songs")).icon(Icon::Crossfade).checked(self.extra.global_mix.on)).clicked() {
+                    (close, mix) = (true, true)
                 }
             }
             if let Some(t) = audio.now_playing.as_ref().filter(|t| all && width < SMALL_BAR && t.narration.is_none() && !local_files::is_local_uri(&t.uri)) {
@@ -1268,6 +1278,10 @@ impl Desk {
             self.v.key_menu = transpose::SongMenu::from_more(self.v.more);
             ctx.set_popup(Self::key_menu_id(), true)
         }
+        if mix {
+            self.v.mix_button = self.v.more;
+            ctx.set_popup(Self::mix_menu_id(), true)
+        }
     }
     pub fn full_screen(&mut self) {
         if self.v.apart {
@@ -1408,11 +1422,7 @@ impl Desk {
                 return;
             }
             let t = &entry.item.track;
-            let hovered = ui
-                .ctx
-                .input
-                .pointer
-                .is_some_and(|p| b.contains(p) && ui.clip.contains(p));
+            let hovered = ui.pointer_in(b);
             let h = ui
                 .ctx
                 .animate_bool(ui.make_id((id, &entry.key, "hover")), hovered, Tuning::SNAP);

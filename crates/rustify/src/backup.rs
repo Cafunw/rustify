@@ -69,12 +69,12 @@ impl Part {
             ],
             Look => &[
                 "skin", "appearance", "icon", "compact", "library_view", "library_width", "folded", "side_order", "side_hidden", "song_columns",
-                "columns", "artists_width", "spotify_panel", "side_width", "zoom", "plain", "custom_css", "shapes", "theme",
-                "theme_background", "colors", "glass", "record_grid", "beat", "visual", "theme_settings", "glasses",
+                "columns", "artists_width", "spotify_panel", "side_width", "zoom", "plain", "custom_css", "shapes", "theme_colors",
+                "theme_background", "palettes", "glass", "record_grid", "beat", "visual", "theme_settings", "glasses",
             ],
             Equalizer => &["eq_enabled", "eq_gains", "eq_preset", "eq_pro", "eq_detail", "eq_preamp", "eq_no_spectrum", "eq_effect", "eq_crossfeed", "eq_balance", "eq_headphones", "eq_saved", "eq_name"],
             Keys => &["no_keys", "shortcuts", "hotkeys"],
-            Mixes => &["mixes", "transpose", "paces", "mix_effects", "marks"],
+            Mixes => &["mixes", "transpose", "paces", "mix_effects", "marks", "global_mix"],
             Library => &["library_sort", "album_order", "playlist_order", "record_order", "playlist_sort", "show_sort", "heard", "blocked_artists", "ai_allowed", "places", "filters", "smart", "goals", "row_notes", "prompts"],
             Stats | Stars => &[],
         }
@@ -87,10 +87,10 @@ impl Part {
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
 /// others in or sends something to them.
-const STAYS: [&str; 28] = [
+const STAYS: [&str; 32] = [
     "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
     "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "eq_sink", "eq_ears", "playlist_covers", "download_dir", "custom", "pre_saved",
-    "listenbrainz", "lastfm", "cast_used", "translate",
+    "listenbrainz", "lastfm", "cast_used", "translate", "desk_lyrics_place", "next_card_place", "own_player_place", "town",
 ];
 /// The same for the settings of the player, all of which are among the settings.
 const PLAYER: [&str; 3] = ["auto_advance", "autoplay", "audio_cache_limit_mb"];
@@ -161,6 +161,17 @@ fn keep_own(file: &mut Value, mine: &Value) {
         _ => {}
     }
 }
+/// Up to 0.2.1 all themes had one color theme and one set of colors, and such files are around.
+fn by_theme(file: &mut Map<String, Value>) {
+    let Some(look) = file.get_mut(Look.key()).and_then(Value::as_object_mut) else { return };
+    let skin = look.get("skin").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default();
+    if let Some(Value::String(id)) = look.remove("theme").filter(|id| id != "") {
+        look.entry("theme_colors").or_insert_with(|| json!({ themes::official(skin): id }));
+    }
+    if let Some(Value::Object(colors)) = look.remove("colors").filter(|c| c.as_object().is_some_and(|c| !c.is_empty())) {
+        look.entry("palettes").or_insert_with(|| json!({ themes::official(Skin::Spotify): colors }));
+    }
+}
 /// Puts the fields of these parts into the settings. What this version does not understand is left out.
 fn unpack(extra: &mut Extras, prefs: &mut user_data::Preferences, parts: &[Part], file: &Map<String, Value>) {
     let mut all = fields_of(extra);
@@ -218,7 +229,7 @@ fn tidy(e: &mut Extras) {
         })
     }
     // It becomes the name of a file.
-    e.theme = e.theme.take().filter(|id| themes::is_id(id));
+    e.theme_colors.retain(|_, id| themes::is_id(id));
     e.validate_eq()
 }
 
@@ -252,12 +263,13 @@ impl Found {
     }
     /// An error says whether the file is too new.
     fn parse(bytes: &[u8]) -> Result<Self, bool> {
-        let Ok(Value::Object(file)) = serde_json::from_slice(bytes) else { return Err(false) };
+        let Ok(Value::Object(mut file)) = serde_json::from_slice(bytes) else { return Err(false) };
         match file.get("rustify").and_then(Value::as_u64) {
             Some(1..=FORMAT) => {}
             Some(n) if n > FORMAT => return Err(true),
             _ => return Err(false),
         }
+        by_theme(&mut file);
         let there = |p: &Part| file.get(p.key()).is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty()) || v.as_array().is_some_and(|a| !a.is_empty()));
         let parts: Vec<_> = Part::ALL.into_iter().filter(there).map(|p| (p, true)).collect();
         if parts.is_empty() { Err(false) } else { Ok(Self { file: Arc::new(file), parts }) }
@@ -485,8 +497,11 @@ impl Desk {
                 let parts: Vec<_> = found.parts.iter().filter(|p| p.1).map(|p| p.0).collect();
                 let mut file = (*found.file).clone();
                 // A color theme whose name was taken has another one here.
-                if let Some(name) = file.get(Look.key()).and_then(|l| written.renamed.get(l["theme"].as_str()?)).cloned() {
-                    file[Look.key()]["theme"] = name.into()
+                let chosen = file.get_mut(Look.key()).and_then(|l| l.get_mut("theme_colors")?.as_object_mut());
+                for id in chosen.into_iter().flat_map(|c| c.values_mut()) {
+                    if let Some(name) = id.as_str().and_then(|id| written.renamed.get(id)) {
+                        *id = name.clone().into()
+                    }
                 }
                 let fields = split(&self.extra, &self.prefs);
                 for part in &parts {
@@ -604,7 +619,8 @@ mod tests {
     }
 
     fn full() -> (Extras, user_data::Preferences) {
-        let mut e = Extras { lyric_size: 2, zoom: 1, offset: 300, skin: Some(Skin::Spotify), theme: Some("night-sky".into()), ..Default::default() };
+        let mut e = Extras { lyric_size: 2, zoom: 1, offset: 300, skin: Some(Skin::Spotify), ..Default::default() };
+        e.set_color_theme(Some("night-sky"));
         // Everything that is nobody else's business.
         e.connect_id = "SECRET-connect".into();
         e.output = Some("SECRET-output".into());
@@ -649,6 +665,9 @@ mod tests {
         // No field is in two parts, and none that stays is in one.
         let listed: Vec<_> = Part::ALL.iter().flat_map(|p| p.fields()).copied().chain(STAYS).collect();
         assert_eq!(listed.iter().collect::<HashSet<_>>().len(), listed.len());
+        // Whatever is no switch and no number has to be in one of them, or nobody gets it back.
+        let forgotten: Vec<_> = fields_of(&Extras::default()).into_iter().filter(|(k, v)| !v.is_boolean() && !v.is_number() && !listed.contains(&k.as_str())).map(|f| f.0).collect();
+        assert!(forgotten.is_empty(), "{forgotten:?}");
         // Text and lists that nobody has listed stay here.
         assert!(!Settings.has("new_token", &json!("a")) && !Settings.has("new_list", &json!(["a"])) && Settings.has("new_switch", &json!(true)));
         assert!(!Settings.has("translate", &json!(true)), "nobody else decides who gets the lyrics");
@@ -671,6 +690,15 @@ mod tests {
         assert_eq!((mine.transpose.songs.len(), mine.mixes.len(), mine.places.len()), (1, 1, 1));
         unpack(&mut mine, &mut prefs, &Part::ALL, &before);
         assert_eq!(pack(&mine, &prefs), before, "as it was");
+    }
+    #[test]
+    fn colors_of_older_files_go_to_their_theme() {
+        let text = r#"{"rustify": 1, "look": {"skin": "Apple", "theme": "nord", "colors": {"accent": 3516772}}}"#;
+        let found = Found::parse(text.as_bytes()).ok().unwrap();
+        let (mut e, mut p) = (Extras::default(), user_data::Preferences::default());
+        unpack(&mut e, &mut p, &Part::ALL, &found.file);
+        assert_eq!((e.skin, e.color_theme(), e.theme_colors.len()), (Some(Skin::Apple), Some("nord"), 1));
+        assert_eq!(e.palettes.iter().map(|p| (p.0.as_str(), p.1.accent)).collect::<Vec<_>>(), [("spotify", Some(3516772))]);
     }
     #[test]
     fn files_of_this_computer_keep_their_settings() {
@@ -710,7 +738,7 @@ mod tests {
         let found = Found::parse(text.as_bytes()).ok().unwrap();
         let (mut e, mut p) = (Extras::default(), user_data::Preferences::default());
         unpack(&mut e, &mut p, &Part::ALL, &found.file);
-        assert_eq!((e.lyric_size, e.zoom, e.library_width, e.theme.as_deref(), e.eco), (2, ZOOM_STEPS, 0., None, true));
+        assert_eq!((e.lyric_size, e.zoom, e.library_width, e.color_theme(), e.eco), (2, ZOOM_STEPS, 0., None, true));
         assert_eq!((e.connect_id.as_str(), e.control, e.output.as_deref(), e.eq_enabled), ("", false, None, false));
         assert!(e.pace.is_none_or(|p| p <= 3.) && p.autoplay && p.audio_cache_limit_mb == 64);
         assert_eq!(e.shapes["glass"].len(), 1);

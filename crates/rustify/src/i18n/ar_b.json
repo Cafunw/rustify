@@ -1250,6 +1250,7 @@
  "Play here": "التشغيل هنا",
  "Play on this computer again": "التشغيل على هذا الكمبيوتر مجددًا",
  "Play {song}, last played by {name}": "تشغيل {song}، آخر من شغّلها {name}",
+ "Play {song}, which {name} listens to": "تشغيل {song}، يستمع إليها {name} الآن",
  "Played in the last day": "شُغِّلت خلال اليوم الأخير",
  "Played in the last month": "شُغِّلت خلال الشهر الأخير",
  "Played in the last {count} days": "شُغِّلت خلال الأيام الـ {count} الأخيرة",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "إعدادات السمة والتكبير والأداء",
  "Theme settings": "إعدادات السمة",
  "Reset theme settings": "إعادة ضبط إعدادات السمة",
- "Color from the cover": "اللون من الغلاف"
+ "Color from the cover": "اللون من الغلاف",
+ "now": "الآن"
 }

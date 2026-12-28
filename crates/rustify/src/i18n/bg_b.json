@@ -1250,6 +1250,7 @@
  "Play here": "Пускане тук",
  "Play on this computer again": "Отново на този компютър",
  "Play {song}, last played by {name}": "Пускане на {song}, последно слушана от {name}",
+ "Play {song}, which {name} listens to": "Пускане на {song}, която {name} слуша сега",
  "Played in the last day": "Слушани през последния ден",
  "Played in the last month": "Слушани през последния месец",
  "Played in the last {count} days": "Слушани през последните {count} дни",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Настройки на темата, мащаб и производителност",
  "Theme settings": "Настройки на темата",
  "Reset theme settings": "Нулиране на настройките на темата",
- "Color from the cover": "Цвят от обложката"
+ "Color from the cover": "Цвят от обложката",
+ "now": "сега"
 }

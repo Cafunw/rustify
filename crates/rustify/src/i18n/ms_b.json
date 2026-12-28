@@ -1250,6 +1250,7 @@
  "Play here": "Mainkan di sini",
  "Play on this computer again": "Mainkan semula pada komputer ini",
  "Play {song}, last played by {name}": "Mainkan {song}, terakhir dimainkan oleh {name}",
+ "Play {song}, which {name} listens to": "Mainkan {song}, sedang didengari oleh {name}",
  "Played in the last day": "Dimainkan dalam sehari lepas",
  "Played in the last month": "Dimainkan dalam sebulan lepas",
  "Played in the last {count} days": "Dimainkan dalam {count} hari lepas",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Tetapan tema, zum dan prestasi",
  "Theme settings": "Tetapan tema",
  "Reset theme settings": "Tetapkan semula tetapan tema",
- "Color from the cover": "Warna daripada seni kulit"
+ "Color from the cover": "Warna daripada seni kulit",
+ "now": "baru sahaja"
 }

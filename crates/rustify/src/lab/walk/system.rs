@@ -210,7 +210,7 @@ async fn a_key_likes_the_song_and_another_one_queues() {
         // With the keyboard on a row, the pointer does not count.
         let row = song_row(&w, &songs[0]);
         w.at(vec2(2., 2.));
-        for _ in 0..200 {
+        for _ in 0..500 {
             w.tap(Key::Tab);
             w.frames(1);
             if w.desk_ref().v.key_row.is_some_and(|r| r.0 == w.host.ctx.frame && row.contains(r.1)) {

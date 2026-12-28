@@ -1250,6 +1250,7 @@
  "Play here": "Αναπαραγωγή εδώ",
  "Play on this computer again": "Αναπαραγωγή ξανά σε αυτόν τον υπολογιστή",
  "Play {song}, last played by {name}": "Αναπαραγωγή: {song}, τελευταία ακρόαση από {name}",
+ "Play {song}, which {name} listens to": "Αναπαραγωγή: {song}, ακούει τώρα: {name}",
  "Played in the last day": "Έπαιξαν την τελευταία ημέρα",
  "Played in the last month": "Έπαιξαν τον τελευταίο μήνα",
  "Played in the last {count} days": "Έπαιξαν τις τελευταίες {count} ημέρες",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Ρυθμίσεις θέματος, ζουμ και απόδοση",
  "Theme settings": "Ρυθμίσεις θέματος",
  "Reset theme settings": "Επαναφορά ρυθμίσεων θέματος",
- "Color from the cover": "Χρώμα από το εξώφυλλο"
+ "Color from the cover": "Χρώμα από το εξώφυλλο",
+ "now": "τώρα"
 }

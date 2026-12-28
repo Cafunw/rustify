@@ -355,7 +355,7 @@ async fn a_jam_has_one_queue_for_all() {
             linked(&mut w);
             // Nobody who did not turn it on sees any of it.
             w.scroll_to(&songs[1], if small { 300. } else { 420. }).await;
-            w.right_press(w.top(&songs[1]));
+            w.right_press(w.song_at(&songs[1]));
             w.frames(40);
             w.save(&shot("menu-without"));
             assert!(w.find("Add to queue").is_some() && w.find("Start a Jam").is_none(), "{tag}");
@@ -374,7 +374,7 @@ async fn a_jam_has_one_queue_for_all() {
             assert!(w.desk().extra.jam && !w.desk().v.jam.is_on(), "{tag}: it is only looked up");
             w.scroll_to(&songs[1], if small { 300. } else { 420. }).await;
 
-            w.right_press(w.top(&songs[1]));
+            w.right_press(w.song_at(&songs[1]));
             w.frames(40);
             // A low window does not show the whole menu at once.
             if small {
@@ -516,7 +516,7 @@ async fn a_jam_of_a_friend_is_joined() {
             w.desk().v.pane = Pane::None;
             w.wait().await;
             w.scroll_to(&songs[2], 300.).await;
-            w.right_press(w.top(&songs[2]));
+            w.right_press(w.song_at(&songs[2]));
             w.frames(40);
             assert!(w.find("Start a Jam").is_none(), "{tag}: there is one already");
             w.click("Add to queue");

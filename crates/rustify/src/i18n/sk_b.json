@@ -1250,6 +1250,7 @@
  "Play here": "Prehrávať tu",
  "Play on this computer again": "Prehrávať zase na tomto počítači",
  "Play {song}, last played by {name}": "Prehrať „{song}“, naposledy počúva: {name}",
+ "Play {song}, which {name} listens to": "Prehrať „{song}“, práve počúva: {name}",
  "Played in the last day": "Prehrané za posledný deň",
  "Played in the last month": "Prehrané za posledný mesiac",
  "Played in the last {count} days": "Prehrané za posledných {count} dní",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Nastavenia motívu, priblíženie a výkon",
  "Theme settings": "Nastavenia motívu",
  "Reset theme settings": "Resetovať nastavenia motívu",
- "Color from the cover": "Farba z obalu"
+ "Color from the cover": "Farba z obalu",
+ "now": "teraz"
 }

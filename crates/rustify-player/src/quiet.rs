@@ -84,7 +84,7 @@ impl Engine {
         let end = self.state.now_playing.as_ref()?.duration_ms;
         let to = self.state.skips.iter().find(|s| (s.0 as u64..s.1 as u64).contains(&pos) && (s.1 as u64) < end)?.1 as u64;
         self.player.as_ref()?.seek_ms(to).ok()?;
-        self.state.position_ms = to;
+        let _ = self.accept_seek(to, Ok(()), true);
         self.length_after_seek(false);
         self.publish();
         Some(to)

@@ -188,6 +188,20 @@ pub fn bars_in(ui: &mut Ui, mid: Vec2, size: f32, playing: bool, color: Color) {
     }
     draw(ui, mid, size, levels, color)
 }
+/// The bars of music that plays somewhere else. Nobody here knows how loud it is, so they swing by themselves.
+pub fn bars_elsewhere(ui: &mut Ui, mid: Vec2, size: f32, still: bool, color: Color) {
+    let t = ui.ctx.time;
+    let levels = (!still).then(|| std::array::from_fn(|i| swing(t, i)));
+    if !still {
+        ask_again(ui.ctx)
+    }
+    draw(ui, mid, size, levels, color)
+}
+/// How high bar `i` is at `t` seconds: two waves that hardly ever meet again.
+fn swing(t: f64, i: usize) -> f32 {
+    let (quick, slow) = ([6.9, 8.3, 7.4, 9.1, 6.1][i], [2.3, 1.7, 2.9, 2.1, 2.6][i]);
+    (0.55 + 0.3 * (t * quick + i as f64 * 1.9).sin() + 0.15 * (t * slow).sin()) as f32
+}
 /// The bars of something that is muted.
 pub fn mute_bars(ui: &mut Ui, mid: Vec2, size: f32, color: Color) {
     draw(ui, mid, size, Some([0.; BANDS]), color)
@@ -225,6 +239,14 @@ pub fn light(ui: &mut Ui, a: Rect, corner: Corner, color: Color) {
     }
 }
 
+#[test]
+fn bars_of_others_never_stand_still() {
+    for t in (0..400).map(|n| n as f64 * 0.066) {
+        let now: [f32; BANDS] = std::array::from_fn(|i| swing(t, i));
+        assert!(now.iter().all(|l| (0.09..=1.001).contains(l)), "{now:?}");
+        assert!((0..BANDS).any(|i| (swing(t + 0.2, i) - now[i]).abs() > 0.05), "{t}");
+    }
+}
 #[test]
 fn bars_rise_and_sink_as_each_version_does() {
     let step = |skin, now, to| follow(skin, now, to, 0.066);

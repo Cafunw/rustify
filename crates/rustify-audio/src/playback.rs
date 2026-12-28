@@ -36,6 +36,76 @@ fn amplitude(slider: f32) -> f32 {
     if slider > 0. { 10f32.powf(2.5 * (slider.min(1.) - 1.)) } else { 0. }
 }
 
+/// How one output channel takes samples of a source frame. Stereo music sent to a multi-channel
+/// device is spread over its speakers, with no right-channel signal in the subwoofer and a balanced
+/// center mix; a mono device hears both sides instead of the left alone.
+#[derive(Clone, Copy)]
+enum Tap {
+    Silent,
+    One(usize, f32),
+    Two(usize, f32, usize, f32),
+}
+
+impl Tap {
+    fn sample(self, source: impl Fn(usize) -> f32) -> f32 {
+        match self {
+            Self::Silent => 0.,
+            Self::One(c, gain) => source(c) * gain,
+            Self::Two(a, ga, b, gb) => source(a) * ga + source(b) * gb,
+        }
+    }
+}
+
+fn output_taps(src: usize, dst: usize) -> Vec<Tap> {
+    let src = src.max(1);
+    let dst = dst.max(1);
+    if src == dst || src > 2 {
+        return (0..dst).map(|c| Tap::One(c % src, 1.)).collect();
+    }
+    const S: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let one = |c: usize, g: f32| Tap::One(c, g);
+    let left = |g: f32| one(0, g);
+    let right = |g: f32| one(1, g);
+    let center = Tap::Two(0, 0.5, 1, 0.5);
+    if src == 1 {
+        return (0..dst)
+            .map(|c| {
+                if matches!(dst, 6..=8) && c == 3 {
+                    Tap::Silent
+                } else if dst >= 3 && c >= 2 && !matches!(dst, 4 | 5) {
+                    one(0, S)
+                } else {
+                    one(0, 1.)
+                }
+            })
+            .collect();
+    }
+    match dst {
+        1 => vec![Tap::Two(0, 0.5, 1, 0.5)],
+        2 => vec![left(1.), right(1.)],
+        3 => vec![left(1.), right(1.), center],
+        4 => vec![left(1.), right(1.), left(S), right(S)],
+        5 => vec![left(1.), right(1.), center, left(S), right(S)],
+        6 => vec![left(1.), right(1.), center, Tap::Silent, left(S), right(S)],
+        7 => vec![left(1.), right(1.), center, Tap::Silent, center, left(S), right(S)],
+        8 => vec![left(1.), right(1.), center, Tap::Silent, left(S), right(S), left(S), right(S)],
+        _ => {
+            let mut out: Vec<Tap> = (0..dst)
+                .map(|c| match c {
+                    0 => left(1.),
+                    1 => right(1.),
+                    2 => center,
+                    3 => Tap::Silent,
+                    c if c % 2 == 0 => left(S),
+                    _ => right(S),
+                })
+                .collect();
+            out.truncate(dst);
+            out
+        }
+    }
+}
+
 /// On Windows cpal starts the output thread at normal priority unless its `realtime` feature is
 /// on. Register it with MMCSS so heavy CPU or disk load cannot starve the callback.
 #[cfg(target_os = "windows")]
@@ -519,7 +589,7 @@ struct Next {
     /// As it was asked for, and as it is with the outgoing song at its pace.
     planned: Blend,
     blend: Blend,
-    /// The paces of both songs that it was made for.
+    /// The paces of both songs that it was made for, and whether their pitch follows them.
     paces: [f32; 2],
     leave: u64,
     length: u64,
@@ -916,6 +986,7 @@ fn run_stream_producer(
     let (mut silent, mut began) = (0, 0.);
     // The plan of the song, and how many of it were behind it when it went on from here.
     let (mut plan, mut behind) = (Arc::<Vec<Leap>>::default(), 0);
+    let taps = output_taps(src_ch, dst_ch);
     let mut buf = Vec::new();
     let mut chunk = Vec::with_capacity(max_chunk);
     let target = (out_rate, dst_ch);
@@ -1032,14 +1103,14 @@ fn run_stream_producer(
                 passed.push_back(Ahead { at, by: by as f64 * dst_rate as f64 / src_rate as f64, counts: true })
             }
             let frac = (phase % one) as f32 / one as f32;
-            for c in 0..dst_ch {
-                let sc = c % src_ch;
+            let j = (i + 1).min(frames - 1);
+            for tap in &taps {
                 if let Some(between) = &between {
-                    chunk.push(between.at(&buf, src_ch, sc, i, frac));
+                    chunk.push(tap.sample(|sc| between.at(&buf, src_ch, sc, i, frac)));
                     continue;
                 }
-                let a = buf[i * src_ch + sc];
-                let b = buf[(i + 1).min(frames - 1) * src_ch + sc];
+                let a = tap.sample(|sc| buf[i * src_ch + sc]);
+                let b = tap.sample(|sc| buf[j * src_ch + sc]);
                 chunk.push(a + (b - a) * frac);
             }
             phase += ((src_rate << 16) as f64 * tempo.bend(made as u64)) as u64;
@@ -1527,6 +1598,7 @@ impl Player {
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_channels as usize);
         let mut level = amplitude(initial_volume);
         let mut splice = Splice::new(out_channels as usize, out_rate);
+        let taps = output_taps(src_channels, out_channels as usize);
         let mut next = 0;
         let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32], delay| {
             let now = Instant::now();
@@ -1569,10 +1641,9 @@ impl Player {
                 let base0 = i0 as usize * src_channels;
                 let base1 = i1 as usize * src_channels;
                 level += (volume - level).clamp(-fade_step, fade_step);
-                for c in 0..out_ch {
-                    let sc = c % src_channels;
-                    let s0 = *source.get(base0 + sc).unwrap_or(&0.0);
-                    let s1 = *source.get(base1 + sc).unwrap_or(&s0);
+                for (c, tap) in taps.iter().enumerate() {
+                    let s0 = tap.sample(|sc| *source.get(base0 + sc).unwrap_or(&0.0));
+                    let s1 = tap.sample(|sc| *source.get(base1 + sc).unwrap_or(&s0));
                     output[i * out_ch + c] = s0 + (s1 - s0) * frac;
                 }
                 let out = &mut output[i * out_ch..(i + 1) * out_ch];
@@ -2972,6 +3043,7 @@ mod blends {
         let song = Arc::new(Song::of(&reader, RATE, 1, reader.duration_ms));
         if let Some(tempo) = tempo {
             let mut q = song.queue.lock().unwrap();
+            (q.pace, q.way) = (tempo.rest(), tempo.way);
             (q.tempo, q.generation) = (tempo, 1);
         }
         let ours = song.clone();
@@ -2979,6 +3051,21 @@ mod blends {
         wait("the decoder", || ours.queue.lock().unwrap().is_ready());
         ours
     }
+    #[test]
+    fn a_record_moves_the_pitch_with_the_speed() {
+        let tone = (0..RATE * 8).map(|n| (n as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.5);
+        for pace in [0.5, 1.25] {
+            let song = start(wav(RATE, 1, tone.clone()), Some(Tempo::steady(0, pace, Way::Record)));
+            let mut mix = Mix::new(song.clone(), 1);
+            let mut blender = Blender::new(RATE, 1);
+            let out = play(&mut mix, &mut blender, (RATE as f32 * 0.8) as usize);
+            let ups = out.windows(2).filter(|w| w[0] < 0. && w[1] >= 0.).count() as f32;
+            let measured = ups * RATE as f32 / out.len() as f32;
+            assert!((mix.position() as f64 - 0.8 * RATE as f64 * pace as f64).abs() < 100., "{pace}: {}", mix.position());
+            assert!((measured - 220. * pace).abs() < 6., "{pace}: {measured} Hz at {}", mix.position());
+        }
+    }
+
     #[test]
     fn speech_goes_faster_from_where_it_is() {
         let tone = || (0..RATE * 20).map(|n| (n as f32 * std::f32::consts::TAU * 220. / RATE as f32).sin() * 0.5);
@@ -3320,6 +3407,34 @@ fn a_cut_in_the_sound_does_not_click() {
 }
 
 #[cfg(test)]
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    #[test]
+    fn stereo_spreads_over_surround_without_reaching_the_subwoofer() {
+        let sample = |taps: &[Tap], i: usize| taps[i].sample(|c| [0.8f32, -0.2][c]);
+        let taps = output_taps(2, 8);
+        assert_eq!(taps.len(), 8);
+        for (i, want) in [
+            (0, 0.8),
+            (1, -0.2),
+            (2, 0.3),
+            (3, 0.0),
+            (4, 0.8 * std::f32::consts::FRAC_1_SQRT_2),
+            (5, -0.2 * std::f32::consts::FRAC_1_SQRT_2),
+            (6, 0.8 * std::f32::consts::FRAC_1_SQRT_2),
+            (7, -0.2 * std::f32::consts::FRAC_1_SQRT_2),
+        ] {
+            assert!((sample(&taps, i) - want).abs() < 1e-6, "{i}");
+        }
+        let mono = output_taps(2, 1);
+        assert!((mono[0].sample(|c| [0.8f32, -0.2][c]) - 0.3).abs() < 1e-6);
+        let stereo = output_taps(1, 2);
+        assert_eq!([0, 1].map(|i| stereo[i].sample(|_| 0.5)), [0.5, 0.5]);
+    }
+}
+
 mod ring_tests {
     use super::*;
 

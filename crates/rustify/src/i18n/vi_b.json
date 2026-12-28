@@ -1250,6 +1250,7 @@
  "Play here": "Phát tại đây",
  "Play on this computer again": "Phát lại trên máy tính này",
  "Play {song}, last played by {name}": "Phát {song}, {name} đã nghe gần đây nhất",
+ "Play {song}, which {name} listens to": "Phát {song}, {name} đang nghe",
  "Played in the last day": "Đã phát trong 1 ngày qua",
  "Played in the last month": "Đã phát trong 1 tháng qua",
  "Played in the last {count} days": "Đã phát trong {count} ngày qua",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Cài đặt chủ đề, thu phóng và hiệu năng",
  "Theme settings": "Cài đặt chủ đề",
  "Reset theme settings": "Đặt lại cài đặt chủ đề",
- "Color from the cover": "Màu từ ảnh bìa"
+ "Color from the cover": "Màu từ ảnh bìa",
+ "now": "vừa xong"
 }

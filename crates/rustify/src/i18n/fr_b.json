@@ -1247,6 +1247,7 @@
  "Play here": "Lire ici",
  "Play on this computer again": "Reprendre la lecture sur cet ordinateur",
  "Play {song}, last played by {name}": "Lire {song}, dernière écoute de {name}",
+ "Play {song}, which {name} listens to": "Lire {song}, en cours d’écoute par {name}",
  "Played in the last day": "Écouté au cours du dernier jour",
  "Played in the last month": "Écouté au cours du dernier mois",
  "Played in the last {count} days": "Écouté ces {count} derniers jours",
@@ -1962,5 +1963,6 @@
  "Theme settings, zoom and performance": "Réglages du thème, zoom et performances",
  "Theme settings": "Réglages du thème",
  "Reset theme settings": "Réinitialiser les réglages du thème",
- "Color from the cover": "Couleur de la pochette"
+ "Color from the cover": "Couleur de la pochette",
+ "now": "à l'instant"
 }

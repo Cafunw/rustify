@@ -184,7 +184,7 @@ impl Engine {
         let Some(track) = self.take_turn() else { return false };
         self.pending = Some(track);
         self.pending_auto = false;
-        self.pending_seek = None;
+        self.defer_seek(None, false);
         true
     }
     /// The same for a change of the list that is shown. Where its rows are then, unless they are gone.
@@ -220,7 +220,7 @@ impl Engine {
     /// The output has left before the bar. The song that waited is the one to go on with on the next one.
     pub(super) fn begin_unheard(&mut self) -> bool {
         let Some(track) = self.take_turn() else { return false };
-        self.pending_seek = None;
+        self.defer_seek(None, false);
         self.begin_track(track);
         (self.state.playing, self.state.audio_loading) = (true, false);
         self.sync_queue_state();
@@ -247,7 +247,7 @@ impl Engine {
             }
             PlayerCommand::SeekMs(ms) => {
                 self.join_at_once();
-                self.pending_seek = Some(ms)
+                self.defer_seek(Some(ms), true)
             }
             // It has just begun.
             PlayerCommand::Previous if self.player.as_ref().is_some_and(|p| !p.drop_next()) => {

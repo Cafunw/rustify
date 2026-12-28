@@ -103,7 +103,7 @@ pub enum Event {
     /// What is known by now of the records that are waited for.
     Announced(Vec<rustify_core::prerelease::Announced>),
     /// The friends with their last songs, or why nobody knows them.
-    Friends(Result<Vec<rustify_core::friends::Friend>, friends::Trouble>),
+    Friends(Result<Vec<rustify_core::friends::Friend>, rustify_core::friends::FriendsError>),
     Cast(cast::News),
     Sharing(collab::News),
     Journey(journey::News),

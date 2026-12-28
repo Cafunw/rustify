@@ -102,7 +102,7 @@ impl Engine {
             self.state.ab_repeat.clear();
             self.refresh_duration();
             // The output takes no jumps while a part goes around.
-            self.go_around()
+            self.go_around(self.state.position_ms)
         }
         self.plan_length(None);
         self.publish()
@@ -116,14 +116,15 @@ impl Engine {
         let Some(player) = &self.player else {
             if !self.state.audio_loading {
                 self.lengthening.first = Some(leap);
-                (self.pending, self.pending_auto, self.pending_seek) = (self.state.now_playing.clone(), false, Some(at))
+                (self.pending, self.pending_auto) = (self.state.now_playing.clone(), false);
+                self.defer_seek(Some(at), true)
             }
             return;
         };
         if player.seek_ms(at).is_ok() {
             player.resume();
             (self.state.paused, self.state.playing) = (false, true);
-            self.state.position_ms = at;
+            let _ = self.accept_seek(at, Ok(()), true);
             self.plan_length(Some(leap));
             self.publish()
         }
@@ -181,7 +182,8 @@ impl Engine {
             player.add_leaps(&more);
             Arc::make_mut(&mut longer.plan).extend(more)
         }
-        self.state.position_ms = player.position_ms();
+        let at = player.position_ms();
+        let _ = self.accept_seek(at, Ok(()), true);
         self.publish()
     }
     /// Whether the song goes back before it gets to its end.

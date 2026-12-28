@@ -208,8 +208,9 @@ impl Engine {
             }
             PlayerCommand::SetPaused(false) => return true,
             PlayerCommand::SeekMs(ms) => {
-                self.state.position_ms = (*ms).min(self.state.duration_ms);
-                self.pending_seek = Some(self.state.position_ms);
+                let position = (*ms).min(self.state.duration_ms);
+                let _ = self.accept_seek(position, Ok(()), true);
+                self.defer_seek(Some(position), false)
             }
             _ => return false,
         }
@@ -229,7 +230,7 @@ impl Engine {
         if stopped {
             if now.as_ref().is_some_and(|now| now.id == away.sink.id) {
                 let at = self.pending_seek.unwrap_or(self.state.position_ms);
-                self.pending_seek = Some(at.saturating_sub(BEFORE));
+                self.defer_seek(Some(at.saturating_sub(BEFORE)), false);
                 self.outputs.fell = false;
                 self.step_back();
                 self.go_on_here();

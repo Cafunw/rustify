@@ -1250,6 +1250,7 @@
  "Play here": "I-play dito",
  "Play on this computer again": "I-play ulit sa computer na ito",
  "Play {song}, last played by {name}": "I-play ang {song}, huling na-play ni {name}",
+ "Play {song}, which {name} listens to": "I-play ang {song}, pinapakinggan ngayon ni {name}",
  "Played in the last day": "Na-play nitong huling araw",
  "Played in the last month": "Na-play nitong huling buwan",
  "Played in the last {count} days": "Na-play nitong huling {count} araw",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Mga setting ng theme, zoom at performance",
  "Theme settings": "Mga setting ng theme",
  "Reset theme settings": "I-reset ang mga setting ng theme",
- "Color from the cover": "Kulay mula sa cover"
+ "Color from the cover": "Kulay mula sa cover",
+ "now": "ngayon"
 }

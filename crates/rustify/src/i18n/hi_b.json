@@ -1250,6 +1250,7 @@
  "Play here": "यहां चलाएं",
  "Play on this computer again": "फिर से इस कंप्यूटर पर चलाएं",
  "Play {song}, last played by {name}": "{song} चलाएं, इसे पिछली बार {name} ने चलाया था",
+ "Play {song}, which {name} listens to": "{song} चलाएं, इसे अभी {name} सुन रहे हैं",
  "Played in the last day": "पिछले एक दिन में चलाए गए",
  "Played in the last month": "पिछले एक महीने में चलाए गए",
  "Played in the last {count} days": "पिछले {count} दिनों में चलाए गए",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "थीम की सेटिंग, ज़ूम और परफ़ॉर्मेंस",
  "Theme settings": "थीम की सेटिंग",
  "Reset theme settings": "थीम की सेटिंग रीसेट करें",
- "Color from the cover": "कवर का रंग"
+ "Color from the cover": "कवर का रंग",
+ "now": "अभी"
 }

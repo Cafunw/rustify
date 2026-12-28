@@ -232,6 +232,10 @@ pub fn sent_to(l: &PlaylistPage, want: &[Track]) -> Vec<Step> {
 pub fn show_as(l: &mut PlaylistPage, want: &[Track]) {
     if l.uids.len() == l.tracks.len() && !l.uids.iter().any(String::is_empty) {
         let kept = kept_rows(l, want).0;
+        l.added_by = match l.added_by.len() == l.tracks.len() {
+            true => kept.iter().map(|row| row.map_or_else(Default::default, |i| l.added_by[i].clone())).collect(),
+            false => Vec::new(),
+        };
         (l.uids, l.tracks) = want.iter().zip(kept).map(|(t, row)| row.map_or_else(|| (String::new(), t.clone()), |i| (l.uids[i].clone(), l.tracks[i].clone()))).unzip()
     }
 }

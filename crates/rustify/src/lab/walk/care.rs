@@ -181,7 +181,7 @@ async fn a_song_tells_which_playlists_have_it() {
             let song = songs[at].clone();
             let uri = fixture::all_tracks().into_iter().find(|t| t.title == song).expect("the song").uri;
             w.scroll_to(&song, 260.).await;
-            w.right_press(w.top(&song));
+            w.right_press(w.song_at(&song));
             w.frames(40);
             // The one that is open is known already, and the others are looked through now.
             held(&mut w);

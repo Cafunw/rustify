@@ -1250,6 +1250,7 @@
  "Play here": "Toista täällä",
  "Play on this computer again": "Toista taas tällä tietokoneella",
  "Play {song}, last played by {name}": "Toista {song}, viimeksi kuunnellut {name}",
+ "Play {song}, which {name} listens to": "Toista {song}, jota {name} kuuntelee nyt",
  "Played in the last day": "Toistettu viimeisen vuorokauden aikana",
  "Played in the last month": "Toistettu viimeisen kuukauden aikana",
  "Played in the last {count} days": "Toistettu viimeisten {count} päivän aikana",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Teeman asetukset, zoomaus ja suorituskyky",
  "Theme settings": "Teeman asetukset",
  "Reset theme settings": "Palauta teeman asetukset",
- "Color from the cover": "Väri kansikuvasta"
+ "Color from the cover": "Väri kansikuvasta",
+ "now": "nyt"
 }

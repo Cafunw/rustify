@@ -58,7 +58,7 @@ Releases without this message need a Developer ID and notarization
 
 ## Auto-updates
 
-The app checks GitHub Releases (`/repos/Davidonchik/rustify/releases/latest`)
+The app checks GitHub Releases (`/repos/Cafunw/rustify/releases/latest`)
 and shows an iOS-style update sheet with **Update Now** / **Not Now** buttons.
 After downloading and verifying SHA-256, it replaces `.app` from the zip via
 `ditto` using a helper script that waits for the old process to exit, swaps

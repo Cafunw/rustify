@@ -224,7 +224,7 @@ impl Desk {
             }
         }
         let songs: Vec<Track> = s.rows.iter().map(|l| l.track.clone()).collect();
-        let list = Rows { name: title, uri: "", tracks: &songs, order: None, own: None, limit: usize::MAX, art: true };
+        let list = Rows { name: title, uri: "", tracks: &songs, order: None, own: None, added_by: None, limit: usize::MAX, art: true };
         let mut add = None;
         for (n, line) in s.rows.iter_mut().enumerate() {
             if let Some(place) = s.fit.iter().take(SHOWN).position(|i| s.pool[*i].uri == line.track.uri) {

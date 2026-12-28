@@ -1248,6 +1248,7 @@
  "Play here": "Играть здесь",
  "Play on this computer again": "Снова играть на этом компьютере",
  "Play {song}, last played by {name}": "Включить {song}: последнее, что играло у {name}",
+ "Play {song}, which {name} listens to": "Включить {song}: сейчас играет у {name}",
  "Played in the last day": "Прослушано за последний день",
  "Played in the last month": "Прослушано за последний месяц",
  "Played in the last {count} days": "Прослушано за последние {count} дней",
@@ -1963,5 +1964,6 @@
  "Theme settings, zoom and performance": "Настройки темы, масштаб и производительность",
  "Theme settings": "Настройки темы",
  "Reset theme settings": "Сбросить настройки темы",
- "Color from the cover": "Цвет от обложки"
+ "Color from the cover": "Цвет от обложки",
+ "now": "сейчас"
 }

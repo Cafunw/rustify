@@ -103,9 +103,14 @@ impl Engine {
         self.publish()
     }
     /// Has the output play the part over and over that was chosen. One that cannot do that is sent back by hand.
-    pub(super) fn go_around(&mut self) {
+    pub(super) fn go_around(&mut self, pos: u64) {
         // Neither can a speaker in the network.
         let part = self.state.ab_repeat.bounds().filter(|_| !self.is_away());
+        // It goes back without being told to, and those who show the place hear of it here.
+        if part.is_some() && part == self.ends.around && self.state.is_playing() && pos + 100 < self.state.position_ms {
+            let _ = self.accept_seek(pos, Ok(()), true);
+            self.publish()
+        }
         let Some(player) = self.player.as_ref().filter(|_| part != self.ends.around) else { return };
         player.go_around(part);
         self.ends.around = part

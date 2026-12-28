@@ -6,6 +6,34 @@ fn extras_path() -> PathBuf {
 /// How long after a change of the Discord settings another one belongs to the same row of them.
 const DISCORD_SETTLES: Duration = Duration::from_secs(2);
 
+fn active_remote_id_in(local_id: &str, disabled: bool, state: &connect::ConnectState, local: &PlayerState) -> Option<String> {
+    if disabled || !state.enabled || !state.connected || local.is_playing() || local.audio_loading {
+        return None;
+    }
+    let cluster = state.cluster.as_ref()?;
+    if !cluster.active_is_remote(local_id) { return None }
+    cluster.active().map(|_| cluster.active_device_id.clone())
+}
+#[test]
+fn connect_ownership_on_wake_uses_the_current_local_transport() {
+    let remote = connect::ConnectState {
+        enabled: true, connected: true,
+        cluster: Some(connect::ClusterView {
+            active_device_id: "other".into(),
+            devices: vec![connect::DeviceView { id: "other".into(), ..Default::default() }],
+            ..Default::default()
+        }), ..Default::default()
+    };
+    let mut local = PlayerState::default();
+    assert_eq!(active_remote_id_in("self", false, &remote, &local).as_deref(), Some("other"));
+    local.now_playing = Some(Track::default());
+    local.playing = true;
+    assert!(active_remote_id_in("self", false, &remote, &local).is_none());
+    local.playing = false;
+    local.audio_loading = true;
+    assert!(active_remote_id_in("self", false, &remote, &local).is_none());
+}
+
 fn restore_for_account(saved: &str, current: &str) -> bool {
     saved.is_empty() || current.is_empty() || saved.eq_ignore_ascii_case(current)
 }
@@ -371,7 +399,7 @@ impl Desk {
         if let Some(moved) = prefs.move_volume() {
             extra.last_volume = extra.last_volume.map(moved)
         }
-        css::set_colors(extra.colors);
+        css::set_colors(extra.palette().copied().unwrap_or_default());
         css::set_backdrop(extra.theme_choice("background") == "From the theme", false);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
@@ -406,6 +434,7 @@ impl Desk {
             }
         };
         let player = Player::spawn_with(s.clone(), cache);
+        player.on_playback_change(tray::wake);
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SetVolumes(extra.output_volumes.clone()));
@@ -450,6 +479,7 @@ impl Desk {
                 extra.private_session(),
             ),
             media: None,
+            window_title: String::new(),
             hotkeys: None,
             pace: Default::default(),
             jobs,
@@ -474,6 +504,7 @@ impl Desk {
             movie: Default::default(),
             mixer: Default::default(),
             themes: Default::default(),
+            picture: Default::default(),
             updater: Default::default(),
             news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
             v: View::default(),
@@ -670,6 +701,9 @@ impl Desk {
         // It would go on with the old login and the old proxy, and nobody would save its result.
         if let Some(download) = self.download.take() {
             download.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            ctx.toast(Some(Icon::Info), tr("Download canceled"))
+        }
+        if self.v.export.take().is_some() {
             ctx.toast(Some(Icon::Info), tr("Download canceled"))
         }
         if let Some(p) = self.presence.take() {
@@ -1210,17 +1244,7 @@ impl Desk {
     }
 
     fn active_remote_id(&self, local: &PlayerState) -> Option<String> {
-        if self.extra.no_connect || !self.v.connect.enabled || !self.v.connect.connected {
-            return None;
-        }
-        let cluster = self.v.connect.cluster.as_ref()?;
-        if !cluster.active_is_remote(&self.extra.connect_id) {
-            return None;
-        }
-        if local.is_playing() || local.audio_loading {
-            return None;
-        }
-        cluster.active().map(|_| cluster.active_device_id.clone())
+        active_remote_id_in(&self.extra.connect_id, self.extra.no_connect, &self.v.connect, local)
     }
     fn pause_active(&mut self) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
@@ -1489,7 +1513,13 @@ impl Desk {
             self.jam_linked();
             if error_changed {
                 if let Some(message) = error {
-                    ctx.toast(Some(Icon::Warning), connect_toast(&message));
+                    // One message is enough: what is refused once is refused for a while.
+                    let quiet = if message == "Rate limited" { 60. } else { 6. };
+                    let said = self.v.connect_said.as_ref().is_some_and(|(m, at)| *m == message && ctx.time - at < quiet);
+                    if !said {
+                        ctx.toast(Some(Icon::Warning), connect_toast(&message));
+                        self.v.connect_said = Some((message, ctx.time))
+                    }
                 }
             }
         }
@@ -1497,8 +1527,8 @@ impl Desk {
         if let Some(rv) = self.v.connect_volume.as_mut() {
             if ctx.time - rv.changed_at > 1.2 {
                 self.v.connect_volume = None;
-            } else if ctx.time - rv.sent_at >= 0.06 {
-                rv.sent_at = ctx.time;
+            } else if rv.sent != Some(rv.value) {
+                rv.sent = Some(rv.value);
                 send_volume = Some((rv.target.clone(), rv.value));
             }
         }
@@ -1725,6 +1755,36 @@ impl Desk {
         #[cfg(windows)]
         tray::thumbnail::played(if self.extra.taskbar_progress { tray::thumbnail::part(a) } else { None });
         tray::lyrics(self.v.beside.floats().then_some((self.extra.desk_lyrics, self.extra.desk_lyrics_locked)));
+        let liked = a
+            .now_playing
+            .as_ref()
+            .filter(|t| t.uri.starts_with("spotify:track:") && t.narration.is_none())
+            .map(|t| self.saved(&t.uri));
+        tray::liked(liked);
+    }
+    /// On Wayland a covered window may get no draw callbacks. Process transport
+    /// events without replacing the state used by the next frame's transition.
+    pub fn transport_woken(&mut self) {
+        self.player.acknowledge_playback_change();
+        self.local = self.player.snapshot();
+        self.mix_tick();
+        if self.v.starts.as_ref().is_some_and(|s| s.is_over(&self.local, s.at.elapsed())) {
+            self.v.starts = None;
+        }
+        // The frame's cached Connect owner may be stale if the compositor has
+        // stopped drawing. A local start or resume must still be published.
+        if self.v.starts.is_none() && !self.local.is_playing() && !self.local.audio_loading && !self.extra.no_connect {
+            let latest = self.connect.snapshot();
+            if active_remote_id_in(&self.extra.connect_id, false, &latest, &self.local).is_some() { return }
+        }
+        let current = self.with_start(self.local.clone());
+        if let Some(media) = &mut self.media {
+            self.v.media_error = media.sync(&current).is_err();
+        }
+        let shown = std::mem::replace(&mut self.audio, current);
+        self.sync_discord();
+        self.sync_tray();
+        self.audio = shown;
     }
     /// `state`, or what it will be as soon as the player begins with what was asked for.
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
@@ -2764,9 +2824,18 @@ impl Desk {
             }
         }
     }
+    /// The name of the window: the song and artist while something plays, as Spotify shows it.
+    pub fn sync_window_title(&mut self, win: &Window) {
+        let title = window_title(self.audio.now_playing.as_ref());
+        if self.window_title != title {
+            win.set_title(&title);
+            self.window_title = title;
+        }
+    }
     pub fn windows(&mut self, win: Option<&Window>) {
         let Some(w) = win else { return };
         self.v.beside.aside.look(w);
+        self.sync_window_title(w);
         if self.extra.no_keys {
             self.media = None;
             self.v.media_tried = false
@@ -2793,9 +2862,34 @@ impl Desk {
     }
 }
 
+/// The name of the window: the song and artist while something plays, as Spotify shows it.
+fn window_title(track: Option<&Track>) -> String {
+    let app = user_data::OWN_NAME.unwrap_or(tr("Rustify"));
+    let Some(t) = track else { return app.into() };
+    let name = if t.title.is_empty() { tr("Untitled") } else { item_title(&t.uri, &t.title) };
+    let artists = t.artist_names.trim();
+    if artists.is_empty() { name.to_string() } else { format!("{name} - {artists}") }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{iso, merge_search_history, restore_for_account, same_folder, seek_target, RecentItem};
+    use super::{iso, merge_search_history, restore_for_account, same_folder, seek_target, window_title, RecentItem, Track, tr, user_data};
+
+    #[test]
+    fn the_window_title_names_the_song_and_artist_like_spotify() {
+        let track = Track {
+            uri: "spotify:track:0123456789abcdefghijkL".into(),
+            title: "deathmarrried".into(),
+            artist_names: "satn".into(),
+            ..Default::default()
+        };
+        assert_eq!(window_title(Some(&track)), "deathmarrried - satn");
+        let alone = Track { artist_names: " ".into(), ..track.clone() };
+        assert_eq!(window_title(Some(&alone)), "deathmarrried");
+        let unnamed = Track { title: String::new(), artist_names: "satn".into(), ..track };
+        assert_eq!(window_title(Some(&unnamed)), format!("{} - satn", tr("Untitled")));
+        assert_eq!(window_title(None), user_data::OWN_NAME.unwrap_or(tr("Rustify")));
+    }
 
     #[test]
     fn folders_differ_by_case_only_where_the_system_says_so() {

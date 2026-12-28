@@ -901,4 +901,28 @@ mod tests {
         assert_eq!(tempo.frames_until(10, tempo.position(700), 1000), 690);
         assert_eq!(tempo.frames_until(10, tempo.position(700), 100), 100);
     }
+
+    #[test]
+    fn a_record_carries_the_pitch_and_hides_the_stretcher() {
+        let steady = Tempo::steady(100, 0.5, Way::Record);
+        assert!(steady.is_plain());
+        assert_eq!((steady.speed(0), steady.bend(0), steady.pace(0)), (0.5, 0.5, 1.));
+        assert_eq!(steady.position(1000), 600.);
+        let turned = steady.turned(500, 0.8, Way::Record);
+        assert!(turned.is_plain());
+        let (speed, bend, pace) = (turned.speed(0), turned.bend(0), turned.pace(0));
+        assert_eq!((speed, bend, pace), (0.8f32 as f64, 0.8f32 as f64, 1.));
+        // While beatmatched its speed glides back to its own, and the pitch goes with it.
+        let matched = Tempo::matched(0, 1.05, [0.9, 1.0], Way::Record, 1000, 100);
+        assert!(matched.is_plain());
+        assert_eq!(matched.pace(0), 1.);
+        assert!((matched.speed(500) - 1.05f32 as f64 * 0.9f32 as f64).abs() < 1e-12);
+        assert_eq!(matched.bend(500), matched.speed(500));
+        assert!((matched.speed(1800) - 1.).abs() < 1e-12);
+        assert!((matched.bend(1800) - 1.).abs() < 1e-12);
+        // Keeping the key returns to the stretcher.
+        let key = Tempo::steady(20, 0.5, Way::Music);
+        assert!(!key.is_plain());
+        assert_eq!((key.bend(0), key.pace(0)), (1., 0.5));
+    }
 }

@@ -1,6 +1,7 @@
 """Refresh the READMEs from `gh release view --json tagName,assets` on stdin."""
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -9,6 +10,15 @@ LABELS = {
     "README.md": ("Setup", "Portable EXE"),
     "README_RU.md": ("Установщик", "Портативный EXE"),
 }
+
+
+def move(readme, repository):
+    """Point the links to releases at the repository that has them, which may be a fork."""
+    releases = r"(github\.com/)[\w.-]+/[\w.-]+(?=/releases/)"
+    badge = r"(img\.shields\.io/github/v/release/)[\w.-]+/[\w.-]+"
+    for link in (releases, badge):
+        readme = re.sub(link, lambda m: m.group(1) + repository, readme)
+    return readme
 
 
 def refresh(readme, release, labels=("Setup", "Portable EXE")):
@@ -50,4 +60,6 @@ if __name__ == "__main__":
         if not path.exists():
             continue
         updated = refresh(path.read_text(encoding="utf-8"), release, labels)
+        if repository := os.environ.get("GITHUB_REPOSITORY"):
+            updated = move(updated, repository)
         path.write_text(updated, encoding="utf-8")

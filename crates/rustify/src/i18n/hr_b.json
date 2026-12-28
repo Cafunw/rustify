@@ -1250,6 +1250,7 @@
  "Play here": "Reproduciraj ovdje",
  "Play on this computer again": "Ponovno reproduciraj na ovom računalu",
  "Play {song}, last played by {name}": "Reproduciraj „{song}”, zadnje sluša: {name}",
+ "Play {song}, which {name} listens to": "Reproduciraj „{song}”, upravo sluša: {name}",
  "Played in the last day": "Slušano u zadnja 24 sata",
  "Played in the last month": "Slušano u zadnjih mjesec dana",
  "Played in the last {count} days": "Slušano u zadnjih {count} dana",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Postavke teme, zumiranje i performanse",
  "Theme settings": "Postavke teme",
  "Reset theme settings": "Vrati zadane postavke teme",
- "Color from the cover": "Boja s omota"
+ "Color from the cover": "Boja s omota",
+ "now": "sada"
 }

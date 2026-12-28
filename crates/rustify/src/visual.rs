@@ -756,7 +756,7 @@ impl Desk {
         let audio = self.audio.clone();
         let speaks = audio.now_playing.as_ref().is_some_and(rustify_player::is_speech);
         if css::apple() {
-            self.transport_apple(ui, [mid, mid - vec2(56., 0.), mid, mid + vec2(56., 0.), mid], [34., 27., 0.], 0.92)
+            self.transport_apple(ui, [mid, mid - vec2(56., 0.), mid, mid + vec2(56., 0.), mid, mid], [34., 27., 0.], 0.92)
         } else {
             if play_in(ui, "play", Rect::from_center_size(mid, Vec2::splat(44.)), audio.is_playing(), audio.audio_loading, true) {
                 self.toggle()

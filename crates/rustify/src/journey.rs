@@ -702,7 +702,7 @@ impl Desk {
         let (songs, time) = (self.v.journey.songs.clone(), ui.ctx.time);
         let len = songs.len();
         let name = self.journey_name();
-        let list = library::Rows { name: &name, uri: "", tracks: &songs, order: None, own: None, limit: len, art: true };
+        let list = library::Rows { name: &name, uri: "", tracks: &songs, order: None, own: None, added_by: None, limit: len, art: true };
         let mut other = None;
         for n in 0..len {
             let t = &songs[n];

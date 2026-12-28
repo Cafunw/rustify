@@ -102,6 +102,9 @@ async fn signal_path() {
             let mut w = Walk::new(size).await;
             w.app.0.set_skin(&mut w.host.ctx, skin);
             w.desk().player.set_volume(1.);
+            // Another volume for each song would be a change on the way.
+            w.desk().extra.no_normalize = true;
+            w.desk().player.normalize(None);
             play_sound(&mut w, "water").await;
             w.wait().await;
             assert_eq!(w.desk().signal_light(), Some(Light::Lossless));

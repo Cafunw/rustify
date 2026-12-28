@@ -1250,6 +1250,7 @@
  "Play here": "Leisti čia",
  "Play on this computer again": "Vėl leisti šiame kompiuteryje",
  "Play {song}, last played by {name}": "Leisti „{song}“, paskutinį kartą klausė {name}",
+ "Play {song}, which {name} listens to": "Leisti „{song}“, dabar klauso {name}",
  "Played in the last day": "Klausyta per pastarąją dieną",
  "Played in the last month": "Klausyta per pastarąjį mėnesį",
  "Played in the last {count} days": "Klausyta per pastarąsias {count} dienų",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Temos nustatymai, mastelis ir našumas",
  "Theme settings": "Temos nustatymai",
  "Reset theme settings": "Atkurti temos nustatymus",
- "Color from the cover": "Spalva iš viršelio"
+ "Color from the cover": "Spalva iš viršelio",
+ "now": "dabar"
 }

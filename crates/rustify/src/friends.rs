@@ -1,13 +1,13 @@
-//! What the people a listener follows have played last, on the panel next to the page.
+//! What the people a listener follows play, or have played last, on the panel next to the page.
 use super::*;
 use crate::menus::Menu;
 use crate::motion::Move;
-use rustify_core::friends::Friend;
+use rustify_core::friends::{Friend, FriendsCache, FriendsError};
 use rustify_player::now_secs;
-use std::cmp::Reverse;
 
-/// Seconds between two questions while the panel is open. Nobody is asked while it is closed.
-const EVERY: u64 = 45;
+/// Seconds between two questions while the panel is open. Nobody is asked while it is closed or while
+/// the window is not in front.
+const EVERY: u64 = 30;
 /// Seconds after which opening the panel again asks at once.
 const FRESH: u64 = 15;
 /// Seconds until the next try when Spotify does not offer it here.
@@ -17,19 +17,17 @@ const LINE: f32 = 70.;
 const FACE: f32 = 42.;
 const WORDS: f32 = 60.;
 
-/// Why nothing can be shown.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Trouble {
-    /// Spotify could not be reached.
-    Away,
-    /// It does not answer that question, or in a way that nobody here can read.
-    Refused,
-}
 #[derive(Default)]
 pub struct Friends {
     all: Option<Vec<Friend>>,
-    trouble: Option<Trouble>,
+    trouble: Option<FriendsError>,
     asking: bool,
+    /// Questions in a row that Spotify did not answer. Each one makes the next wait longer.
+    failed: u32,
+    /// Names and pictures from the answers before.
+    cache: Arc<FriendsCache>,
+    /// Whether the main window is in front.
+    pub looked_at: bool,
     /// When the last question was asked and when the next one is, in seconds.
     asked: u64,
     next: u64,
@@ -51,30 +49,35 @@ impl Friends {
             all.retain(|f| f.username() != username)
         }
     }
+    #[cfg(feature = "lab")]
+    pub fn asked(&self) -> bool {
+        self.asked > 0
+    }
     fn due(&mut self, now: u64) -> bool {
-        let due = !self.asking && now >= self.next;
+        let due = !self.asking && self.looked_at && now >= self.next;
         if due {
             (self.asking, self.asked) = (true, now)
         }
         due
     }
-    fn took(&mut self, found: Result<Vec<Friend>, Trouble>, now: u64, at: f64) {
+    fn took(&mut self, found: Result<Vec<Friend>, FriendsError>, now: u64, at: f64) {
         self.asking = false;
         match found {
-            Ok(mut all) => {
+            Ok(all) => {
                 for f in &all {
                     let before = self.all.iter().flatten().find(|b| b.uri == f.uri);
                     if before.is_some_and(|b| b.song.uri != f.song.uri) {
                         self.turned.insert(f.uri.clone(), at);
                     }
                 }
-                all.sort_by_key(|f| Reverse(f.at));
-                (self.all, self.trouble, self.next) = (Some(all), None, now + EVERY)
+                (self.all, self.trouble, self.failed, self.next) = (Some(all), None, 0, now + EVERY)
             }
             Err(trouble) => {
                 // What was known before is still true, and says itself how old it is.
-                (self.trouble, self.next) = (Some(trouble), now + if trouble == Trouble::Refused { LATER } else { EVERY });
-                if trouble == Trouble::Refused {
+                let refused = trouble != FriendsError::Network;
+                self.failed += 1;
+                (self.trouble, self.next) = (Some(trouble), now + if refused { LATER } else { EVERY << self.failed.min(4) });
+                if refused {
                     self.all = None
                 }
             }
@@ -83,39 +86,41 @@ impl Friends {
 }
 
 impl Jobs {
-    pub fn friends(&self) {
+    pub fn friends(&self, cache: Arc<FriendsCache>) {
         let j = self.clone();
         tokio::spawn(async move {
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
-                return j.send(Event::Friends(lab::fixture::friends().ok_or(Trouble::Refused)));
+                return j.send(Event::Friends(lab::fixture::friends().ok_or(FriendsError::Unavailable)));
             }
-            let found = match worker::in_time(async { Ok::<_, ()>(SpClient::new(j.api.clone()).friends().await) }).await {
-                Some(Ok(Some(all))) => Ok(all),
-                Some(Ok(None)) | Some(Err(rustify_core::SpotifyError::Status { status: 400..=499, .. })) => Err(Trouble::Refused),
-                _ => Err(Trouble::Away),
-            };
-            j.send(Event::Friends(found))
+            let found = tokio::time::timeout(Duration::from_secs(40), rustify_core::friends::load(&j.api, &cache)).await;
+            j.send(Event::Friends(found.unwrap_or(Err(FriendsError::Network))))
         });
     }
 }
 
 impl Desk {
-    pub fn took_friends(&mut self, ctx: &Context, found: Result<Vec<Friend>, Trouble>) {
+    pub fn took_friends(&mut self, ctx: &Context, found: Result<Vec<Friend>, FriendsError>) {
         self.v.friends.took(found, now_secs(), ctx.time)
+    }
+    /// Opens and closes the panel, from the line above the page.
+    pub fn friends_button(&mut self, ui: &mut Ui, a: Rect) {
+        if icon(ui, "friends", a, Icon::Friends, tr("Friend activity"), self.v.pane == Pane::Friends) {
+            self.flip(Pane::Friends)
+        }
     }
     /// The panel with the friends.
     pub fn friends(&mut self, ui: &mut Ui) {
         if self.v.pane == Pane::Friends && self.v.friends.due(now_secs()) {
-            self.jobs.friends()
+            self.jobs.friends(self.v.friends.cache.clone())
         }
         let Some(all) = self.v.friends.all.take() else {
             match self.v.friends.trouble {
-                None => skeleton(ui, 0., LINE),
+                None => ScrollArea::new().id("friends").fade(4., 14.).show(ui, |ui| skeleton(ui, 0., LINE)),
                 Some(trouble) => {
                     let said = match trouble {
-                        Trouble::Away => tr("Spotify could not be reached."),
-                        Trouble::Refused => tr("Spotify does not show the activity of friends here."),
+                        FriendsError::Network => tr("Spotify could not be reached."),
+                        FriendsError::Unavailable | FriendsError::BadResponse => tr("Spotify does not show the activity of friends here."),
                     };
                     if state(ui, Icon::Friends, tr("No friend activity"), said, Some((tr("Try again"), Icon::Repeat))) && !self.v.friends.asking {
                         (self.v.friends.next, self.v.friends.trouble) = (0, None);
@@ -164,17 +169,20 @@ impl Desk {
     }
     /// Somebody with the song they played last. A press on the line plays it, and the names lead to their pages.
     fn friend_line(&mut self, ui: &mut Ui, b: Rect, f: &Friend) {
+        // A song that could not be looked up has no name yet.
+        let name = if f.song.name.is_empty() { tr("Unknown").to_owned() } else { f.song.name.clone() };
         let song = RecentItem {
             uri: f.song.uri.clone(),
             kind: EntityKind::Track,
-            title: f.song.name.clone(),
+            title: name.clone(),
             subtitle: f.artist.name.clone(),
             art: f.cover.clone(),
             artists: Some(&f.artist).filter(|a| a.uri.starts_with("spotify:artist:")).map(|a| ArtistRef { uri: a.uri.clone(), name: a.name.clone() }).into_iter().collect(),
             ..Default::default()
         };
         let spotify = css::spotify();
-        let label = tf("Play {song}, last played by {name}", &[("song", &f.song.name), ("name", &f.name)]);
+        let said = if f.playing { "Play {song}, which {name} listens to" } else { "Play {song}, last played by {name}" };
+        let label = tf(said, &[("song", &name), ("name", &f.name)]);
         let (r, h) = hit(ui, ("friend", &f.uri), b, &label);
         let on = self.audio.now_playing.as_ref().is_some_and(|t| t.uri == f.song.uri);
         ui.painter().fill(b.shrink2(vec2(0., 2.)), if spotify { 4. } else { 12. }, Color::white(0.08 * h));
@@ -191,10 +199,18 @@ impl Desk {
 
         let x = b.left() + WORDS;
         let w = b.right() - x - 8.;
-        let ago = format_added_at(&session::iso(f.at));
-        let ago_w = ui.ctx.measure(&ago, 12., Weight::Regular).x.min(w * 0.5);
+        let ago = if f.playing { String::new() } else { format_added_at(&session::iso(f.at)) };
+        let ago_w = if f.playing { 18. } else { ui.ctx.measure(&ago, 12., Weight::Regular).x.min(w * 0.5) };
         let line = |y: f32, w: f32| rect(x, b.top() + y, w, 18.);
-        right(ui, rect(x, b.top() + 9., w, 18.), &ago, 12., Weight::Regular, muted_color().fade(1. - h));
+        if f.playing {
+            // Who listens right now has the bars in the place of the time.
+            let before = ui.opacity;
+            ui.opacity *= 1. - h;
+            beat::bars_elsewhere(ui, vec2(x + w - 7., b.top() + 18.), 13., self.extra.beat == beat::Beat::Off || self.extra.reduce, accent_color());
+            ui.opacity = before
+        } else {
+            right(ui, rect(x, b.top() + 9., w, 18.), &ago, 12., Weight::Regular, muted_color().fade(1. - h));
+        }
         let more = Rect::from_center_size(vec2(b.right() - 20., b.top() + 18.), Vec2::splat(28.));
         ui.painter().icon(more.center(), 18., Icon::Ellipsis, muted_color().fade(h));
 
@@ -211,8 +227,8 @@ impl Desk {
         let before = ui.opacity;
         ui.opacity *= turn;
         let low = 8. * (1. - turn);
-        let title_w = ui.ctx.measure(&f.song.name, 13., Weight::Medium).x.min(w);
-        text(ui, line(27.5 + low, w), &f.song.name, 13., Weight::Medium, if on { accent_color() } else { text_color().fade(0.86) });
+        let title_w = ui.ctx.measure(&name, 13., Weight::Medium).x.min(w);
+        text(ui, line(27.5 + low, w), &name, 13., Weight::Medium, if on { accent_color() } else { text_color().fade(0.86) });
         let (mut open, mut menu) = (None, None);
         let by = w - title_w - 16.;
         if !f.artist.name.is_empty() && by > 24. {
@@ -271,20 +287,22 @@ mod tests {
     #[test]
     fn friends_are_asked_for_now_and_then() {
         let mut f = Friends::default();
+        assert!(!f.due(1_000), "nobody looks at it");
+        f.looked_at = true;
         assert!(f.due(1_000));
         assert!(!f.due(1_001), "one question at a time");
-        f.took(Ok(vec![played("ann", "a", 1), played("bo", "b", 2)]), 1_002, 0.);
-        assert_eq!(f.all.as_ref().unwrap()[0].name, "bo", "the latest comes first");
+        f.took(Ok(vec![played("bo", "b", 2), played("ann", "a", 1)]), 1_002, 0.);
         assert!(!f.due(1_002 + EVERY - 1) && f.due(1_002 + EVERY));
-        f.took(Err(Trouble::Away), 1_050, 1.);
-        assert!(f.all.is_some() && f.trouble == Some(Trouble::Away), "what was known stays");
+        f.took(Err(FriendsError::Network), 1_050, 1.);
+        assert!(f.all.is_some() && f.trouble == Some(FriendsError::Network), "what was known stays");
+        assert!(!f.due(1_050 + 2 * EVERY - 1), "it waits longer after a failure");
         // Opened again it asks soon, but not each time.
         f.open();
-        assert!(f.due(1_000 + 2 * EVERY));
+        assert!(f.due(1_002 + EVERY + FRESH));
         f.took(Ok(Vec::new()), 1_100, 1.);
         f.open();
         assert!(!f.due(f.asked + FRESH - 1) && f.due(f.asked + FRESH));
-        f.took(Err(Trouble::Refused), 1_200, 1.);
+        f.took(Err(FriendsError::Unavailable), 1_200, 1.);
         assert!(f.all.is_none() && !f.due(1_200 + LATER - 1));
     }
     #[test]

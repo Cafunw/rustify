@@ -116,7 +116,10 @@ mod tests {
             p.all = wrong;
             assert_eq!(p.of("spotify:track:c"), right);
         }
+        assert!(Paces::default().keep, "the key stays until somebody wants a record");
         assert_eq!(serde_json::from_str::<Paces>("{}").unwrap(), Paces::default());
+        let saved: Paces = serde_json::from_str(r#"{"all":0.8,"songs":{},"keep":false}"#).unwrap();
+        assert_eq!((saved.all, saved.keep, saved.songs.len()), (0.8, false, 0));
     }
 
     #[test]

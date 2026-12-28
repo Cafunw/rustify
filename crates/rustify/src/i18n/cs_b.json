@@ -1250,6 +1250,7 @@
  "Play here": "Přehrávat tady",
  "Play on this computer again": "Přehrávat zase na tomto počítači",
  "Play {song}, last played by {name}": "Přehrát „{song}“, naposledy poslouchá: {name}",
+ "Play {song}, which {name} listens to": "Přehrát „{song}“, právě poslouchá: {name}",
  "Played in the last day": "Přehrané za poslední den",
  "Played in the last month": "Přehrané za poslední měsíc",
  "Played in the last {count} days": "Přehrané za posledních {count} dní",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Nastavení motivu, zvětšení a výkon",
  "Theme settings": "Nastavení motivu",
  "Reset theme settings": "Resetovat nastavení motivu",
- "Color from the cover": "Barva z obalu"
+ "Color from the cover": "Barva z obalu",
+ "now": "teď"
 }

@@ -224,11 +224,20 @@ impl Step {
         if l.uids.len() != l.tracks.len() && !matches!(self, Step::Add(_, Position::Bottom)) {
             return;
         }
+        // Who added a song goes along with it, where that is known of all of them.
+        let by = !l.added_by.is_empty() && l.added_by.len() == l.tracks.len();
+        if !by {
+            l.added_by.clear()
+        }
         match self {
             Step::Add(ts, pos) => {
                 let at = place(&l.uids, &pos).unwrap_or(l.uids.len());
                 l.uids.splice(at..at, ts.iter().map(|_| String::new()));
                 let at = if matches!(pos, Position::Bottom) { l.tracks.len() } else { at };
+                if by {
+                    let me = l.members.iter().chain(&l.added_by).find(|m| m.name == "You").cloned();
+                    l.added_by.splice(at..at, ts.iter().map(|_| me.clone().unwrap_or_default()));
+                }
                 l.tracks.splice(at..at, ts);
             }
             Step::Remove(ids) => {
@@ -236,6 +245,9 @@ impl Step {
                     if let Some(i) = l.uids.iter().position(|x| x == id) {
                         l.tracks.remove(i);
                         l.uids.remove(i);
+                        if by {
+                            l.added_by.remove(i);
+                        }
                     }
                 }
             }
@@ -247,13 +259,16 @@ impl Step {
                 let mut rows = Vec::new();
                 for id in ids.iter().filter(|id| !id.is_empty()) {
                     if let Some(i) = l.uids.iter().position(|x| x == id) {
-                        rows.push((l.tracks.remove(i), l.uids.remove(i)))
+                        rows.push((l.tracks.remove(i), (l.uids.remove(i), if by { l.added_by.remove(i) } else { Default::default() })))
                     }
                 }
                 let at = place(&l.uids, &pos).unwrap_or(l.uids.len());
-                let (tracks, uids): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+                let (tracks, (uids, people)): (Vec<_>, (Vec<_>, Vec<_>)) = rows.into_iter().unzip();
                 l.tracks.splice(at..at, tracks);
                 l.uids.splice(at..at, uids);
+                if by {
+                    l.added_by.splice(at..at, people);
+                }
             }
         }
     }

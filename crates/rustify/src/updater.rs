@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES_API: &str = "https://api.github.com/repos/Davidonchik/rustify/releases/latest";
+/// Updates come from the fork this version is built in. Those of the original would take its features away.
+const RELEASES_API: &str = "https://api.github.com/repos/Cafunw/rustify/releases/latest";
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -117,13 +118,22 @@ pub(super) fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, Str
 }
 
 fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
-    let client = http_client(18)?;
-    let release: ReleaseJson = client
-        .get(RELEASES_API)
+    latest_at(&http_client(18)?, RELEASES_API)
+}
+
+/// The release that GitHub calls the latest at `address`, when it is newer than this version.
+fn latest_at(client: &reqwest::blocking::Client, address: &str) -> Result<Option<UpdateRelease>, String> {
+    let answer = client
+        .get(address)
         .header("Accept", "application/vnd.github+json")
         .header("Cache-Control", "no-cache")
         .send()
-        .map_err(|e| format!("update check: {e}"))?
+        .map_err(|e| format!("update check: {e}"))?;
+    // That is what GitHub says as long as there is no release.
+    if answer.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let release: ReleaseJson = answer
         .error_for_status()
         .map_err(|e| format!("update check: {e}"))?
         .json()
@@ -873,6 +883,26 @@ impl Updater {
         true
     }
 
+    /// Shows an update offer in the lab without asking GitHub.
+    #[cfg(any(test, feature = "lab"))]
+    pub fn preview_offer(&mut self, version: &str, size: u64) {
+        self.offer = Some(UpdateRelease {
+            version: version.into(),
+            asset: format!("Rustify-{version}-windows-x86_64.exe"),
+            url: String::new(),
+            size,
+            sha256: String::new(),
+        });
+        self.opened = 0.;
+        self.closing_at = None;
+        self.failed = None;
+        self.ready = None;
+        self.status = tf(
+            "Update available: Rustify {version}",
+            &[("version", version)],
+        );
+    }
+
     pub fn visible(&self) -> bool {
         self.offer.is_some() && self.closing_at.is_none()
     }
@@ -1384,6 +1414,15 @@ impl News {
         })
     }
 
+    /// Shows the release notes in the lab without touching the version marker.
+    #[cfg(any(test, feature = "lab"))]
+    pub fn preview() -> Self {
+        Self {
+            opened: Some(0.),
+            ..Self::default()
+        }
+    }
+
     pub fn visible(&self) -> bool {
         self.opened.is_some()
     }
@@ -1409,7 +1448,7 @@ impl News {
         }
         let screen = ctx.screen;
         let layer = ctx.layer(Id::new("news-scrim"), Order::Modal);
-        let top = chrome::top_inset(36.);
+        let top = if css::spotify() && chrome::own_frame() { 0. } else { chrome::top_inset(36.) };
         let body = sub(screen, 0., top, screen.width(), screen.height() - top);
         ctx.interact(Id::new("news-block"), body, screen, layer, Sense::Click);
         let blur = !ctx.theme.reduce_motion && ctx.quality != Quality::Low;
@@ -1569,6 +1608,49 @@ mod tests {
             }
         }
         assert!(!version_newer("0.2.0+build.2", "0.2.0"));
+    }
+
+    /// Answers one request after the other as GitHub would, and tells where.
+    fn github(answers: Vec<(u16, String)>) -> String {
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", door.local_addr().unwrap());
+        let here = address.clone();
+        std::thread::spawn(move || {
+            for (status, body) in answers {
+                let (mut stream, _) = door.accept().unwrap();
+                let (mut asked, mut buf) = (Vec::new(), [0; 1024]);
+                while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).unwrap();
+                    asked.extend_from_slice(&buf[..n]);
+                }
+                let body = body.replace("{here}", &here);
+                write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn only_a_newer_release_is_an_update() {
+        let client = reqwest::blocking::ClientBuilder::from(rustify_core::proxy::client_builder()).no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+        let ask = |answers| latest_at(&client, &github(answers));
+        let release = |version: &str| {
+            let asset = asset_name(version);
+            format!(
+                r#"{{"tag_name":"v{version}","assets":[{{"name":"{asset}","browser_download_url":"{{here}}/{asset}","size":7}},{{"name":"SHA256SUMS.txt","browser_download_url":"{{here}}/sums","size":80}}]}}"#
+            )
+        };
+        // A repository without releases has nothing new, and that is no failure.
+        assert!(ask(vec![(404, r#"{"message":"Not Found"}"#.into())]).unwrap().is_none());
+        assert!(ask(vec![(500, String::new())]).is_err());
+        assert!(ask(vec![(200, release(CURRENT_VERSION))]).unwrap().is_none());
+        assert!(ask(vec![(200, release("0.0.1"))]).unwrap().is_none());
+        let sums = format!("{}  {}\n", "c".repeat(64), asset_name("999.0.0"));
+        let new = ask(vec![(200, release("999.0.0")), (200, sums)]).unwrap().unwrap();
+        assert_eq!((new.version.as_str(), new.size, new.sha256), ("999.0.0", 7, "c".repeat(64)));
+        assert!(new.url.ends_with(&asset_name("999.0.0")));
+        // Without its checksum a file is not taken.
+        assert!(ask(vec![(200, release("999.0.0")), (200, String::new())]).is_err());
     }
 
     #[test]

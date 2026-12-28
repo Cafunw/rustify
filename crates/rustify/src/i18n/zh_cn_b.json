@@ -1250,6 +1250,7 @@
  "Play here": "在此处播放",
  "Play on this computer again": "改回在这台电脑上播放",
  "Play {song}, last played by {name}": "播放 {name} 最近听过的 {song}",
+ "Play {song}, which {name} listens to": "播放 {name} 正在听的 {song}",
  "Played in the last day": "最近 1 天内播放过",
  "Played in the last month": "最近 1 个月内播放过",
  "Played in the last {count} days": "最近 {count} 天内播放过",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "主题设置、缩放和性能",
  "Theme settings": "主题设置",
  "Reset theme settings": "重置主题设置",
- "Color from the cover": "封面颜色"
+ "Color from the cover": "封面颜色",
+ "now": "刚刚"
 }

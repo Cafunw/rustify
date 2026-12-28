@@ -1250,6 +1250,7 @@
  "Play here": "Грати тут",
  "Play on this computer again": "Знову грати на цьому комп’ютері",
  "Play {song}, last played by {name}": "Увімкнути {song}: останнє, що грало в {name}",
+ "Play {song}, which {name} listens to": "Увімкнути {song}: зараз грає в {name}",
  "Played in the last day": "Прослухано за останній день",
  "Played in the last month": "Прослухано за останній місяць",
  "Played in the last {count} days": "Прослухано за останні {count} днів",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Налаштування теми, масштаб і продуктивність",
  "Theme settings": "Налаштування теми",
  "Reset theme settings": "Скинути налаштування теми",
- "Color from the cover": "Колір з обкладинки"
+ "Color from the cover": "Колір з обкладинки",
+ "now": "зараз"
 }

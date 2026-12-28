@@ -1250,6 +1250,7 @@
  "Play here": "Redă aici",
  "Play on this computer again": "Redă din nou pe acest computer",
  "Play {song}, last played by {name}": "Redă {song}, ultima redare: {name}",
+ "Play {song}, which {name} listens to": "Redă {song}, ascultă acum: {name}",
  "Played in the last day": "Redată în ultima zi",
  "Played in the last month": "Redată în ultima lună",
  "Played in the last {count} days": "Redată în ultimele {count} de zile",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Setările temei, zoom și performanță",
  "Theme settings": "Setările temei",
  "Reset theme settings": "Resetează setările temei",
- "Color from the cover": "Culoarea copertei"
+ "Color from the cover": "Culoarea copertei",
+ "now": "acum"
 }

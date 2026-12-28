@@ -255,7 +255,7 @@ impl Engine {
         self.pending_auto = false;
         self.pending_paused = false;
         self.end_wait();
-        self.pending_seek = Some(past.position_ms);
+        self.defer_seek(Some(past.position_ms), false);
         self.state.error = None;
         if past.heard || !undo {
             self.pending = Some(past.song.clone());

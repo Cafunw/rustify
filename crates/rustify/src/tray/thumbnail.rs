@@ -23,12 +23,15 @@ use windows::{
 const PREVIOUS: u32 = 1;
 const TOGGLE: u32 = 2;
 const NEXT: u32 = 3;
+const LIKE: u32 = 4;
 
 thread_local! {
     static READY: Cell<Option<HWND>> = const { Cell::new(None) };
     // None until a player session is available, and again after sign-out.
     static PLAYING: Cell<Option<bool>> = const { Cell::new(None) };
     static PLAYED: Cell<Option<Part>> = const { Cell::new(None) };
+    // Whether the current track is liked, or None when there is nothing to like.
+    static LIKED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 /// How much of a song has played, in hundredths. The button has no room for more steps.
@@ -54,6 +57,7 @@ pub fn command(wp: WPARAM) -> Option<Command> {
         return None;
     }
     match wp.0 as u32 & 0xffff {
+        LIKE => Some(Command::ToggleLike),
         PREVIOUS => Some(Command::Previous),
         TOGGLE => Some(Command::Toggle),
         NEXT => Some(Command::Next),
@@ -150,15 +154,19 @@ pub fn played(part: Option<Part>) {
 fn publish(window: HWND, add: bool) -> Result<()> {
     let playing = PLAYING.get();
     let enabled = playing.is_some();
+    let liked = LIKED.get();
     let (glyph, label) = if playing == Some(true) {
         (Icon::Pause, tr("Pause"))
     } else {
         (Icon::Play, tr("Play"))
     };
+    let like = Glyph::new(if liked == Some(true) { Icon::CheckCircle } else { Icon::PlusCircle })?;
     let previous = Glyph::new(Icon::Backward)?;
     let toggle = Glyph::new(glyph)?;
     let next = Glyph::new(Icon::Forward)?;
+    let like_label = if liked == Some(true) { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") };
     let buttons = [
+        button(LIKE, &like, like_label, enabled && liked.is_some()),
         button(PREVIOUS, &previous, tr("Previous track"), enabled),
         button(TOGGLE, &toggle, label, enabled),
         button(NEXT, &next, tr("Next track"), enabled),
@@ -197,10 +205,17 @@ pub fn status(playing: Option<bool>) {
     }
 }
 
+pub fn liked(liked: Option<bool>) {
+    if LIKED.replace(liked) != liked {
+        refresh();
+    }
+}
+
 pub fn reset() {
     READY.set(None);
     PLAYING.set(None);
     PLAYED.set(None);
+    LIKED.set(None);
 }
 
 #[cfg(test)]
@@ -209,7 +224,7 @@ mod tests {
 
     #[test]
     fn buttons_have_native_icons_and_terminated_tooltips() -> Result<()> {
-        for glyph in [Icon::Backward, Icon::Play, Icon::Pause, Icon::Forward] {
+        for glyph in [Icon::PlusCircle, Icon::CheckCircle, Icon::Backward, Icon::Play, Icon::Pause, Icon::Forward] {
             let icon = Glyph::new(glyph)?;
             let shown = button(TOGGLE, &icon, "Пауза", true);
             assert!(!shown.hIcon.0.is_null());
@@ -237,6 +252,7 @@ mod tests {
     #[test]
     fn only_thumbnail_clicks_dispatch_playback_commands() {
         let click = |id| command(WPARAM(((THBN_CLICKED << 16) | id) as usize));
+        assert_eq!(click(LIKE), Some(Command::ToggleLike));
         assert_eq!(click(PREVIOUS), Some(Command::Previous));
         assert_eq!(click(TOGGLE), Some(Command::Toggle));
         assert_eq!(click(NEXT), Some(Command::Next));

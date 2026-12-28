@@ -79,6 +79,8 @@ pub struct Rows<'a> {
     pub order: Option<&'a [usize]>,
     /// Set for the listener's own playlist: its rows can be moved and removed from the menu.
     pub own: Option<&'a PlaylistPage>,
+    /// Who added each row of a playlist, aligned with `tracks`, when known.
+    pub added_by: Option<&'a [rustify_core::catalog::PlaylistMember]>,
     pub limit: usize,
     /// Album pages leave covers out, they would all be the same.
     pub art: bool,
@@ -290,6 +292,10 @@ pub fn item_line(i: &LibraryItem) -> String {
     // Spotify repeats the kind for artists, in English whichever language Rustify speaks.
     let more = if more == kind || more == raw_kind || !readable(more) { "" } else { i18n::label(more) };
     [kind, more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(if css::spotify() { " • " } else { ", " })
+}
+/// A member as shown in a header or an added-by column.
+pub fn member_name(m: &rustify_core::catalog::PlaylistMember) -> &str {
+    if m.name.is_empty() { &m.username } else { i18n::label(&m.name) }
 }
 /// Owners who never chose a name come as a generated id, which tells a reader nothing.
 pub fn readable(name: &str) -> bool {
@@ -935,6 +941,8 @@ impl Desk {
     /// The library column: the places, everything saved, and the settings.
     pub fn shelf(&mut self, ui: &mut Ui) {
         let a = ui.available();
+        let shift = self.download_header(ui, a);
+        let a = sub(a, 0., shift, a.width(), a.height() - shift);
         let w = a.width() - 32.;
         // A low window needs the room for the library. The rest is in reach from there or above
         // the page.
@@ -1383,6 +1391,8 @@ impl Desk {
     /// The library folded to covers. A press on its edge opens it again.
     pub fn rail(&mut self, ui: &mut Ui) {
         let a = ui.available();
+        let shift = self.rail_download(ui, a);
+        let a = sub(a, 0., shift, a.width(), a.height() - shift);
         let at = sidebar_index(&self.route);
         let round = self.nested((a.width() - 44.) * 0.5, 34.);
         let line = |ui: &mut Ui, y: f32, i: Icon, label: &'static str, on: bool| {
@@ -1658,14 +1668,18 @@ impl Desk {
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
             let carried = live && self.carry_song(ui, &r, &list, src, from);
             ui.opacity = opacity * place.opacity() * self.row_there(ui, r.id, carried) * own_files::shown(list.uri, t);
+            // Some songs are gone.
+            if !t.is_playable() {
+                ui.opacity *= 0.4
+            }
             if live {
                 self.taste_row(ui, id, &t.uri, b, if flat { 4. } else { h * 0.24 });
             }
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
             let inside = live && (ui.ctx.dragged_id().is_none() && (r.hovered || self.over(ui, all)) || menu_open);
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
-            // It comes at once and leaves slowly, which looks calm while the pointer goes over the songs.
-            let light = ui.ctx.animate_bool(id.with("light"), inside, Tuning::new(if inside { 0.16 } else { 0.5 }, 1.));
+            // It comes at once and leaves a little more slowly, without trailing the pointer.
+            let light = ui.ctx.animate_bool(id.with("light"), inside, Tuning::new(if inside { 0.09 } else { 0.16 }, 1.));
             let on = self.current(&t.uri);
             let pickable = picking::pickable(&list, t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
@@ -1741,7 +1755,12 @@ impl Desk {
                 self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, place.y + h + aside * (1. - parts), w - 46., mixer::GAP), list.uri, [t, next]);
                 ui.opacity = whole
             }
-            let on_album = self.song_cells(ui, id, b, t, &table.cells, MUTED);
+            if mix && live && !t.is_playable() {
+                // Instead of a transition, as the mix passes over it.
+                text(ui, sub(area, if flat { 58. } else { 54. }, place.y + h + aside + 4., w - 58., 28.), tr("Unavailable"), 13., Weight::Regular, MUTED);
+            }
+            let by = list.added_by.filter(|_| live).and_then(|b| b.get(src));
+            let on_album = self.song_cells(ui, id, b, t, by, &table.cells, MUTED);
             self.heart(ui, id.with("like"), sub(b, time_x - 34., y - 17., 34., 34.), t, hover);
             let time = if t.duration_ms == 0 {
                 "–".into()
@@ -1876,7 +1895,7 @@ impl Desk {
             };
             state(ui, Icon::Music, title, hint, None);
         } else {
-            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
+            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, added_by: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
         }
     }
     fn downloads_page(&mut self, ui: &mut Ui) {
@@ -1958,7 +1977,7 @@ impl Desk {
         if !tracks.is_empty() {
             section_title(ui, tr("Songs"));
             ui.space(8.);
-            self.rows(ui, Rows { name: tr("Downloads"), uri: "rustify:downloads", tracks: &tracks, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT });
+            self.rows(ui, Rows { name: tr("Downloads"), uri: "rustify:downloads", tracks: &tracks, order: None, own: None, added_by: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT });
         }
     }
     /// Takes the songs in `gone` from the list, except for what another entry still covers. The
@@ -2343,7 +2362,7 @@ impl Desk {
             self.equalizer(ui);
         }
         if !searching { group(ui, tr("Appearance")); }
-        if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "Liquid Glass", "interface", "Color themes"]) {
+        if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "Liquid Glass", "interface", "Colors"]) {
             if searching {
                 settings_mark();
             }
@@ -2794,6 +2813,10 @@ impl Desk {
         }
     }
     pub fn color_settings(&mut self, ui: &mut Ui, query: &str) {
+        // Element colors belong to Spotify and Liquid Glass; the Music version keeps its own colors.
+        if css::apple() {
+            return;
+        }
         let searching = !query.trim().is_empty();
         let base = css::base_active();
         let spotify = css::spotify();
@@ -2821,6 +2844,7 @@ impl Desk {
         if searching && !any {
             return;
         }
+        let mut palette = self.extra.palette().copied().unwrap_or_default();
         let mut changed = false;
         let mut draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
             macro_rules! row {
@@ -2850,7 +2874,7 @@ impl Desk {
         if searching {
             settings_mark();
             group(ui, tr("Element colors"));
-            draw_rows(ui, &mut self.extra.colors, all, &mut changed);
+            draw_rows(ui, &mut palette, all, &mut changed);
         } else {
             ui.space(10.);
             Collapsing::new(tr("Element colors")).show(ui, |ui| {
@@ -2858,11 +2882,12 @@ impl Desk {
                     ui,
                     tr("Pick colors for interface elements. They apply to Spotify and Liquid Glass; reset a color to return to the current version's default."),
                 );
-                draw_rows(ui, &mut self.extra.colors, true, &mut changed);
+                draw_rows(ui, &mut palette, true, &mut changed);
             });
         }
         if changed {
-            css::set_colors(self.extra.colors);
+            self.extra.set_palette(palette);
+            css::set_colors(palette);
             self.save();
             ui.ctx.request_repaint();
         }
@@ -2937,6 +2962,7 @@ pub fn search_cross(ui: &mut Ui, a: Rect, t: f32, on: bool) -> bool {
     let color = theme.icon_color.unwrap_or(muted_color()).lerp(text_color(), h);
     let mut p = ui.painter();
     p.fill(a.shrink(down * 2.), Corner::Capsule, ground);
+    picture::rim(&mut p, a.shrink(down * 2. + 2.), Corner::Capsule);
     // Both are drawn on the grid of the icons, 24 wide.
     let scale = a.width() * 0.56 / 24.;
     let at = |x: f32, y: f32| a.center() + vec2(x - 12., y - 12.) * scale;

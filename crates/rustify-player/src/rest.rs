@@ -76,11 +76,11 @@ impl Engine {
                 player.rise(RISE)
             }
             None => {
-                self.pending_seek = Some(g.from_ms);
+                self.defer_seek(Some(g.from_ms), false);
                 self.rest.rises = true
             }
         }
-        self.state.position_ms = g.from_ms;
+        let _ = self.accept_seek(g.from_ms, Ok(()), true);
         self.state.again = Some(Again { from_ms: g.from_ms, until_ms: at });
         // The output has forgotten where it was to jump.
         self.length_after_seek(false);

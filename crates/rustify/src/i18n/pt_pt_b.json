@@ -1250,6 +1250,7 @@
  "Play here": "Reproduzir aqui",
  "Play on this computer again": "Voltar a reproduzir neste computador",
  "Play {song}, last played by {name}": "Reproduzir {song}, a última que {name} ouviu",
+ "Play {song}, which {name} listens to": "Reproduzir {song}, que {name} está a ouvir agora",
  "Played in the last day": "Reproduzidas no último dia",
  "Played in the last month": "Reproduzidas no último mês",
  "Played in the last {count} days": "Reproduzidas nos últimos {count} dias",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Definições do tema, zoom e desempenho",
  "Theme settings": "Definições do tema",
  "Reset theme settings": "Repor definições do tema",
- "Color from the cover": "Cor da capa"
+ "Color from the cover": "Cor da capa",
+ "now": "agora"
 }

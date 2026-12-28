@@ -1248,6 +1248,7 @@
  "Play here": "Hier abspielen",
  "Play on this computer again": "Wieder auf diesem Computer abspielen",
  "Play {song}, last played by {name}": "{song} abspielen, zuletzt gehört von {name}",
+ "Play {song}, which {name} listens to": "{song} abspielen, hört gerade {name}",
  "Played in the last day": "In den letzten 24 Stunden gehört",
  "Played in the last month": "Im letzten Monat gehört",
  "Played in the last {count} days": "In den letzten {count} Tagen gehört",
@@ -1963,5 +1964,6 @@
  "Theme settings, zoom and performance": "Theme-Einstellungen, Zoom und Leistung",
  "Theme settings": "Theme-Einstellungen",
  "Reset theme settings": "Theme-Einstellungen zurücksetzen",
- "Color from the cover": "Farbe aus dem Cover"
+ "Color from the cover": "Farbe aus dem Cover",
+ "now": "jetzt"
 }

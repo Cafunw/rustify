@@ -95,7 +95,7 @@ fn alike(list: &[Track]) -> Vec<Alike> {
     let mut seen = HashSet::new();
     let mut named: HashMap<(String, String), Vec<usize>> = HashMap::new();
     for (i, t) in list.iter().enumerate() {
-        if !t.title.is_empty() && !artist(t).is_empty() && t.is_playable() && !local_files::is_local_uri(&t.uri) && seen.insert(t.uri.as_str()) {
+        if !t.title.is_empty() && !artist(t).is_empty() && t.playable && !local_files::is_local_uri(&t.uri) && seen.insert(t.uri.as_str()) {
             named.entry((plain(&t.title), artist(t))).or_default().push(i)
         }
     }
@@ -114,7 +114,7 @@ fn alike(list: &[Track]) -> Vec<Alike> {
 /// The one among `songs` that is the song `t` in an edition that plays.
 fn instead(t: &Track, songs: Vec<Track>) -> Option<Track> {
     let (name, by) = (plain(&t.title), artist(t));
-    let fits = |s: &Track| s.is_playable() && s.uri != t.uri && s.uri.starts_with("spotify:track:") && artist(s) == by && plain(&s.title) == name && (t.duration_ms == 0 || close(s.duration_ms, t.duration_ms));
+    let fits = |s: &Track| s.playable && s.uri != t.uri && s.uri.starts_with("spotify:track:") && artist(s) == by && plain(&s.title) == name && (t.duration_ms == 0 || close(s.duration_ms, t.duration_ms));
     songs.into_iter().filter(fits).min_by_key(|s| s.duration_ms.abs_diff(t.duration_ms))
 }
 /// Looks for songs that can take the place of `lost`, one after the other and without haste.
@@ -133,7 +133,7 @@ fn search(jobs: &Jobs, list: String, lost: Vec<Track>) -> Search {
             tokio::time::sleep(Duration::from_millis(400)).await;
             // Spotify may know another edition itself.
             if let Some(uri) = sp.resolved_track_uri(&t.uri).await.filter(|u| *u != t.uri) {
-                if let Some(one) = load_tracks(&jobs.api, &[uri]).await.into_iter().find(|s| s.duration_ms > 0 && s.is_playable()) {
+                if let Some(one) = load_tracks(&jobs.api, &[uri]).await.into_iter().find(|s| s.duration_ms > 0 && s.playable) {
                     tell(Some(one), true);
                     continue;
                 }
@@ -149,7 +149,7 @@ fn search(jobs: &Jobs, list: String, lost: Vec<Track>) -> Search {
 impl Found {
     fn of(l: &PlaylistPage) -> Self {
         let list: Arc<[Track]> = l.tracks.clone().into();
-        let lost = list.iter().enumerate().filter(|(_, t)| !t.is_playable() && t.uri.starts_with("spotify:track:")).map(|(row, _)| Lost { row, found: None, there: false, picked: false });
+        let lost = list.iter().enumerate().filter(|(_, t)| !t.playable && t.uri.starts_with("spotify:track:")).map(|(row, _)| Lost { row, found: None, there: false, picked: false });
         Self { lost: lost.collect(), twice: twice(&list), alike: alike(&list), ids: l.uids.clone(), list }
     }
     fn nothing(&self) -> bool {
@@ -472,6 +472,6 @@ mod tests {
         assert_eq!(f.lost.iter().map(|l| l.there).collect::<Vec<_>>(), [true, false, false]);
         f.lost.iter_mut().for_each(|l| l.picked = true);
         assert_eq!(f.result().iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Rain", "Fog"]);
-        assert!(f.result().iter().all(Track::is_playable))
+        assert!(f.result().iter().all(|t| t.playable))
     }
 }

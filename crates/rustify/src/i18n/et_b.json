@@ -1250,6 +1250,7 @@
  "Play here": "Esita siin",
  "Play on this computer again": "Esita jälle selles arvutis",
  "Play {song}, last played by {name}": "Esita {song}, viimati kuulas {name}",
+ "Play {song}, which {name} listens to": "Esita {song}, praegu kuulab {name}",
  "Played in the last day": "Esitatud viimase päeva jooksul",
  "Played in the last month": "Esitatud viimase kuu jooksul",
  "Played in the last {count} days": "Esitatud viimase {count} päeva jooksul",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Teema seaded, suum ja jõudlus",
  "Theme settings": "Teema seaded",
  "Reset theme settings": "Lähtesta teema seaded",
- "Color from the cover": "Värv kaanepildilt"
+ "Color from the cover": "Värv kaanepildilt",
+ "now": "praegu"
 }

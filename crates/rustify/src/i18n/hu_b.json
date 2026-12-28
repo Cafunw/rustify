@@ -1250,6 +1250,7 @@
  "Play here": "Lejátszás itt",
  "Play on this computer again": "Lejátszás újra ezen a számítógépen",
  "Play {song}, last played by {name}": "Lejátszás: {song}, legutóbb hallgatta: {name}",
+ "Play {song}, which {name} listens to": "Lejátszás: {song}, most hallgatja: {name}",
  "Played in the last day": "Szólt az elmúlt napban",
  "Played in the last month": "Szólt az elmúlt hónapban",
  "Played in the last {count} days": "Szólt az elmúlt {count} napban",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Témabeállítások, nagyítás és teljesítmény",
  "Theme settings": "Témabeállítások",
  "Reset theme settings": "Témabeállítások visszaállítása",
- "Color from the cover": "Szín a borítóról"
+ "Color from the cover": "Szín a borítóról",
+ "now": "most"
 }

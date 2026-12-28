@@ -784,7 +784,7 @@ impl Desk {
         self.stats_head(ui, a, tr("Top songs"));
         let most = songs.first().and_then(|t| t.playcount).unwrap_or(1).max(1);
         let size = widest(ui.ctx, songs.iter().filter_map(|t| t.playcount));
-        let list = Rows { name: tr("Listening stats"), uri: "", tracks: songs, order: None, own: None, limit: TOP, art: true };
+        let list = Rows { name: tr("Listening stats"), uri: "", tracks: songs, order: None, own: None, added_by: None, limit: TOP, art: true };
         for (n, t) in songs.iter().enumerate() {
             let id = ui.make_id(("stats-song", &t.uri));
             let plays = t.playcount.unwrap_or(0);

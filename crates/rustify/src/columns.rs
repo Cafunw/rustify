@@ -5,7 +5,7 @@ use super::*;
 use library::Rows;
 use menus::Menu;
 use rust_glass::geometry::lerp;
-use rustify_core::{mix::Tempo, released::RELEASED_BATCH};
+use rustify_core::{catalog::PlaylistMember, mix::Tempo, released::RELEASED_BATCH};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -28,6 +28,8 @@ pub enum Column {
     /// What the listener noted about it.
     Stars,
     Tags,
+    /// Who put it into the playlist.
+    By,
 }
 use Column as C;
 impl Column {
@@ -44,6 +46,7 @@ impl Column {
             C::Lists => PlaylistSort::Lists,
             C::Stars => PlaylistSort::Stars,
             C::Tags => PlaylistSort::Tags,
+            C::By => PlaylistSort::By,
         }
     }
     pub fn label(self) -> &'static str {
@@ -312,6 +315,21 @@ fn ordered(values: &[Option<f32>], desc: bool) -> Vec<usize> {
     });
     order
 }
+/// Whether more than one person put songs into a list.
+fn several(by: &[PlaylistMember]) -> bool {
+    let mut known = by.iter().filter(|m| !m.username.is_empty());
+    known.next().is_some_and(|first| known.any(|m| m.username != first.username))
+}
+/// `n` songs by the names of who added them. Those that nobody is known for come last either way.
+fn by_person(by: &[PlaylistMember], n: usize, desc: bool) -> Vec<usize> {
+    let names: Vec<String> = (0..n).map(|i| by.get(i).map_or(String::new(), |m| library::member_name(m).to_lowercase())).collect();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|a, b| {
+        let (a, b) = (&names[*a], &names[*b]);
+        a.is_empty().cmp(&b.is_empty()).then_with(|| if desc { b.cmp(a) } else { a.cmp(b) })
+    });
+    order
+}
 /// The place of a key around the wheel: those next to each other go well together.
 fn wheel(key: &str) -> Option<f32> {
     let n: f32 = key.trim_end_matches(['A', 'B']).parse().ok()?;
@@ -452,6 +470,14 @@ impl Desk {
             _ => None,
         };
         match sort.key {
+            PlaylistSort::By => {
+                let page = self.page_with(tracks);
+                let by = match page.as_ref().map(|p| &*p.0) {
+                    Some(Page::List(l)) => &l.added_by[..],
+                    _ => &[],
+                };
+                by_person(by, tracks.len(), sort.desc)
+            }
             PlaylistSort::Mine | PlaylistSort::Released | PlaylistSort::Tempo | PlaylistSort::Key | PlaylistSort::Lists | PlaylistSort::Stars | PlaylistSort::Tags => ordered(&tracks.iter().map(value).collect::<Vec<_>>(), sort.desc),
             _ => playlist_sort_order(tracks, sort),
         }
@@ -479,6 +505,7 @@ impl Desk {
         let some = |f: &dyn Fn(&Track) -> bool| ts.iter().take(30).any(f);
         let songs = lasts && some(&|t| t.uri.starts_with("spotify:track:"));
         let dated = !record && (liked || some(&|t| !t.added_at.is_empty()));
+        let by = list.added_by.filter(|_| !record && !liked).unwrap_or(&[]);
         // Only Music has room for them in a column of their own.
         let artists = record && apple && !mix;
         [
@@ -493,6 +520,7 @@ impl Desk {
             (C::Stars, lasts, false),
             (C::Tags, lasts, false),
             (C::Lists, songs && self.has_labels(), false),
+            (C::By, by.iter().any(|m| !library::member_name(m).is_empty()), several(by)),
             (C::Added, dated, liked || flat || apple),
         ]
         .into_iter()
@@ -545,6 +573,7 @@ impl Desk {
             C::Lists => 158.,
             C::Stars => 98.,
             C::Tags => 142.,
+            C::By => 128.,
         }
     }
     /// Lays out the columns between the title, which begins `text_x` from the left, and `end`.
@@ -701,8 +730,14 @@ impl Desk {
         let line = sub(a, 0., 0., w, 26.);
         let size = if flat { 12.5 } else { 12. };
         if flat {
-            center(ui, sub(line, 0., 0., 42., 26.), "#", size, Weight::Regular, MUTED);
-            ui.painter().fill(sub(a, 0., 31., w, 1.), 0., Color::white(0.1))
+            if css::see_through() {
+                // The songs of a search have something else next to them.
+                let out = if list.uri.is_empty() { 0. } else { spotify::plate_out() };
+                picture::plate(ui, "column-names", sub(a, -out, -2., w + 2. * out, 30.), 10.)
+            } else {
+                ui.painter().fill(sub(a, 0., 31., w, 1.), 0., Color::white(0.1))
+            }
+            center(ui, sub(line, 0., 0., 42., 26.), "#", size, Weight::Regular, MUTED)
         }
         let sort = table.sort;
         // After the titles come the artists, who stand below them.
@@ -764,9 +799,9 @@ impl Desk {
         }
         ui.opacity = old
     }
-    /// What the columns `cells` say of the song `t` in the line `b`. Returns whether the menu of the song was asked
+    /// What the columns `cells` say of the song `t` in the line `b`, which `by` added. Returns whether the menu of the song was asked
     /// for on the name of its album.
-    pub fn song_cells(&mut self, ui: &mut Ui, id: Id, b: Rect, t: &Track, cells: &[Cell], color: Color) -> bool {
+    pub fn song_cells(&mut self, ui: &mut Ui, id: Id, b: Rect, t: &Track, by: Option<&PlaylistMember>, cells: &[Cell], color: Color) -> bool {
         let (old, mut asked) = (ui.opacity, false);
         let size = if css::apple() { 13. } else { 12.2 };
         for c in cells {
@@ -785,6 +820,14 @@ impl Desk {
                     continue;
                 }
                 C::Added => format_added_at(&t.added_at),
+                C::By => {
+                    if let Some(m) = by.filter(|m| !m.username.is_empty()) {
+                        if link_text_ex(ui, id.with("by"), a, library::member_name(m), size, Weight::Regular, color).0 {
+                            self.go(Route::User(format!("spotify:user:{}", m.username)))
+                        }
+                    }
+                    continue;
+                }
                 C::Plays => t.playcount.map(format_count).unwrap_or_default(),
                 C::Mine => {
                     let n = self.v.meter.own.of(&t.uri);
@@ -861,6 +904,14 @@ impl Desk {
 mod tests {
     use super::*;
 
+    #[test]
+    fn songs_are_put_in_order_by_who_added_them() {
+        let who = |n: &str| PlaylistMember { name: n.to_uppercase(), username: n.into() };
+        let by: Vec<_> = ["bo", "", "ann", "bo"].map(who).into();
+        assert_eq!(by_person(&by, 5, false), [2, 0, 3, 1, 4], "nobody comes last");
+        assert_eq!(by_person(&by, 5, true), [0, 3, 2, 1, 4]);
+        assert!(several(&by) && !several(&[who("ann"), who(""), who("ann")]) && !several(&[]));
+    }
     #[test]
     fn a_choice_of_columns_is_kept_and_an_unknown_one_does_no_harm() {
         let mut c = Choice::default();

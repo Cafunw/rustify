@@ -36,7 +36,7 @@ impl Desk {
     /// The tempo of what plays, next to what opened it: the BPM on the bar or the menu of the player.
     pub fn tempo_menu(&mut self, ctx: &mut Context) {
         let id = Self::tempo_menu_id();
-        const HEIGHT: f32 = 208.;
+        const HEIGHT: f32 = 248.;
         let Some((song, from, at)) = self.song_menu_at(ctx, id, HEIGHT, |v| &mut v.tempo_menu) else { return };
         let own = self.tempo(&song.uri).map(|t| t.bpm).filter(|bpm| bpm.is_finite() && *bpm > 0.);
         let pace = self.extra.paces.of(&song.uri);
@@ -44,7 +44,7 @@ impl Desk {
         // Without a tempo it goes by percent.
         let base = own.unwrap_or(100.);
         let (range, now) = (span(base), (base * pace).round());
-        let (mut value, mut all, mut done) = (now, every, false);
+        let (mut value, mut all, mut keep, mut done) = (now, every, self.extra.paces.keep, false);
         popup_at(ctx, id, from, Some(at), SongMenu::WIDTH, |ui| {
             let line = |ui: &mut Ui, h: f32| row(ui, h).shrink2(vec2(8., 0.));
             let a = line(ui, 48.);
@@ -88,7 +88,13 @@ impl Desk {
                 ui.enabled &= pace != 1.;
                 ui.add(Toggle::new(&mut all).scale(0.86).tint(accent_color()))
             });
-            ui.ctx.access_label(r.id, tr("For all songs"))
+            ui.ctx.access_label(r.id, tr("For all songs"));
+            let a = line(ui, 40.);
+            text(ui, sub(a, 0., 0., a.width() - 60., 40.), tr("Keep pitch"), 14., Weight::Medium, WHITE);
+            let r = ui.in_rect("keep-pitch", sub(a, a.width() - 52., 6., 52., 28.), |ui| {
+                ui.add(Toggle::new(&mut keep).scale(0.86).tint(accent_color()))
+            });
+            ui.ctx.access_label(r.id, tr("Keep pitch"))
         });
         let uri = song.uri.as_str();
         if value != now {
@@ -102,6 +108,9 @@ impl Desk {
                 p.songs.remove(uri);
                 p.set(uri, pace)
             })
+        } else if keep != self.extra.paces.keep {
+            done = true;
+            self.change_paces(|p| p.keep = keep)
         }
         // A drag is written down when it ends.
         if done {
@@ -121,8 +130,16 @@ impl Desk {
                 self.save()
             }
             if self.v.settings_query.trim().is_empty() {
-                para(ui, tr("The key stays the same. Press the BPM next to a song on the player to change only that one."))
+                para(ui, tr(if self.extra.paces.keep {
+                    "The key stays the same. Press the BPM next to a song on the player to change only that one."
+                } else {
+                    "Pitch follows speed. Press the BPM next to a song on the player to change only that one."
+                }))
             }
+        }
+        if self.setting_switch(ui, tr("Keep pitch"), self.extra.paces.keep) {
+            self.change_paces(|p| p.keep = !p.keep);
+            self.save()
         }
         let own = self.extra.paces.songs.len();
         if own == 0 {

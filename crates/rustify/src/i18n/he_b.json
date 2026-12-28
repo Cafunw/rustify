@@ -1250,6 +1250,7 @@
  "Play here": "השמעה כאן",
  "Play on this computer again": "חזרה להשמעה במחשב הזה",
  "Play {song}, last played by {name}": "השמעת {song}, הושמע לאחרונה אצל {name}",
+ "Play {song}, which {name} listens to": "השמעת {song}, מושמע עכשיו אצל {name}",
  "Played in the last day": "הושמעו ביממה האחרונה",
  "Played in the last month": "הושמעו בחודש האחרון",
  "Played in the last {count} days": "הושמעו ב-{count} הימים האחרונים",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "הגדרות ערכת הנושא, זום וביצועים",
  "Theme settings": "הגדרות ערכת הנושא",
  "Reset theme settings": "איפוס הגדרות ערכת הנושא",
- "Color from the cover": "צבע מהעטיפה"
+ "Color from the cover": "צבע מהעטיפה",
+ "now": "עכשיו"
 }

@@ -45,6 +45,8 @@ pub struct Head<'a> {
     /// Account the playlist belongs to, when that is somebody else.
     pub owner: &'a str,
     pub owner_id: &'a str,
+    /// Members of a collaborative playlist, owner first.
+    pub members: &'a [rustify_core::catalog::PlaylistMember],
     pub round: bool,
     pub verified: bool,
     pub liked: bool,
@@ -60,6 +62,10 @@ impl<'a> Head<'a> {
         let count = |n: u64, one: &str, many: &str| i18n::tn(one, many, n);
         let long = |ms: u64| if ms < 60_000 { String::new() } else { format_duration_long(ms) };
         let (name, uri, tracks) = p.playback()?;
+        let added_by = match p {
+            Page::List(l) => Some(l.added_by.as_slice()),
+            _ => None,
+        };
         let mut h = Head {
             title: name,
             facts: Vec::new(),
@@ -75,13 +81,14 @@ impl<'a> Head<'a> {
             artists: &[],
             owner: "",
             owner_id: "",
+            members: &[],
             round: false,
             verified: false,
             liked: false,
             saves: None,
             own: false,
             download: None,
-            rows: Rows { name, uri, tracks, order: None, own: None, limit: usize::MAX, art: true },
+            rows: Rows { name, uri, tracks, order: None, own: None, added_by, limit: usize::MAX, art: true },
         };
         match p {
             Page::List(l) => {
@@ -94,6 +101,9 @@ impl<'a> Head<'a> {
                 if h.saves.is_some() && readable(&l.owner) && l.owner != "Unknown" {
                     h.owner = &l.owner;
                     h.owner_id = &l.owner_id
+                }
+                if l.members.len() > 1 {
+                    h.members = &l.members
                 }
                 h.facts = vec![count(l.total_tracks, "{count} song", "{count} songs"), long(l.total_ms)];
                 if l.people.len() > 1 {
@@ -170,7 +180,7 @@ pub fn is_liked(uri: &str) -> bool {
 }
 /// The pointer is in the visible part of `a`, whichever widget there takes the press.
 fn inside(ui: &Ui, a: Rect) -> bool {
-    ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p))
+    ui.pointer_in(a)
 }
 fn fallback(c: &Card) -> Icon {
     if is_liked(&c.uri) { Icon::Heart } else { Icon::Music }
@@ -777,7 +787,7 @@ impl Desk {
             Some(Page::Album(a)) if a.tracks.len() > 1 => {
                 section_title(ui, &tf("From {title}", &[("title", &a.title)]));
                 let order = self.album_order(a);
-                self.rows(ui, Rows { name: &a.title, uri: &a.uri, tracks: &a.tracks, order: order.as_deref(), own: None, limit: usize::MAX, art: false })
+                self.rows(ui, Rows { name: &a.title, uri: &a.uri, tracks: &a.tracks, order: order.as_deref(), own: None, added_by: None, limit: usize::MAX, art: false })
             }
             _ => {
                 // Wait for the album page instead of briefly flashing the
@@ -852,13 +862,7 @@ impl Desk {
             self.artist_line(ui, ui.make_id("by"), sub(b, 0., y, w, 20.), &t, 14.);
             y += 20.;
         }
-        let mut x = 0.;
-        if !h.owner.is_empty() {
-            x = ui.ctx.measure(h.owner, 14., Weight::Regular).x;
-            if link_text_ex(ui, "owner", sub(b, 0., y, w, 20.), h.owner, 14., Weight::Regular, MUTED).0 {
-                self.go(Route::User(format!("spotify:user:{}", h.owner_id)))
-            }
-        }
+        let mut x = self.owner_links(ui, sub(b, 0., y, w, 20.), h, 14., Weight::Regular, MUTED);
         if x > 0. && !h.facts.is_empty() {
             text(ui, sub(b, x, y, w - x, 20.), ", ", 14., Weight::Regular, MUTED);
             x += ui.ctx.measure(", ", 14., Weight::Regular).x;
@@ -867,6 +871,50 @@ impl Desk {
         let a = sub(b, 0., z - 44., w, 44.);
         let end = self.actions(ui, a, h, order);
         self.v.head_actions = Rect { min: a.min + vec2(end + 8., 0.), max: a.max };
+    }
+    /// The owner or the members of a playlist as links to their profiles. Returns how far they
+    /// reached in `a`.
+    pub(crate) fn owner_links(&mut self, ui: &mut Ui, a: Rect, h: &Head, size: f32, weight: Weight, color: Color) -> f32 {
+        if h.members.len() > 1 {
+            let names: Vec<(&str, &str)> = h
+                .members
+                .iter()
+                .map(|m| (library::member_name(m), m.username.as_str()))
+                .filter(|(name, id)| !name.is_empty() && (!id.is_empty() || *name == tr("You")))
+                .collect();
+            let sep = ", ";
+            let sep_w = ui.ctx.measure(sep, size, weight).x;
+            let mut x = 0.;
+            let mut go = None;
+            for (n, (name, id)) in names.iter().enumerate() {
+                let sw = if n > 0 { sep_w } else { 0. };
+                let w = ui.ctx.measure(name, size, weight).x;
+                if x + sw + w > a.width() && n > 0 {
+                    break;
+                }
+                if n > 0 {
+                    text(ui, sub(a, x, 0., sw + 1., a.height()), sep, size, weight, color);
+                    x += sw;
+                }
+                let (open, _) = link_text_ex(ui, ("member", n, id), sub(a, x, 0., w.min((a.width() - x).max(0.)) + 1., a.height()), name, size, weight, color);
+                if open && !id.is_empty() {
+                    go = Some((*id).to_string())
+                }
+                x += w;
+            }
+            if let Some(id) = go {
+                self.go(Route::User(format!("spotify:user:{id}")));
+            }
+            return x.min(a.width());
+        }
+        if h.owner.is_empty() {
+            return 0.;
+        }
+        let x = ui.ctx.measure(h.owner, size, weight).x.min(a.width());
+        if link_text_ex(ui, "owner", sub(a, 0., 0., x + 1., a.height()), h.owner, size, weight, color).0 {
+            self.go(Route::User(format!("spotify:user:{}", h.owner_id)))
+        }
+        x
     }
     /// The head of a page without songs: a cover and a name, in one of two `sizes`. Returns what is
     /// next to the cover, its height, and where the lines under the name begin.
@@ -916,7 +964,7 @@ impl Desk {
         let (side, step) = if flat { (48., 52.) } else { (40., 44.) };
         let mut x = 0.;
         if !ts.is_empty() {
-            let pressed = if flat && self.mixes(uri) {
+            let pressed = if flat && self.mixes(uri) && !css::see_through() {
                 mixer::mix_play(ui, mid(0., z, z), on && self.audio.is_playing(), on && self.audio.audio_loading)
             } else {
                 play(ui, "context", mid(0., z, z), on && self.audio.is_playing(), on && self.audio.audio_loading)
@@ -1424,7 +1472,7 @@ impl Desk {
                 }
                 for (n, (c, w)) in self.v.moods.chips.iter().zip(&widths).enumerate() {
                     let b = sub(area, at, 0., *w, HIGH);
-                    if b.intersects(&ui.clip) && chip(ui, ("mood", n), b, &c.title, 13.5, self.v.moods.on.as_ref() == Some(&c.query)) {
+                    if b.intersects(&ui.clip) && chip_on(ui, ("mood", n), b, &c.title, 13.5, self.v.moods.on.as_ref() == Some(&c.query), css::active().tag_bg) {
                         pressed = Some(c.query.clone())
                     }
                     at += w + GAP
@@ -1938,6 +1986,7 @@ impl Desk {
                             tracks: &s.tracks,
                             order: None,
                             own: None,
+                            added_by: None,
                             limit: usize::MAX,
                             art,
                         },
@@ -1961,6 +2010,7 @@ impl Desk {
                         tracks: &s.tracks,
                         order: None,
                         own: None,
+                        added_by: None,
                         limit: usize::MAX,
                         art,
                     },
@@ -2067,7 +2117,7 @@ impl Desk {
             TopResult::Card(c) => c.clone(),
             TopResult::Track(t) => as_card(t),
         });
-        let songs = |limit| Rows { name: tr("Search"), uri: "", tracks: &s.tracks, order: None, own: None, limit, art: true };
+        let songs = |limit| Rows { name: tr("Search"), uri: "", tracks: &s.tracks, order: None, own: None, added_by: None, limit, art: true };
         let row_h = if css::apple() { 52. } else { self.look.row };
         if let (true, Some(c), false) = (self.best_beside(ui.available_width()), &best, s.tracks.is_empty()) {
             let n = s.tracks.len().min(4);

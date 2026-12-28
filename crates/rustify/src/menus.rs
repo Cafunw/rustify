@@ -507,6 +507,7 @@ enum Do {
     Signal,
     Reasons,
     Away,
+    Mix,
     Shuffle,
     Repeat,
     Skip,
@@ -1637,7 +1638,8 @@ impl Desk {
                         let (icon, label) = self.shuffle_look(true);
                         list.push(Entry::switch(icon, label, self.audio.shuffle, Do::Shuffle).divider());
                         let (icon, label) = if self.audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
-                        list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
+                        list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat));
+                        list.push(Entry::switch(Icon::Crossfade, tr("Mix all songs"), self.extra.global_mix.on, Do::Mix))
                     }
                 }
                 for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Speaker, tr("Audio output"), Pane::AudioOutput), (Icon::Friends, tr("Friend activity"), Pane::Friends)].into_iter().enumerate() {
@@ -2615,6 +2617,10 @@ impl Desk {
                 Do::Signal => self.open_signal(ctx),
                 Do::Reasons => self.open_reasons(ctx),
                 Do::Away => self.open_away(ctx),
+                Do::Mix => {
+                    self.v.mix_button = self.v.more;
+                    ctx.set_popup(Self::mix_menu_id(), true)
+                }
                 Do::Flip(pane) => self.flip(pane),
                 Do::Jam(begin) => self.begin_jam(Some(begin)),
                 Do::Canvas => {

@@ -270,7 +270,7 @@ impl Desk {
         } else {
             self.progress(ui, sub(a, -4., 112., w + 8., 32.));
         }
-        self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
+        self.transport(ui, vec2(a.center().x, a.top() + 176.), (w / 346.).clamp(0.7, 1.1));
         let y = 220.;
         let away = w >= 292. && self.can_go_away();
         self.v.away.shown = away;

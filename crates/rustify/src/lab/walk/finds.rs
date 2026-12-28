@@ -1,5 +1,6 @@
 //! Walks: what is found and what is passed over.
 use super::*;
+use rustify_core::friends::FriendsError;
 use rustify_player::Kinds;
 
 /// The songs of a list that is open, some of them with another title.
@@ -228,7 +229,7 @@ async fn artists_that_use_ai_are_hidden() {
 }
 
 /// Hands over an answer about the friends. An event is large, and stays out of what a walk keeps while it waits.
-fn friends_say(w: &mut Walk, found: Result<Vec<rustify_core::friends::Friend>, friends::Trouble>) {
+fn friends_say(w: &mut Walk, found: Result<Vec<rustify_core::friends::Friend>, FriendsError>) {
     w.desk().jobs.send(Event::Friends(found))
 }
 /// What friends play has a panel of its own beside the queue. It is asked for while it is open and not after that.
@@ -285,10 +286,10 @@ async fn no_friends_are_explained() {
         w.desk().v.pane = Pane::None;
         w.wait().await;
         w.frames(40);
-        assert!(w.find("Tomas Berg").is_none(), "{tag}");
+        assert!(!w.desk().v.friends.asked(), "{tag}");
         // Whoever follows nobody, or cannot be told, reads why nothing is there.
         w.desk().v.pane = Pane::Friends;
-        for (name, found) in [("nobody", Ok(Vec::new())), ("refused", Err(friends::Trouble::Refused))] {
+        for (name, found) in [("nobody", Ok(Vec::new())), ("refused", Err(FriendsError::Unavailable))] {
             friends_say(&mut w, found);
             w.frames(40);
             w.save(&shot(name));

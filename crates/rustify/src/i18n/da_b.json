@@ -1250,6 +1250,7 @@
  "Play here": "Afspil her",
  "Play on this computer again": "Afspil på denne computer igen",
  "Play {song}, last played by {name}": "Afspil {song}, sidst afspillet af {name}",
+ "Play {song}, which {name} listens to": "Afspil {song}, som {name} lytter til nu",
  "Played in the last day": "Afspillet inden for det seneste døgn",
  "Played in the last month": "Afspillet inden for den seneste måned",
  "Played in the last {count} days": "Afspillet inden for de seneste {count} dage",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Temaindstillinger, zoom og ydeevne",
  "Theme settings": "Temaindstillinger",
  "Reset theme settings": "Nulstil temaindstillinger",
- "Color from the cover": "Farve fra coveret"
+ "Color from the cover": "Farve fra coveret",
+ "now": "nu"
 }

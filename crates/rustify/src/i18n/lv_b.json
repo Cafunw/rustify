@@ -1250,6 +1250,7 @@
  "Play here": "Atskaņot šeit",
  "Play on this computer again": "Atkal atskaņot šajā datorā",
  "Play {song}, last played by {name}": "Atskaņot „{song}”, pēdējoreiz klausījās {name}",
+ "Play {song}, which {name} listens to": "Atskaņot „{song}”, pašlaik klausās {name}",
  "Played in the last day": "Atskaņots pēdējās dienas laikā",
  "Played in the last month": "Atskaņots pēdējā mēneša laikā",
  "Played in the last {count} days": "Atskaņots pēdējās {count} dienās",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Motīva iestatījumi, tālummaiņa un veiktspēja",
  "Theme settings": "Motīva iestatījumi",
  "Reset theme settings": "Atiestatīt motīva iestatījumus",
- "Color from the cover": "Krāsa no vāciņa"
+ "Color from the cover": "Krāsa no vāciņa",
+ "now": "tagad"
 }

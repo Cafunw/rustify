@@ -1250,6 +1250,7 @@
  "Play here": "Burada çal",
  "Play on this computer again": "Yeniden bu bilgisayarda çal",
  "Play {song}, last played by {name}": "{song} şarkısını çal, son dinleyen: {name}",
+ "Play {song}, which {name} listens to": "{song} şarkısını çal, şu an dinleyen: {name}",
  "Played in the last day": "Son bir günde çalınan",
  "Played in the last month": "Son bir ayda çalınan",
  "Played in the last {count} days": "Son {count} günde çalınan",
@@ -1965,5 +1966,6 @@
  "Theme settings, zoom and performance": "Tema ayarları, yakınlaştırma ve performans",
  "Theme settings": "Tema ayarları",
  "Reset theme settings": "Tema ayarlarını sıfırla",
- "Color from the cover": "Kapaktan gelen renk"
+ "Color from the cover": "Kapaktan gelen renk",
+ "now": "şimdi"
 }

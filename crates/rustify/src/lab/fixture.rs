@@ -243,7 +243,12 @@ pub fn sound() -> Option<Vec<u8>> {
     std::fs::read(dir()?.join("silence.ogg")).ok()
 }
 fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&str>, tracks: Vec<Track>) -> Page {
+    let people = people(uri).unwrap_or_default();
+    let member = |p: &rustify_core::sharing::Person| rustify_core::catalog::PlaylistMember { name: if p.owner { "You".into() } else { p.name.clone() }, username: p.username.clone() };
     Page::List(PlaylistPage {
+        // Everybody of them put in some of the songs.
+        added_by: (0..if people.is_empty() { 0 } else { tracks.len() }).map(|n| member(&people[n * 5 / 3 % people.len()])).collect(),
+        members: people.iter().map(member).collect(),
         uri: uri.into(),
         title: title.into(),
         owner: owner.into(),
@@ -258,7 +263,7 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         feed: if owner == "You" { None } else { feed("playlist", uri) },
         made_for: if owner == "Spotify" { "Mira".into() } else { String::new() },
         public: Some(true),
-        people: people(uri).unwrap_or_default(),
+        people,
     })
 }
 fn album(id: &str) -> Option<Page> {
@@ -461,6 +466,7 @@ pub fn friends_now(later: bool) -> Vec<rustify_core::friends::Friend> {
                 name: (*name).into(),
                 picture: if picture.is_empty() { ImageSet::default() } else { art(picture) },
                 at: now - if new { 0 } else { minutes * 60_000 + 5_000 },
+                playing: new || *minutes == 0,
                 song: named(&t.uri, &t.title),
                 artist: named(&by.uri, &by.name),
                 cover: t.art.clone(),
@@ -468,7 +474,7 @@ pub fn friends_now(later: bool) -> Vec<rustify_core::friends::Friend> {
             }
         })
         .collect();
-    all.sort_by_key(|f| std::cmp::Reverse(f.at));
+    all.sort_by_key(|f| std::cmp::Reverse((f.playing, f.at)));
     all
 }
 /// Who works on a playlist. Only the kitchen has more people than its owner.
