@@ -385,7 +385,8 @@ impl Desk {
             }
             ui.in_rect("find", sub(a, x + 56., 8., field, 48.), |ui| {
                 let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 48.);
-                self.search_box(ui, field, tr("What do you want to play?"));
+                let hint = longest(ui, &[tr("What do you want to play?"), tr("Search")], ui.ctx.theme.body_size, field - 70.);
+                self.search_box(ui, field, hint);
                 ui.ctx.theme.control_height = usual
             });
             let round = sub(a, me, 8., PLACE, PLACE);
