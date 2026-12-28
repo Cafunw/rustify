@@ -24,10 +24,12 @@ struct Light {
 fn parts(a: Rect) -> [Rect; 5] {
     let h = a.height();
     // Next to a side panel in a small window the search needs the room more than they do.
-    let (pair, gap) = if a.width() < 430. { (68., 6.) } else { (2. * h, APART) };
+    let tight = a.width() < 430.;
+    let (pair, gap) = if tight { (68., 6.) } else { (2. * h, APART) };
     let back = sub(a, 0., 0., pair, h);
     let me = sub(a, a.width() - h, 0., h, h);
-    let friends = sub(a, a.width() - 2. * h - APART, 0., h, h);
+    // The menu behind More has the friends too.
+    let friends = if tight { sub(me, 0., 0., 0., h) } else { sub(a, a.width() - 2. * h - APART, 0., h, h) };
     let (from, to) = (back.right() + gap, friends.left() - gap);
     let field = (to - from - h - CLOSE).clamp(40., 520.);
     let whole = h + CLOSE + field;
@@ -70,6 +72,9 @@ impl Desk {
             ui.opacity = shown;
             self.me(ui, me.shrink(3.))
         });
+        if friends.width() < 1. {
+            return;
+        }
         Panel::new("listening-activity", friends).presence(shown).corner(button_corner(friends.height())).padding(0.).show(ctx, |ui| {
             ui.opacity = shown;
             self.friends_button(ui, friends.shrink(4.))
@@ -202,9 +207,9 @@ mod tests {
         for w in 286..1700 {
             let a = rect(20., 10., w as f32, 44.);
             let [back, home, field, friends, me] = parts(a);
-            assert!(back.right() < home.left() && home.right() < field.left() && field.right() < friends.left() && friends.right() < me.left(), "{w}");
+            assert!(back.right() < home.left() && home.right() < field.left() && field.right() < friends.left() && friends.right() <= me.left(), "{w}");
             assert!(back.left() == a.left() && me.right() == a.right());
-            assert!(friends.width() == a.height());
+            assert!(friends.width() == if w < 430 { 0. } else { a.height() });
             assert!(field.width() >= 40. && field.width() <= 520., "{w}: {field:?}");
             if w > 1000 {
                 assert!((home.left() + field.right() - 2. * a.center().x).abs() <= 1.01, "in the middle together");

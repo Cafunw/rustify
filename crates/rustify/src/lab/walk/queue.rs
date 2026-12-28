@@ -276,7 +276,7 @@ async fn songs_play_after_the_album() {
         w.wait().await;
         assert_eq!(waiting(&mut w), songs[..1], "{tag}");
         // With the keyboard, in the same menu.
-        let row = w.top(&songs[1]);
+        let row = w.song_at(&songs[1]);
         w.right_press(row);
         w.wait().await;
         for _ in 0..30 {

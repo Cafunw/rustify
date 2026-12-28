@@ -4859,21 +4859,28 @@ async fn spotify_bar_tempo() {
         w.wait().await;
         let song = w.desk().audio.now_playing.clone().expect("a song");
         let tempo = w.desk().tempo(&song.uri).cloned().expect("the bar asked for the tempo");
-        let label = format!("{:.0} BPM, {} {}", tempo.bpm, tr("Key"), tempo.key);
+        let parts = [format!("{:.0} BPM", tempo.bpm), format!("{} {}", tr("Key"), tempo.key)];
         let screen = w.host.ctx.screen;
         let on_bar = |r: Rect| r.top() >= screen.bottom() - 81. && r.bottom() <= screen.bottom() + 1.;
         let node = |s: &str| w.host.ctx.access_nodes().iter().rev().find(|n| n.label == s && on_bar(n.rect)).map(|n| n.rect);
-        let tempo_a = node(&label);
+        // Each opens a menu of its own, and takes the pointer 4 beside it and 5 above or below it too.
+        let [bpm_a, key_a] = [0, 1].map(|n| node(&parts[n]));
+        let tempo_a = bpm_a.zip(key_a).map(|(a, b)| Rect {
+            min: vec2(a.left().min(b.left()) + 4., a.top() + 5.),
+            max: vec2(a.right().max(b.right()) - 4., b.bottom() - 5.),
+        });
         if !fits {
+            assert!(bpm_a.is_none() && key_a.is_none(), "{tag}: {bpm_a:?} {key_a:?}");
             assert!(tempo_a.is_none(), "{tag}: no room for the tempo: {tempo_a:?}");
             assert!(node(&song.title).is_some(), "{tag}: the song is still there");
             w.save(&format!("sp-bar-{tag}-narrow"));
             continue;
         }
-        let tempo_a = tempo_a.unwrap_or_else(|| panic!("{tag}: the bar shows {label:?}"));
+        let tempo_a = tempo_a.unwrap_or_else(|| panic!("{tag}: the bar shows {parts:?}"));
         let title_a = node(&song.title).unwrap_or_else(|| panic!("{tag}: the song title"));
         let seek = node("Seek").unwrap_or_else(|| panic!("{tag}: the seek line"));
-        assert!((tempo_a.left() - title_a.right() - 16.).abs() < 1., "{tag}: tempo follows the text: {title_a:?} {tempo_a:?}");
+        // The room is that of the widest tempo and key, which end at its right.
+        assert!((15. ..32.).contains(&(tempo_a.left() - title_a.right())), "{tag}: tempo follows the text: {title_a:?} {tempo_a:?}");
         assert!(on_bar(tempo_a), "{tag}: tempo lies in the bar: {tempo_a:?}");
         assert!(tempo_a.right() < seek.left(), "{tag}: the timeline stays clear: {tempo_a:?} {seek:?}");
         let heart = ["Add to Liked Songs", "Remove from Liked Songs"].into_iter().find_map(node);
@@ -4890,12 +4897,12 @@ async fn spotify_bar_tempo() {
     w.wait().await;
     let song = w.desk().audio.now_playing.clone().expect("a song");
     let tempo = w.desk().tempo(&song.uri).cloned().expect("tempo");
-    let label = format!("{:.0} BPM, {} {}", tempo.bpm, tr("Key"), tempo.key);
+    let parts = [format!("{:.0} BPM", tempo.bpm), format!("{} {}", tr("Key"), tempo.key)];
     play_sound(&mut w, "water").await;
     w.wait().await;
     let screen = w.host.ctx.screen;
     let in_bar = |n: &&Node| n.rect.top() >= screen.bottom() - 81. && n.rect.bottom() <= screen.bottom() + 1.;
-    assert!(w.host.ctx.access_nodes().iter().all(|n| n.label != label || !in_bar(&n)), "a local file has no tempo");
+    assert!(w.host.ctx.access_nodes().iter().all(|n| !parts.contains(&n.label) || !in_bar(&n)), "a local file has no tempo");
     assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == song.title && in_bar(&n)), "the local song is still on the bar");
     w.save("sp-bar-local");
 }
