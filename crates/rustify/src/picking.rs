@@ -284,7 +284,7 @@ impl Desk {
         }
         let w = need(&wide).min(most);
         // It changes its width calmly when there is more to say.
-        let w = if t < 0.05 { ctx.set(Id::new("picked-wide"), rust_glass::animation::Spring::new(w)); w } else { ctx.animate(Id::new("picked-wide"), w, Tuning::SNAP) };
+        let w = if t < 0.05 { ctx.set(Id::new("picked-wide"), rust_glass::animation::Spring::new(w)); w } else { ctx.animate(Id::new("picked-wide"), w, motion::SWIFT) };
         let (grows, rise) = match css::skin() {
             Skin::Glass => (lerp(0.86, 1., t), 26.),
             Skin::Spotify => (1., 10.),

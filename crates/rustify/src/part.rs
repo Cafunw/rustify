@@ -272,7 +272,7 @@ impl Desk {
         }
         let tuning = match css::skin() {
             Skin::Glass => Tuning::new(0.45, 0.72),
-            Skin::Spotify => Tuning::SNAP,
+            Skin::Spotify => motion::SWIFT,
             Skin::Apple => Tuning::SMOOTH,
         };
         let mut shown = [0.; 2];

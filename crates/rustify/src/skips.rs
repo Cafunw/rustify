@@ -159,7 +159,7 @@ impl Desk {
         let before = (ui.enabled, ui.opacity);
         let any = !self.skipped_kinds().is_empty();
         let id = ui.make_id("skip-own");
-        let t = ui.ctx.animate_bool(id, any, Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id, any, motion::SWIFT).clamp(0., 1.);
         (ui.enabled, ui.opacity) = (before.0 && any, before.1 * (0.7 + 0.3 * t));
         let b = library::setting_row(ui, own, 52.);
         if library::toggle_in(ui, b, own, self.extra.skip_own) {
@@ -176,7 +176,7 @@ impl Desk {
     pub fn queue_skipped(&mut self, ui: &mut Ui) {
         let n = self.audio.upcoming_left_out;
         let id = ui.make_id("queue-skipped");
-        let t = ui.ctx.animate_bool(id, n > 0, Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id, n > 0, motion::SWIFT).clamp(0., 1.);
         if t < 0.01 {
             return;
         }

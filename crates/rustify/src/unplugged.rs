@@ -69,7 +69,7 @@ impl Desk {
         let tuning = match (css::skin(), on) {
             (Skin::Glass, true) => Tuning::new(0.62, 0.74),
             (Skin::Glass, false) => Tuning::new(0.44, 1.),
-            (Skin::Spotify, _) => Tuning::SNAP,
+            (Skin::Spotify, _) => motion::SWIFT,
             (Skin::Apple, _) => Tuning::new(0.5, 1.),
         };
         let t = ctx.animate_bool(Id::new("unplugged"), on, tuning).max(0.);

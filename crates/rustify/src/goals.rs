@@ -105,7 +105,7 @@ impl Desk {
             // The number runs to the next one, and nothing takes its place slowly.
             let id = ui.make_id(("goal", n));
             let shown = ui.ctx.animate(id, goal as f32, Tuning::new(0.3, 1.)).round().max(0.) as u64;
-            let there = ui.ctx.animate_bool(id.with("there"), goal > 0, Tuning::SNAP).clamp(0., 1.);
+            let there = ui.ctx.animate_bool(id.with("there"), goal > 0, motion::SWIFT).clamp(0., 1.);
             let c = sub(b, 36., 0., 106., 36.);
             if there > 0.01 {
                 center(ui, c, &i18n::format_count(shown), 17., Weight::Bold, text_color().fade(there))

@@ -263,7 +263,7 @@ impl Desk {
         let t = &mut self.v.taste;
         // From one row to the next it stays, so that nothing flickers on the way over a list.
         let on = t.spot.as_ref().is_some_and(|s| t.takes(&s.uri, now) || t.waits && !t.missing(&s.uri));
-        t.shown = ctx.animate_bool(Id::new("taste-shown"), on, if on { Tuning::SNAP } else { Tuning::SMOOTH }).clamp(0., 1.);
+        t.shown = ctx.animate_bool(Id::new("taste-shown"), on, if on { motion::SWIFT } else { Tuning::SMOOTH }).clamp(0., 1.);
         if t.shown < 0.002 && !on {
             t.shown = 0.;
             return;
@@ -280,7 +280,7 @@ impl Desk {
         if t.shown < 0.05 || ctx.theme.reduce_motion {
             t.lens = SpringRect::new(lens)
         } else {
-            let (go, grow) = (ctx.tuning(Tuning::new(0.2, 0.78)), ctx.tuning(Tuning::SNAP));
+            let (go, grow) = (ctx.tuning(Tuning::new(0.2, 0.78)), ctx.tuning(motion::SWIFT));
             t.lens.step(lens, go, grow, ctx.dt);
         }
         // The light goes with the sound. Until there is one it breathes.
@@ -312,7 +312,7 @@ impl Desk {
         if pointer.is_some() && t.missing(uri) {
             tooltip(ui.ctx, id, b, tr("There is no preview of this song"))
         }
-        let k = ui.ctx.animate_bool(id.with("taste"), own, if own { Tuning::SNAP } else { Tuning::SMOOTH }).clamp(0., 1.);
+        let k = ui.ctx.animate_bool(id.with("taste"), own, if own { motion::SWIFT } else { Tuning::SMOOTH }).clamp(0., 1.);
         let t = &self.v.taste;
         if css::apple() {
             return (k, 1. - 0.55 * t.shown * (1. - k));

@@ -244,7 +244,7 @@ fn draw_light(ui: &mut Ui, at: Vec2, size: f32, color: Color) {
 }
 /// `to`, or a color on the way there.
 fn blend(ui: &mut Ui, id: Id, to: Color) -> Color {
-    let tuning = if css::spotify() { Tuning::SNAP } else { motion::tune(motion::Move::Panel, Tuning::new(0.5, 1.)) };
+    let tuning = if css::spotify() { motion::SWIFT } else { motion::tune(motion::Move::Panel, Tuning::new(0.5, 1.)) };
     let mut part = |n: &str, v: f32| ui.ctx.animate(id.with(n), v, tuning).clamp(0., 1.);
     // The first one is just there.
     Color::rgb(part("r", to.r), part("g", to.g), part("b", to.b))

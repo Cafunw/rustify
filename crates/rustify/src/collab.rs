@@ -448,7 +448,7 @@ impl Desk {
     pub fn person_line(&mut self, ui: &mut Ui, a: Rect, who: &PersonLine, asked: &mut bool, waits: bool) -> bool {
         let (name, can_go) = (who.name, who.can_go);
         let id = ui.make_id(("member", who.key));
-        let asks = ui.ctx.animate_bool(id, *asked || waits, Tuning::SNAP).clamp(0., 1.);
+        let asks = ui.ctx.animate_bool(id, *asked || waits, motion::SWIFT).clamp(0., 1.);
         self.cover(ui, rect(a.left(), a.center().y - FACE * 0.5, FACE, FACE), who.picture, true, Icon::User);
         let (no, yes) = (tr("Cancel"), tr("Remove"));
         let w = [button_width(ui, no, 13., 26., 60.), button_width(ui, yes, 13., 26., 60.)];

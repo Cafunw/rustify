@@ -247,7 +247,7 @@ impl Desk {
     pub fn ai_results(&mut self, ui: &mut Ui, r: &Route) {
         let n = self.v.ai.hidden.get(r).copied().filter(|_| !self.v.rendering_old).unwrap_or(0);
         let id = ui.make_id(("ai-results", r));
-        let t = ui.ctx.animate_bool(id, n > 0, motion::tune(Move::Panel, Tuning::SNAP)).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id, n > 0, motion::tune(Move::Panel, motion::SWIFT)).clamp(0., 1.);
         if t < 0.01 {
             return;
         }
@@ -271,7 +271,7 @@ impl Desk {
     /// Says on the page of an artist that they are on the list, and lets the listener decide about them.
     pub fn ai_line(&mut self, ui: &mut Ui, uri: &str) {
         let listed = self.extra.hide_ai && self.v.ai.listed.contains(uri);
-        let base = if css::spotify() { Tuning::SNAP } else { Tuning::SMOOTH };
+        let base = if css::spotify() { motion::SWIFT } else { Tuning::SMOOTH };
         let k = ui.ctx.animate_bool(Id::new(("ai-line", uri)), listed, motion::tune(Move::Panel, base)).clamp(0., 1.);
         if k < 0.01 {
             return;

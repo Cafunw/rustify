@@ -117,7 +117,7 @@ impl Desk {
         let id = ui.make_id("speed-mark-there");
         let tuning = match css::skin() {
             Skin::Glass => Tuning::new(0.45, 0.72),
-            Skin::Spotify => Tuning::SNAP,
+            Skin::Spotify => motion::SWIFT,
             Skin::Apple => Tuning::SMOOTH,
         };
         ui.ctx.animate_bool(id, self.other_speed().is_some() || open && self.has_speed(), tuning).clamp(0., 1.1)

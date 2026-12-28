@@ -199,7 +199,7 @@ impl Desk {
         let own = song.map(|t| self.extra.marks.part(&t.uri, a.duration_ms)).map(part).filter(|p| *p != [0., 1.]);
         let tuning = match css::skin() {
             Skin::Glass => Tuning::new(0.45, 0.75),
-            Skin::Spotify => Tuning::SNAP,
+            Skin::Spotify => motion::SWIFT,
             Skin::Apple => Tuning::SMOOTH,
         };
         let [from, to] = round.or(own).unwrap_or([0., 1.]);
@@ -208,7 +208,7 @@ impl Desk {
         // While a line is pulled the bar goes with it.
         let tuning = if self.v.part.held() { Tuning::new(0.05, 1.) } else { tuning };
         g.part = [ctx.animate(id.with("from"), from, tuning).clamp(0., 1.), ctx.animate(id.with("to"), to, tuning).clamp(0., 1.)];
-        g.round = ctx.animate_bool(id.with("round"), round.is_some(), Tuning::SNAP).clamp(0., 1.);
+        g.round = ctx.animate_bool(id.with("round"), round.is_some(), motion::SWIFT).clamp(0., 1.);
         let skips = song.is_some_and(|_| !a.skips.is_empty());
         if skips {
             g.skips.clear();

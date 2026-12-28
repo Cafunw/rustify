@@ -112,7 +112,7 @@ impl Desk {
     pub fn away_words(&mut self, ui: &mut Ui, a: Rect) {
         let place = self.away_place();
         let id = ui.make_id("away-words");
-        let t = ui.ctx.animate_bool(id, place.is_some(), Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id, place.is_some(), motion::SWIFT).clamp(0., 1.);
         if let Some(place) = place {
             ui.ctx.set(id.with("last"), place)
         }
@@ -158,7 +158,7 @@ impl Desk {
         // Released it swings to its place, or glides, or is there with one short move.
         let tuning = match css::skin() {
             Skin::Glass => Tuning::new(0.5, 0.68),
-            Skin::Spotify => Tuning::SNAP,
+            Skin::Spotify => motion::SWIFT,
             Skin::Apple => Tuning::new(0.95, 1.),
         };
         let drag = Tuning::new(0.09, 1.);
@@ -251,7 +251,7 @@ impl Desk {
             let line = rect(plate.center().x - z * 0.22, plate.bottom() + 5., z * 0.44, 2.5);
             ui.painter().fill(line, Corner::Capsule, Color::white(0.14).lerp(accent_color(), on))
         }
-        let step = ui.ctx.animate(ui.make_id("step"), STOPS[n], Tuning::SNAP);
+        let step = ui.ctx.animate(ui.make_id("step"), STOPS[n], motion::SWIFT);
         let (_, z) = stand(a, step);
         self.away_art(ui, stand(a, d).0, z * (1. + 0.04 * lift), 0.34 * step.clamp(0., 1.))
     }

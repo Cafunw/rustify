@@ -103,7 +103,7 @@ impl Desk {
     }
     /// The way to it next to Mix, while that is on: there the order of the songs is heard.
     pub fn order_beside(&mut self, ui: &mut Ui, a: Rect, uri: &str, name: &str, shown: bool) {
-        let t = ui.ctx.animate_bool(ui.make_id("order-beside"), shown, Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(ui.make_id("order-beside"), shown, motion::SWIFT).clamp(0., 1.);
         if t < 0.01 {
             return;
         }

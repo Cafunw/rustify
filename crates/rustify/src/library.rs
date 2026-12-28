@@ -611,7 +611,7 @@ impl Desk {
         // A folder takes none itself. It opens for them.
         if i.kind == LibraryKind::Folder {
             let waits = songs.is_some_and(|s| s.addable());
-            let t = ui.ctx.animate_bool(id, waits, Tuning::SNAP).clamp(0., 1.);
+            let t = ui.ctx.animate_bool(id, waits, motion::SWIFT).clamp(0., 1.);
             drop_mark(ui, id, a, round, t * 0.6);
             if waits {
                 self.hold_over_folder(ui.ctx, &i.uri)
@@ -619,7 +619,7 @@ impl Desk {
             return false;
         }
         let takes = songs.and_then(|songs| Some((songs.joins(i)?, songs)));
-        let t = ui.ctx.animate_bool(id, takes.is_some(), Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id, takes.is_some(), motion::SWIFT).clamp(0., 1.);
         drop_mark(ui, id, a, round, t);
         let Some((what, songs)) = takes else { return false };
         self.v.song_drop = Some((what, Icon::Plus));
@@ -647,7 +647,7 @@ impl Desk {
         let seen = a.expand(4.).intersect(ui.clip);
         let songs = if ui.ctx.drag_over::<Carried>(seen) { ui.ctx.dragged::<Carried>().filter(Carried::addable) } else { None };
         let id = ui.make_id("plus-target");
-        let t = ui.ctx.animate_bool(id, songs.is_some(), Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id, songs.is_some(), motion::SWIFT).clamp(0., 1.);
         drop_mark(ui, id.with("mark"), a, round, t);
         let Some(songs) = songs else { return };
         self.v.song_drop = Some((tr("Create playlist"), Icon::Plus));
@@ -705,7 +705,7 @@ impl Desk {
     pub fn row_line(&mut self, ui: &mut Ui, area: Rect, slot: Option<usize>, y: impl Fn(usize) -> f32) {
         let id = ui.make_id("row-line");
         let mut at: usize = ui.ctx.get(id);
-        let t = ui.ctx.animate_bool(id.with("shown"), slot.is_some(), Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id.with("shown"), slot.is_some(), motion::SWIFT).clamp(0., 1.);
         if let Some(slot) = slot {
             at = slot;
             ui.ctx.set(id, at)
@@ -725,7 +725,7 @@ impl Desk {
         }
         let (to, tuning) = match self.magnet(ui.ctx).filter(|_| slot.is_some()) {
             Some(m) => (m.way(i), magnet::Magnet::opens()),
-            None => (if room || css::spotify() { 0. } else { gives_way(i, slot) }, Tuning::SNAP),
+            None => (if room || css::spotify() { 0. } else { gives_way(i, slot) }, motion::SWIFT),
         };
         ui.ctx.animate(id.with("aside"), to, tuning)
     }
@@ -779,9 +779,9 @@ impl Desk {
         let held = ui.ctx.drag_over::<Carried>(a);
         let queue = held && ui.ctx.input.pointer.is_some_and(|p| button.contains(p));
         let id = ui.make_id("player-target");
-        let t = ui.ctx.animate_bool(id, held && !queue, Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id, held && !queue, motion::SWIFT).clamp(0., 1.);
         drop_mark(ui, id.with("mark"), a, round, t);
-        let t = ui.ctx.animate_bool(id.with("queue"), queue, Tuning::SNAP).clamp(0., 1.);
+        let t = ui.ctx.animate_bool(id.with("queue"), queue, motion::SWIFT).clamp(0., 1.);
         if button.is_positive() {
             drop_mark(ui, id.with("queue-mark"), button, button.height() * 0.5, t)
         }
@@ -878,7 +878,7 @@ impl Desk {
         ctx.cursor = rust_glass::context::Cursor::Grabbing;
         let s = ctx.screen;
         let since = self.v.drag_since.get_or_insert(ctx.time).to_bits();
-        let mut toward = |what: &str, on: bool| ctx.animate_bool(Id::new((what, since)), on, Tuning::SNAP).clamp(0., 1.);
+        let mut toward = |what: &str, on: bool| ctx.animate_bool(Id::new((what, since)), on, motion::SWIFT).clamp(0., 1.);
         let lift = toward("drag-lift", true);
         let (tile, signed) = (toward("drag-small", small), toward("drag-signed", held != Held::Rests));
         let out = toward("drag-out", !s.contains(p));
@@ -1750,7 +1750,7 @@ impl Desk {
             let later = (i + 1..n).filter(|_| mix && live && t.is_playable()).filter_map(|n| ts.get(list.order.map_or(n, |o| o[n])));
             if let Some(next) = later.into_iter().find(|t| t.is_playable() && !self.track_blocked(t)) {
                 // Where a song is held there will be two others in its place.
-                let parts = ui.ctx.animate_bool(id.with("parts"), slot == Some(i + 1), Tuning::SNAP).clamp(0., 1.);
+                let parts = ui.ctx.animate_bool(id.with("parts"), slot == Some(i + 1), motion::SWIFT).clamp(0., 1.);
                 let whole = ui.opacity;
                 ui.opacity *= 1. - 0.7 * parts;
                 self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, place.y + h + aside * (1. - parts), w - 46., mixer::GAP), list.uri, [t, next]);

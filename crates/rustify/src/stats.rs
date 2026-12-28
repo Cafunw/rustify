@@ -748,7 +748,7 @@ impl Desk {
     /// What the bar says that is pointed at, above it. It goes on to the next one with the pointer.
     pub fn stats_bubble(&mut self, ctx: &mut Context, says: Option<(Vec2, String)>) {
         let id = Id::new("stats-bubble");
-        let t = ctx.animate_bool(id, says.is_some(), if css::skin() == Skin::Glass { Tuning::new(0.3, 0.72) } else { Tuning::SNAP });
+        let t = ctx.animate_bool(id, says.is_some(), if css::skin() == Skin::Glass { Tuning::new(0.3, 0.72) } else { motion::SWIFT });
         if let Some((at, words)) = says {
             if t < 0.05 {
                 ctx.set(id.with("x"), Spring::new(at.x));
@@ -760,7 +760,7 @@ impl Desk {
             return;
         }
         let Some((to, words)) = ctx.try_get::<(Vec2, std::rc::Rc<String>)>(id.with("says")) else { return };
-        let at = vec2(ctx.animate(id.with("x"), to.x, Tuning::SNAP), ctx.animate(id.with("y"), to.y, Tuning::SNAP));
+        let at = vec2(ctx.animate(id.with("x"), to.x, motion::SWIFT), ctx.animate(id.with("y"), to.y, motion::SWIFT));
         let l = ctx.text.layout(&words, &TextStyle::new(12.5).weight(Weight::Semibold));
         let size = l.size + vec2(24., 14.);
         let r = Rect::from_center_size(at - vec2(0., 10. + size.y * 0.5), size).clamp_inside(ctx.screen.shrink(6.));

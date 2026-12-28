@@ -177,7 +177,7 @@ impl Desk {
     pub fn gap_lean(&self, ctx: &mut Context, plate: Rect) -> (f32, f32) {
         let (to, wide) = self.magnet(ctx).map_or((0., false), |m| (((m.y - plate.center().y) * 0.5).clamp(-9., 9.) * m.pull, true));
         let id = Id::new("magnet-lean");
-        (ctx.animate(id, to, Magnet::opens()), ctx.animate_bool(id.with("wide"), wide, Tuning::SNAP).clamp(0., 1.))
+        (ctx.animate(id, to, Magnet::opens()), ctx.animate_bool(id.with("wide"), wide, motion::SWIFT).clamp(0., 1.))
     }
     /// How strongly the line in the gap is drawn.
     pub fn gap_swell(&self, ctx: &mut Context, id: Id) -> f32 {

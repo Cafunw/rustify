@@ -331,7 +331,7 @@ impl Desk {
             w.turn(ctx, to)
         }
         let tuning = match css::skin() {
-            Skin::Spotify => Tuning::SNAP,
+            Skin::Spotify => motion::SWIFT,
             _ => Tuning::SMOOTH,
         };
         w.shown = ctx.animate_bool(Id::new("wave-shown"), there, tuning).clamp(0., 1.);

@@ -288,7 +288,7 @@ impl Desk {
         let (label, i) = if saved { (tr("Pre-saved"), Icon::Check) } else { (tr("Pre-save"), Icon::Plus) };
         let wide = button_width(ui, label, 14., 51., 112.);
         // The words change, and the button goes along.
-        let w = ui.ctx.animate(Id::new(("pre-save", &a.uri)), wide, motion::tune(Move::Menus, if css::spotify() { Tuning::SNAP } else { Tuning::SMOOTH })).round();
+        let w = ui.ctx.animate(Id::new(("pre-save", &a.uri)), wide, motion::tune(Move::Menus, if css::spotify() { motion::SWIFT } else { Tuning::SMOOTH })).round();
         let b = sub(at, 0., 0., w, at.height());
         let pressed = if css::apple() { apple::capsule(ui, "pre-save", b, label, i) } else { pill(ui, "pre-save", b, label, Some(i), !saved) };
         if pressed {
@@ -369,7 +369,7 @@ impl Desk {
     /// The time that is left, or that there is none.
     fn countdown(&mut self, ui: &mut Ui, id: Id, left: u64) {
         let out = left == 0;
-        let tuning = if css::spotify() { Tuning::SNAP } else { Tuning::SMOOTH };
+        let tuning = if css::spotify() { motion::SWIFT } else { Tuning::SMOOTH };
         let k = ui.ctx.animate_bool(id.with("out"), out, motion::tune(Move::Panel, tuning)).clamp(0., 1.);
         let whole = ui.available_width();
         let tall = if tile_width(whole) < 96. { 76. } else { 104. };

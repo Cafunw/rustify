@@ -2,6 +2,10 @@
 //! are those at the call sites.
 use super::*;
 
+/// What comes, goes or changes its place at once, in the versions without springs. [`Tuning::SNAP`] is for what
+/// answers the pointer, and too short to see a card come.
+pub const SWIFT: Tuning = Tuning::new(0.22, 1.);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     /// One page goes over into the next.

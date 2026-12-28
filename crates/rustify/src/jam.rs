@@ -785,7 +785,7 @@ impl Desk {
             desk.ask_jam(Ask::Leave(s.id.clone(), s.mine))
         };
         let id = ui.make_id("jam-asks-end");
-        let asks = ui.ctx.animate_bool(id, self.v.jam.asks_end, Tuning::SNAP).clamp(0., 1.);
+        let asks = ui.ctx.animate_bool(id, self.v.jam.asks_end, motion::SWIFT).clamp(0., 1.);
         let (enabled, old) = (ui.enabled, ui.opacity);
         if asks < 0.99 {
             let label = if s.mine { tr("End the Jam") } else { tr("Leave the Jam") };

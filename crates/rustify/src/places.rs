@@ -125,7 +125,7 @@ impl Desk {
         if there && self.v.here.offered.as_ref() != place {
             self.v.here.offered = place.cloned()
         }
-        let base = if css::spotify() { Tuning::SNAP } else { Tuning::SMOOTH };
+        let base = if css::spotify() { motion::SWIFT } else { Tuning::SMOOTH };
         let id = Id::new(("place", uri));
         let k = ui.ctx.animate_bool(id, there, motion::tune(Move::Panel, base)).clamp(0., 1.);
         if k < 0.01 {

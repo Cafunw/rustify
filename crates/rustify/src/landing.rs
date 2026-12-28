@@ -148,14 +148,14 @@ impl Desk {
     }
     /// What has this id is taken now. It does not go pale all at once.
     pub fn row_taken(&self, ctx: &mut Context, id: Id) {
-        ctx.animate_bool(id.with("carried"), false, Tuning::SNAP);
+        ctx.animate_bool(id.with("carried"), false, motion::SWIFT);
     }
     /// How much of a row is there that is `carried` or was. It is itself again when its plate is back.
     pub fn row_there(&self, ui: &mut Ui, id: Id, carried: bool) -> f32 {
         if !carried && self.v.landing.is_none() {
             return 1.;
         }
-        1. - 0.5 * ui.ctx.animate_bool(id.with("carried"), carried, Tuning::SNAP).clamp(0., 1.)
+        1. - 0.5 * ui.ctx.animate_bool(id.with("carried"), carried, motion::SWIFT).clamp(0., 1.)
     }
     /// Keeps the plate as it is drawn, for when it is let go.
     pub fn keep_plate(&mut self, ctx: &Context, mut p: Plate) {

@@ -290,7 +290,7 @@ impl Desk {
         if wanted && ends.is_finite() && now < ends {
             ctx.request_repaint_after(Duration::from_secs_f64(ends - now))
         }
-        let pace = if css::spotify() { Tuning::SNAP } else if css::apple() { Tuning::new(0.6, 1.) } else { Tuning::new(0.46, 0.78) };
+        let pace = if css::spotify() { motion::SWIFT } else if css::apple() { Tuning::new(0.6, 1.) } else { Tuning::new(0.46, 0.78) };
         let shown = ctx.animate_bool(Id::new("over"), wanted, pace);
         if !wanted && shown < 0.004 {
             st.rests = Some(key);

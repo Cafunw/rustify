@@ -231,7 +231,7 @@ fn runner(p: &mut Painter<'_>, a: Rect, r: f32, t: f32, strength: f32) {
 fn tuning() -> Tuning {
     match css::skin() {
         Skin::Glass => Tuning::new(0.42, 0.74),
-        Skin::Spotify => Tuning::SNAP,
+        Skin::Spotify => motion::SWIFT,
         Skin::Apple => Tuning::SMOOTH,
     }
 }
@@ -764,7 +764,7 @@ impl Desk {
         let tall = lines.len() as f32 * (TALL + GAP);
         let y = if block.height() < view.height() * 0.88 { y } else { view.bottom() };
         let away = y > view.bottom() - tall || y < view.top() + GAP;
-        let away = ui.ctx.animate_bool(ui.make_id("loop-bar-away"), away, Tuning::SNAP).clamp(0., 1.);
+        let away = ui.ctx.animate_bool(ui.make_id("loop-bar-away"), away, motion::SWIFT).clamp(0., 1.);
         let mut y = y.min(view.bottom() - tall).max(view.top() + GAP);
         if away > 0.01 {
             let wide = lines.iter().map(taken).fold(0., f32::max);
