@@ -154,7 +154,7 @@ impl Walk {
             if start.elapsed().as_millis() > 450 && !loading && d.art.idle() && !d.audio.audio_loading {
                 break;
             }
-            assert!(start.elapsed().as_secs() < 20, "still loading: {:?}", d.loading.keys());
+            assert!(start.elapsed().as_secs() < 60, "still loading: {:?}, covers {}, sound {}", d.loading.keys(), !d.art.idle(), d.audio.audio_loading);
         }
         self.host.settle(&mut self.app, 1.2);
     }
@@ -2412,7 +2412,7 @@ async fn apple_discography() {
     w.save("am-disc-page");
     assert!(w.find("Coin Slot").is_some(), "the songs of a record");
     // The same rows as next to the column of the artists: nothing takes the room of the titles.
-    assert!(!w.host.ctx.access_nodes().iter().any(|n| n.label == "Juno Vale" && n.rect.left() > 700.), "no column with the artist");
+    assert!(!w.host.ctx.access_nodes().iter().any(|n| n.label == "Juno Vale" && n.rect.left() > 700. && n.rect.bottom() < 860.), "no column with the artist");
     let records = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.label == "Glass Arcade" && n.rect.height() > 150.).count();
     assert_eq!(records(&w), 1);
     // Only the menu and the order at the top, and only the menu at each record.

@@ -3739,7 +3739,8 @@ impl Desk {
             let name = if t.title.is_empty() { tr("Untitled") } else { item_title(&t.uri, &t.title) };
             let (r, _) = hit(ui, id, b, name);
             if live && ui.ctx.shows_focus(r.id) {
-                self.v.key_row = Some((ui.ctx.frame, b.center()))
+                // Its start, as the middle may belong to the album.
+                self.v.key_row = Some((ui.ctx.frame, vec2(b.left() + 4., b.center().y)))
             }
             let carried = live && self.carry_song(ui, &r, &list, src, if list.art { 40. - PLATE_ART } else { lead - PLATE_TEXT });
             let (tasted, there) = if live { self.taste_row(ui, id, &t.uri, b, 6.) } else { (0., 1.) };

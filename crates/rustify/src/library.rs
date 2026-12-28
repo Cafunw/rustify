@@ -1663,7 +1663,8 @@ impl Desk {
             let all = if flat || mix { b } else { sub(b, 0., -1., w, h) };
             let (r, _) = hit(ui, id, all, name);
             if live && ui.ctx.shows_focus(r.id) {
-                self.v.key_row = Some((ui.ctx.frame, b.center()))
+                // Its start, as the middle may belong to the album.
+                self.v.key_row = Some((ui.ctx.frame, vec2(b.left() + 4., b.center().y)))
             }
             let from = if list.art { (if flat { 46. } else { 42. }) - PLATE_ART } else { text_x - PLATE_TEXT };
             let carried = live && self.carry_song(ui, &r, &list, src, from);
