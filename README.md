@@ -67,7 +67,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
 <!-- downloads:start -->
 <table align="center">
   <tr>
-    <td align="center" valign="top" width="30%">
+    <td align="center" valign="top" width="50%">
       <br>
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
@@ -76,16 +76,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
-    <td align="center" valign="top" width="30%">
-      <br>
-      <img src="docs/downloads/macos.svg" width="60" alt=""><br>
-      <strong>macOS</strong><br>
-      <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
-      <br><br>
-      <a href="MACOS.md#running-on-a-mac">First launch</a>
-    </td>
-    <td align="center" valign="top" width="40%">
+    <td align="center" valign="top" width="50%">
       <br>
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
@@ -101,7 +92,6 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
 <p align="center">
   <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.2">Rustify 0.2.2</a>
   &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.zip">macOS ZIP</a>
   &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-linux-x86_64.tar.gz">Linux tar.gz</a>
   &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>

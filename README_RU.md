@@ -67,7 +67,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 <!-- downloads:start -->
 <table align="center">
   <tr>
-    <td align="center" valign="top" width="30%">
+    <td align="center" valign="top" width="50%">
       <br>
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
@@ -76,16 +76,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <br><br>
       <a href="#установка-в-windows">Как установить</a>
     </td>
-    <td align="center" valign="top" width="30%">
-      <br>
-      <img src="docs/downloads/macos.svg" width="60" alt=""><br>
-      <strong>macOS</strong><br>
-      <sub>Apple silicon и Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
-      <br><br>
-      <a href="MACOS.md#running-on-a-mac">Первый запуск</a>
-    </td>
-    <td align="center" valign="top" width="40%">
+    <td align="center" valign="top" width="50%">
       <br>
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
@@ -101,7 +92,6 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 <p align="center">
   <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.2">Rustify 0.2.2</a>
   &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64.exe">Портативная версия для Windows</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.zip">ZIP для macOS</a>
   &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-linux-x86_64.tar.gz">tar.gz для Linux</a>
   &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
 </p>

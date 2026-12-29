@@ -135,6 +135,8 @@ jobs:
     uses: ./.github/workflows/packages.yml
 
   macos:
+    # Forks release without macOS files.
+    if: ${{ github.repository == 'Davidonchik/rustify' }}
     needs: version
     runs-on: macos-15-intel
     env:
@@ -175,7 +177,7 @@ jobs:
 
   release:
     needs: [version, windows, linux, macos, packages]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -196,10 +198,9 @@ jobs:
           cp release-assets/linux/*.AppImage release-final/
           cp release-assets/linux/*.tar.gz release-final/
           cp release-assets/linux/Rustify-*-linux-x86_64 release-final/
-          cp release-assets/macos/*.dmg release-final/
-          cp release-assets/macos/*.zip release-final/
           shopt -s nullglob
-          for f in release-assets/flatpak/*.flatpak release-assets/snap/*.snap; do
+          for f in release-assets/macos/*.dmg release-assets/macos/*.zip \
+            release-assets/flatpak/*.flatpak release-assets/snap/*.snap; do
             cp "$f" release-final/
           done
           (cd release-final && sha256sum * > SHA256SUMS.txt)
