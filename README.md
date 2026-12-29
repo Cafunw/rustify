@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Davidonchik/rustify?style=flat-square&label=release" alt="Latest release"></a>
+  <a href="https://github.com/Cafunw/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Cafunw/rustify?style=flat-square&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Davidonchik/rustify?style=flat-square" alt="MIT license"></a>
@@ -72,7 +72,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
+      <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/Rustify-0.3.0-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
@@ -81,19 +81,19 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+      <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/rustify_0.3.0_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/rustify-0.3.0-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/rustify-0.3.0-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/Rustify-0.3.0-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.2">Rustify 0.2.2</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/Cafunw/rustify/releases/tag/v0.3.0">Rustify 0.3.0</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/Rustify-0.3.0-windows-x86_64.exe">Windows portable</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/rustify-0.3.0-linux-x86_64.tar.gz">Linux tar.gz</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Cafunw/rustify/releases/download/v0.3.0/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <details>
@@ -104,28 +104,28 @@ Choose one block. The packages add Rustify to your application menu. AppImage ru
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb &&
-sudo apt install ./rustify_0.2.2_amd64.deb
+curl -fLO https://github.com/Cafunw/rustify/releases/download/v0.3.0/rustify_0.3.0_amd64.deb &&
+sudo apt install ./rustify_0.3.0_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.2.2-1.x86_64.rpm
+curl -fLO https://github.com/Cafunw/rustify/releases/download/v0.3.0/rustify-0.3.0-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.3.0-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.2.2-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Cafunw/rustify/releases/download/v0.3.0/rustify-0.3.0-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.3.0-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · No root access required
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Cafunw/rustify/releases/download/v0.3.0/Rustify-0.3.0-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
