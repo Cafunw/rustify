@@ -1,63 +1,67 @@
-# Rustify 0.2.2
+# Rustify 0.3.0
 
-The biggest update since 0.2.1: a third interface, Listening Activity, themes as whole looks, and many playback, desktop and speed improvements.
+The first release of this fork: everything of Rustify 0.2.2 by [Davidonchik](https://github.com/Davidonchik/rustify), with 76 new features on top.
 
 ## What’s new
 
-- **Apple Music:** A third look with its own sidebar and pages, a big player with lyrics and queue, light and dark appearance, and an animated previews feed.
-- **Listening Activity:** See what the people you follow are playing on Spotify in a panel next to the page, with a button beside your picture; it updates only while the panel is open in the active window.
-- **Themes as whole looks:** Spotify, Liquid Glass and Apple Music are written in Rust, and every theme keeps its own settings, color theme and element colors; color themes and Custom CSS remain yours to edit and share.
+- **Lists that work for you:** Smart playlists that keep themselves up to date, stars, tags and notes for songs, earlier versions of a playlist, and playlists saved to files and back.
+- **Sound in your hands:** Exclusive mode, headphone correction, crossfeed, quieter vocals, a playback speed that keeps the key, and a light that shows the way of the signal.
+- **More of the music around you:** Jam (beta), a map of every song, a path between two songs, concerts, listening stats with your Spotify history, and a visualizer with five scenes.
 
-## Interface and themes
+## Playback and queue
 
-- Every theme has its own settings on the **Appearance** tab: corners, sizes, glass, refraction, edge highlights, cover color and the options of each version. **Reset theme settings** puts them back.
-- **Colors** keeps a color theme for each theme separately, and element colors belong to the theme in use. A color theme can put a picture behind the window, and **Synthwave 84** joins the gallery.
-- **Themes** now shows refreshed pictures of every version and its settings.
-- Spotify version: window buttons moved into the top bar with the search, and track tables keep their columns readable in narrower windows.
-- Every action in a menu has its own icon.
-- Liked Songs and Your Episodes stay in the library list.
-- Long translations and every script get the room and fonts they need; settings search, menus and dialogs are tidier.
-- Playlists, albums and artists can be dragged into Your Library, and the right panel in Liquid Glass can be resized.
+- Shuffle repeats less, and **Smart Shuffle** mixes in songs that fit. A guest DJ adds similar songs to a list.
+- A song can keep a start and an end of its own, be made longer or shorter, and come in on the beat.
+- The queue has parts, says how long it goes on, takes songs after the album that plays, becomes a playlist, and goes back to what was there before.
+- Playlists remember where you were. Silence and kinds of songs you choose are skipped.
+- The music stops when the headphones leave, makes room for other programs, and can move into the next room.
+- **Normalize volume** has three levels, and the signal path tells what happens to the sound.
+- Speakers and televisions with DLNA/UPnP, and simple AirPlay speakers.
 
-## Playback
+## Playlists and library
 
-- Songs can play at another tempo while keeping their own key, and each song can also be transposed by up to 12 semitones.
-- All songs play as loud as in Spotify’s desktop app, with the levels Loud, Normal and Quiet and a slider curve that matches Spotify.
-- Smart Shuffle mixes similar songs into the shuffled queue, with a switch of its own.
-- Mix works on album pages too, and transitions continue into the songs autoplay adds.
-- A track that is unavailable or gone no longer starts a different or skipped song.
-- Tracks start sooner without sending more requests to Spotify: allowed formats are remembered per account, missing relinks are cached, and audio files are requested while the relink is looked up. Fewer repeated 403 replies and a faster first track.
-- Audio tags, local files, damaged files, Ogg export, Canvas and downloads received fixes from QA reports.
-- Connect no longer floods Spotify when the volume changes on another device, and download exports stop after signing out or changing the proxy.
+- Songs are dragged, copied, cut and pasted between playlists, and thrown out of a playlist by dragging them out of the window.
+- More columns and orders, among them your own plays. Songs can be sorted so that tempo and key fit.
+- Songs that are there twice or cannot be played any more are found and removed.
+- The menu of a song says in which playlists it is. Suggestions stand below your own playlists.
+- Friends can be invited to a playlist, and a blend is made of several tastes.
 
-## Desktop
+## Lyrics, windows and looks
 
-- **Windows:** the taskbar preview now names the playing song and artist, and has the plus-in-a-circle **Add to Liked Songs** button beside previous, play and next. It turns into a check once the track is liked and is hidden when there is nothing to like.
-- **Windows:** media controls get their covers through the proxy, and the taskbar preview buttons work in every version.
-- **macOS:** Liquid Glass gets its translucent sidebar back without losing frames, lighter window frames, its own app icon and artwork in Now Playing.
-- **Linux:** packaging and the Flatpak/Snap metadata stay in sync with the version; Flatpak, Snap, AUR and Nix builds come from the same release.
-- Release builds use thin LTO and one codegen unit, so the app is smaller and audio decoding faster.
-- MPRIS and lyrics continue updating while another window covers Rustify.
-- Scrolling, playing bars, drawers and transitions use fewer frames and less memory, including on integrated graphics.
-- Discord Rich Presence shows the new logo.
+- Translations below the lines, lyrics over other windows, and chosen lines that repeat.
+- The player in a window of its own, a card with the next song, and progress in the taskbar.
+- The waveform of the song as the progress bar, with marks at the places you return to.
+- Every motion and color follows the look: Liquid Glass, Spotify and Apple Music.
 
-## Thanks
+## Your data and other programs
 
-To everyone whose code is in this version: @aldinal21, @ejatapibeda, @FlaZaY29, @Glongq, @holymode, @InferTop4ik, @JCicconi-31, @ludovicthenot, @NotBoru, @nytrek, @TryCoffee and everyone who reported bugs and shared themes.
+- Last.fm and ListenBrainz, monthly and yearly recaps, goals, and what you heard a year ago.
+- A command line, and a local API with an MCP server that are off until you turn them on.
+- All settings move to another computer in one file.
 
-## Updating
+## Fixes
 
-Choose **Update Now** when prompted or open **Settings → Check for updates**. This works from 0.2.1 and earlier releases with the built-in updater.
+- A chosen playback speed was lost when a song returned to its usual speed.
+- Colors and the background of a backup only came back after a restart.
+- Adding a song to the queue with the keyboard could pick its album in the Apple Music look.
+- The search field had no room left in small windows with an open panel.
+
+## Good to know
+
+- The Windows files of this fork are not signed, so Windows may ask before it starts them.
+- Jam, friend activity, Last.fm, ListenBrainz and saving an album before its release were tested with a simulated service only.
+- HomePod, Apple TV and other speakers with AirPlay 2 are not supported.
+- Rustify checks this repository for updates.
 
 ## Downloads
 
 | Platform | Files |
 | --- | --- |
-| Windows x64 | `Rustify-0.2.2-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.2-windows-x86_64.exe` (portable) |
-| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.2-macos-universal.dmg` or `.zip` |
-| Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, Flatpak, Snap, `.tar.gz`, or the standalone binary |
-| NixOS / Nix | `nix run github:Davidonchik/rustify` or `nix profile install github:Davidonchik/rustify` |
+| Windows x64 | `Rustify-0.3.0-windows-x86_64-Setup.exe` (installer) or `Rustify-0.3.0-windows-x86_64.exe` (portable) |
+| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.3.0-macos-universal.dmg` or `.zip` |
+| Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, `.tar.gz`, or the standalone binary |
+| NixOS / Nix | `nix run github:Cafunw/rustify` or `nix profile install github:Cafunw/rustify` |
 
-The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.2/MACOS.md#running-on-a-mac) for first-launch instructions.
+The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Cafunw/rustify/blob/v0.3.0/MACOS.md#running-on-a-mac) for first-launch instructions.
 
-[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.2.1...v0.2.2) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.2#license-and-third-party-resources)
+[Full changelog](https://github.com/Cafunw/rustify/compare/v0.2.2...v0.3.0) · [License and third-party resources](https://github.com/Cafunw/rustify/tree/v0.3.0#license-and-third-party-resources)

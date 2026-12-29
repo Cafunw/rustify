@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  A fork of <a href="https://github.com/Davidonchik/rustify">Davidonchik/rustify</a> with 76 more features. The <a href="RELEASE_NOTES.md">release notes</a> say which.
+</p>
+
+<p align="center">
   <a href="https://github.com/Davidonchik/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Davidonchik/rustify?style=flat-square&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
@@ -363,7 +367,7 @@ Tokens, keys, and `session.json` are never committed to the repository.
 
 ## Code signing
 
-Windows release artifacts are built from this public repository by GitHub Actions and signed through SignPath.io for SignPath Foundation: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* See [CODE_SIGNING.md](CODE_SIGNING.md) for the signing policy.
+Windows release artifacts are built from this public repository by GitHub Actions. Those of this fork are not signed, so Windows may ask before it starts them. The original project signs its files through SignPath.io, see [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## Limitations
 

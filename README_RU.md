@@ -11,6 +11,10 @@
 </p>
 
 <p align="center">
+  Форк проекта <a href="https://github.com/Davidonchik/rustify">Davidonchik/rustify</a> с 76 новыми функциями. Их список — в <a href="RELEASE_NOTES.md">описании релиза</a>.
+</p>
+
+<p align="center">
   <strong>Независимый нативный клиент Spotify на Rust — с собственным движком воспроизведения, каталогом и интерфейсом Liquid Glass.</strong>
 </p>
 
@@ -318,7 +322,7 @@ Spotify Connect включён по умолчанию. Он регистрир�
 
 ## Подпись кода
 
-Windows-сборки релизов собираются из этого публичного репозитория через GitHub Actions и подписываются через SignPath.io для SignPath Foundation: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* Политика подписи описана в [CODE_SIGNING.md](CODE_SIGNING.md).
+Windows-сборки релизов собираются из этого публичного репозитория через GitHub Actions. Сборки этого форка не подписаны, поэтому Windows может спросить разрешение перед запуском. Исходный проект подписывает свои файлы через SignPath.io, см. [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## Ограничения
 
