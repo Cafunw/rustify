@@ -132,7 +132,7 @@ fn search(jobs: &Jobs, list: String, lost: Vec<Track>) -> Search {
             }
             tokio::time::sleep(Duration::from_millis(400)).await;
             // Spotify may know another edition itself.
-            if let Some(uri) = sp.resolved_track_uri(&t.uri).await.filter(|u| *u != t.uri) {
+            if let Some(uri) = sp.resolved_track_uri(&t.uri).await.ok().flatten().filter(|u| *u != t.uri) {
                 if let Some(one) = load_tracks(&jobs.api, &[uri]).await.into_iter().find(|s| s.duration_ms > 0 && s.playable) {
                     tell(Some(one), true);
                     continue;

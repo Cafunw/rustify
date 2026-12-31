@@ -157,7 +157,7 @@ impl Desk {
     }
     fn draw_suggestions(&mut self, ui: &mut Ui, l: &PlaylistPage, s: &mut Suggest) {
         let now = ui.ctx.time;
-        let of = (l.tracks.as_ptr() as usize, l.tracks.len(), self.v.revision, s.pool.len() + 1000 * s.adds.len());
+        let of = (l.tracks.as_ptr() as usize, l.tracks.len(), self.v.edits, s.pool.len() + 1000 * s.adds.len());
         if s.of != of || s.fit.iter().any(|i| *i >= s.pool.len()) {
             let own: HashSet<&str> = l.tracks.iter().map(|t| t.uri.as_str()).chain(s.adds.iter().filter(|a| a.0 == l.uri).map(|a| a.1.uri.as_str())).collect();
             s.fit = (0..s.pool.len()).filter(|i| !own.contains(s.pool[*i].uri.as_str()) && !self.track_blocked(&s.pool[*i]) && !self.is_ai_song(&s.pool[*i])).collect();

@@ -141,6 +141,8 @@ async fn artists_that_use_ai_are_hidden() {
         }
         let liked = Route::item(LIKED);
         w.go(liked.clone()).await;
+        // What was taken away here is still in the collection, which is not asked again meanwhile.
+        w.desk().v.liked_sync.in_flight = Some(u64::MAX);
         if let Some(Page::List(l)) = w.desk().pages.get_mut(&liked).map(Arc::make_mut) {
             l.tracks.retain(|t| !by(t));
             let likes = l.tracks.iter().map(|t| t.uri.clone()).collect();
@@ -150,7 +152,7 @@ async fn artists_that_use_ai_are_hidden() {
         let before = on_home(&mut w);
         w.go(Route::Search("mikro".into())).await;
         let all = found(&mut w, "mikro");
-        assert!(all.0 > 0 && all.1 > 0 && all.2 > 0, "{tag}");
+        assert!(all.0 > 0 && all.1 > 0 && all.2 > 0, "{tag}: {all:?}");
         // Without the setting there is no list, and nothing is said about anybody.
         w.go(Route::item(MIKRO)).await;
         assert!(w.find("Allow this artist").is_none(), "{tag}");

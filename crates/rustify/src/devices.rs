@@ -99,7 +99,7 @@ impl Desk {
         let mut change = None;
         let away = self.is_cast();
         let (room, low) = self.exclusive_switch(ui);
-        ScrollArea::new().id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
+        panel_scroll(ui).id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
             let g = lines(ui, "outputs", devices.len() + 1, 54., 18.);
             let all = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str())));
             for (n, (id, name)) in all.enumerate() {
@@ -176,7 +176,7 @@ impl Desk {
         let opacity = ui.opacity;
         let mut target = None;
         ui.in_rect("connect-body", list, |ui| {
-            ScrollArea::new().id("connect-scroll").height(list.height()).fade(6., 18.).show(ui, |ui| {
+            panel_scroll(ui).id("connect-scroll").height(list.height()).fade(6., 18.).show(ui, |ui| {
                 ui.spacing = if css::apple() { 8. } else { 10. };
                 let top = css::apple().then(|| row(ui, apple_devices::DEVICE));
                 if top.is_none() {

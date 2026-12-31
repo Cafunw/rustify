@@ -62,7 +62,7 @@ pub mod widgets;
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}
 
-pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIcon, run};
+pub use app::{App, FrameInfo, FrameStats, FrameTimes, GraphicsNote, Options, Quality, WindowIcon, run};
 pub use beside::{Screen, WindowInfo, WindowPlace, WindowSpec};
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Shader, Waker};

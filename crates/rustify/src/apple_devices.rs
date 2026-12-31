@@ -44,7 +44,7 @@ impl Desk {
         let mut change = None;
         let away = self.is_cast();
         let (room, low) = self.exclusive_switch(ui);
-        ScrollArea::new().id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
+        panel_scroll(ui).id("outputs").height(room).fade(6., 20.).show(ui, |ui| {
             ui.spacing = 8.;
             let mut rows: Vec<_> = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str()))).collect();
             let mut places: Vec<Rect> = rows.iter().map(|_| row(ui, OUTPUT)).collect();

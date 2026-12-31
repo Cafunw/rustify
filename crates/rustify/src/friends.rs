@@ -116,7 +116,7 @@ impl Desk {
         }
         let Some(all) = self.v.friends.all.take() else {
             match self.v.friends.trouble {
-                None => ScrollArea::new().id("friends").fade(4., 14.).show(ui, |ui| skeleton(ui, 0., LINE)),
+                None => panel_scroll(ui).id("friends").fade(4., 14.).show(ui, |ui| skeleton(ui, 0., LINE)),
                 Some(trouble) => {
                     let said = match trouble {
                         FriendsError::Network => tr("Spotify could not be reached."),
@@ -133,7 +133,7 @@ impl Desk {
         if all.is_empty() {
             state(ui, Icon::Friends, tr("No friend activity"), tr("People you follow show up here when they share what they play."), None);
         } else {
-            ScrollArea::new().id("friends").fade(4., 14.).show(ui, |ui| {
+            panel_scroll(ui).id("friends").fade(4., 14.).show(ui, |ui| {
                 ui.spacing = 0.;
                 self.friend_lines(ui, &all);
                 ui.space(12.)

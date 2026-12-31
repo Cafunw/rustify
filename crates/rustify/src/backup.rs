@@ -87,8 +87,8 @@ impl Part {
 }
 /// What stays on this computer: who the listener is and what was played, where things are here, and what lets
 /// others in or sends something to them.
-const STAYS: [&str; 32] = [
-    "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
+const STAYS: [&str; 35] = [
+    "window_size", "window_pos", "canvas_migrated", "last_volume", "output_volumes", "history", "played", "discord_migrated", "side_open", "device_names", "output", "exclusive_outputs", "quality_split", "control", "control_port",
     "dj_access", "connect_id", "local_recent", "search_history_v2", "hidden_recent", "eq_devices", "eq_sink", "eq_ears", "playlist_covers", "download_dir", "custom", "pre_saved",
     "listenbrainz", "lastfm", "cast_used", "translate", "desk_lyrics_place", "next_card_place", "own_player_place", "town",
 ];

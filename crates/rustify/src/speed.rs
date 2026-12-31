@@ -85,7 +85,7 @@ impl Desk {
     pub fn set_song_speed(&mut self, to: f32) {
         let Some(uri) = self.audio.now_playing.as_ref().filter(|_| self.has_speed()).map(|t| t.uri.clone()) else { return };
         let (to, alone) = (near(to), self.speed_alone(&uri));
-        self.change_paces(|p| if alone { p.set(&uri, to) } else { p.all = to });
+        self.change_paces(|p| if alone { p.set(&uri, to) } else { (p.all, p.all_bpm) = (to, None) });
         if alone {
             self.v.speed_alone = Some(uri)
         }

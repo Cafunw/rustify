@@ -333,7 +333,7 @@ impl Desk {
             if spotify {
                 spotify::slab("inspector", a).show(ctx, |ui| self.side_panel(ui))
             } else {
-                Panel::new("inspector", a).padding(16.).corner(self.look.radius).show(ctx, |ui| self.inspector(ui))
+                Panel::new("inspector", a).padding(16.).corner(self.look.radius).show(ctx, |ui| self.inspector(ui, a))
             };
         }
         self.aside_buttons(ctx)
