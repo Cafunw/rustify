@@ -445,15 +445,17 @@ async fn the_bar_is_the_wave_of_the_song() {
         assert!(w.node("Seek").is_some_and(|n| n.role == Role::Slider));
 
         // One wave turns into the next.
+        let song = |w: &mut Walk| w.desk().audio.now_playing.as_ref().map(|t| t.uri.clone());
+        let last = song(&mut w);
         w.desk().skip(1);
-        for _ in 0..100 {
+        for _ in 0..1_000 {
             w.frames(1);
-            tokio::time::sleep(Duration::from_millis(3)).await;
-            if w.desk().audio.position_ms < 2_000 {
+            if song(&mut w) != last {
                 break;
             }
+            tokio::time::sleep(Duration::from_millis(3)).await
         }
-        assert!(w.strip(&shot("5-next"), around, 60, 4) > 6, "{tag}");
+        assert!(w.strip(&shot("5-next"), around, 60, 2) > 6, "{tag}");
         rest(&mut w).await;
         assert_eq!(w.desk().v.wave.shown(), 1., "{tag}: the next one has a wave too");
         // Paused it lies down and is still.

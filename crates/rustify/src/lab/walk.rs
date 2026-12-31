@@ -10747,7 +10747,11 @@ async fn what_a_scroll_costs() {
             w.host.set_full_redraw(true);
             w.host.step(&mut w.app, 0., &[]);
             w.host.set_full_redraw(false);
-            let off = quick.iter().zip(&w.host.pixels()).map(|(a, b)| a.abs_diff(*b)).max();
+            // The song goes on between the two, so its line and its clock are left out.
+            let (row, k) = (w.size.0 as usize * 4, w.host.ctx.screen.width() / w.size.0 as f32);
+            let clock = w.node("Seek").map(|n| n.rect.expand2(vec2(80., 6.)));
+            let there = |n: usize| vec2((n % row / 4) as f32, (n / row) as f32) * k;
+            let off = quick.iter().zip(&w.host.pixels()).enumerate().filter(|(n, _)| !clock.is_some_and(|c| c.contains(there(*n)))).map(|(_, (a, b))| a.abs_diff(*b)).max();
             assert!(off <= Some(1), "{name}, {page}: {off:?} off");
         }
     }
