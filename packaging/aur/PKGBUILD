@@ -14,7 +14,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         'io.github.davidonchik.Rustify.metainfo.xml')
 sha256sums=('be8eadb2cf87aecf7c590eeabde5114e77e932bef3607e8d340ec4b405572501'
             'a4bd6d6e24f1bf5faa5c69ec24ab2dd51d6f7be4438e811d8468508f2f93a9ea'
-            'fb270041496038760c4f9c10584ede4d944af0aa4df58908689ca67638ac073e')
+            'fd2e4ac1597a7b2de843ddea29506bb21c2615c2ce65de80b7e2e7aff73f1b4c')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"

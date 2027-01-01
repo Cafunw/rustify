@@ -15,14 +15,14 @@
 </p>
 
 <p align="center">
-  A fork of <a href="https://github.com/Davidonchik/rustify">Davidonchik/rustify</a> with 76 more features. The <a href="RELEASE_NOTES.md">release notes</a> say which.
+  A fork of <a href="https://github.com/Davidonchik/rustify">Davidonchik/rustify</a> with 76 more features. The <a href="https://github.com/Cafunw/rustify/releases/tag/v0.3.0">release notes</a> say which.
 </p>
 
 <p align="center">
   <a href="https://github.com/Cafunw/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Cafunw/rustify?style=flat-square&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Davidonchik/rustify?style=flat-square" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Cafunw/rustify?style=flat-square" alt="MIT license"></a>
   <a href="https://buymeacoffee.com/Davidonchik"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy Me a Coffee"></a>
   <a href="https://t.me/rustify_official"><img src="https://img.shields.io/badge/Telegram-@rustify__official-26A5E4?style=flat-square&amp;logo=telegram&amp;logoColor=white" alt="Telegram: @rustify_official"></a>
 </p>
@@ -140,19 +140,19 @@ For a per-user installation, extract the Linux tar.gz and run `./install.sh` ins
 NixOS and other Nix users can build or run Rustify directly from `main` with flakes enabled:
 
 ```sh
-nix run github:Davidonchik/rustify
+nix run github:Cafunw/rustify
 ```
 
 Install it into your profile:
 
 ```sh
-nix profile install github:Davidonchik/rustify
+nix profile install github:Cafunw/rustify
 ```
 
 Or add it as a flake input:
 
 ```nix
-inputs.rustify.url = "github:Davidonchik/rustify";
+inputs.rustify.url = "github:Cafunw/rustify";
 # ...
 environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 ```
@@ -166,7 +166,7 @@ Rustify also includes packaging and release automation for Linux repositories an
 - **Arch Linux (AUR):** `rustify` source package from `packaging/aur/PKGBUILD` (AUR push runs on release when `AUR_SSH_PRIVATE_KEY` is configured)
 - **Flatpak / Flathub:** `io.github.davidonchik.Rustify`, with a `.flatpak` bundle attached to each GitHub Release and a Flathub-ready manifest in `packaging/flatpak/`
 - **Snap Store:** `rustify` from `snap/snapcraft.yaml`, with a `.snap` bundle attached to each release and stable upload when `SNAPCRAFT_STORE_CREDENTIALS` is configured
-- **Nix / NixOS:** `nix run github:Davidonchik/rustify`
+- **Nix / NixOS:** `nix run github:Cafunw/rustify`
 
 The packages share the desktop entry, icon, and AppStream metainfo for `io.github.davidonchik.Rustify`. See [LINUX.md](LINUX.md#package-repositories-and-stores) for package names, installation commands, required secrets, and the one-time Flathub/Snap/AUR setup steps.
 

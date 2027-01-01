@@ -1,65 +1,56 @@
-# Rustify 0.3.0
+# Rustify 0.3.1
 
-The first release of this fork: everything of Rustify 0.2.2 by [Davidonchik](https://github.com/Davidonchik/rustify), with 76 new features on top.
+Brings everything new in Rustify 0.2.3 by [Davidonchik](https://github.com/Davidonchik/rustify) to this fork, next to the features of 0.3.0.
 
 ## What’s new
 
-- **Lists that work for you:** Smart playlists that keep themselves up to date, stars, tags and notes for songs, earlier versions of a playlist, and playlists saved to files and back.
-- **Sound in your hands:** Exclusive mode, headphone correction, crossfeed, quieter vocals, a playback speed that keeps the key, and a light that shows the way of the signal.
-- **More of the music around you:** Jam (beta), a map of every song, a path between two songs, concerts, listening stats with your Spotify history, and a visualizer with five scenes.
+- **Canvas in every theme:** The Now Playing view shows the Canvas video of a song in Liquid Glass, Spotify and Apple Music, with the title and artists over it.
+- **Mix and tempo:** Playlists with Mix enabled on Spotify bring their transitions along, and your own changes stay on this computer. The tempo of all songs can be a percentage or a target in BPM.
+- **Queue and window:** Songs can be removed from the queue, and Rustify opens with the size and place its window had.
 
-## Playback and queue
+## Interface and themes
 
-- Shuffle repeats less, and **Smart Shuffle** mixes in songs that fit. A guest DJ adds similar songs to a list.
-- A song can keep a start and an end of its own, be made longer or shorter, and come in on the beat.
-- The queue has parts, says how long it goes on, takes songs after the album that plays, becomes a playlist, and goes back to what was there before.
-- Playlists remember where you were. Silence and kinds of songs you choose are skipped.
-- The music stops when the headphones leave, makes room for other programs, and can move into the next room.
-- **Normalize volume** has three levels, and the signal path tells what happens to the sound.
-- Speakers and televisions with DLNA/UPnP, and simple AirPlay speakers.
+- Liked songs have a check mark and other songs a plus, in the symbols of each theme.
+- The button of Mix has a name.
+- Liquid Glass stays dark over bright covers.
+- Scroll bars stay clear of covers and rows, and lists do not bounce at their ends when the wheel turns on.
+- The pointer no longer reaches what lies below an open panel.
 
-## Playlists and library
+## Playback and Connect
 
-- Songs are dragged, copied, cut and pasted between playlists, and thrown out of a playlist by dragging them out of the window.
-- More columns and orders, among them your own plays. Songs can be sorted so that tempo and key fit.
-- Songs that are there twice or cannot be played any more are found and removed.
-- The menu of a song says in which playlists it is. Suggestions stand below your own playlists.
-- Friends can be invited to a playlist, and a blend is made of several tastes.
+- Songs that stall while loading are skipped, and so are songs in the queue that cannot be played.
+- The sleep timer also stops a song that is still loading.
+- The place in a song is kept when nothing comes after it.
+- Plays are no longer lost when a song is paused, moved or cut off.
+- Failed lookups of Connect are tried again, and empty or wrong answers are rejected.
+- Speed and key say why they cannot be changed while another device plays.
+- 5.1 sound keeps its center and surround channels in stereo.
+- Rustify no longer crashes at the start on some AMD graphics cards, and opens again after the graphics driver crashed.
 
-## Lyrics, windows and looks
+## Library, downloads and lyrics
 
-- Translations below the lines, lyrics over other windows, and chosen lines that repeat.
-- The player in a window of its own, a card with the next song, and progress in the taskbar.
-- The waveform of the song as the progress bar, with marks at the places you return to.
-- Every motion and color follows the look: Liquid Glass, Spotify and Apple Music.
-
-## Your data and other programs
-
-- Last.fm and ListenBrainz, monthly and yearly recaps, goals, and what you heard a year ago.
-- A command line, and a local API with an MCP server that are off until you turn them on.
-- All settings move to another computer in one file.
-
-## Fixes
-
-- A chosen playback speed was lost when a song returned to its usual speed.
-- Colors and the background of a backup only came back after a restart.
-- Adding a song to the queue with the keyboard could pick its album in the Apple Music look.
-- The search field had no room left in small windows with an open panel.
+- Liked Songs follow changes made on other devices.
+- Sorting by the date added respects time zones.
+- Search goes on loading songs after a page that only has videos.
+- Saved files keep long and non-Latin names, and never replace another file.
+- Removing downloads no longer holds up the window, and a failed replacement keeps the earlier copy.
+- Local files show their own covers.
+- OpenLyrics files and the timing of single words are read more reliably.
+- Damaged settings are kept when their backup fails.
+- Backups leave out the size and place of the window.
 
 ## Good to know
 
 - The Windows files of this fork are not signed, so Windows may ask before it starts them.
 - There are no macOS files in this release.
-- Jam, friend activity, Last.fm, ListenBrainz and saving an album before its release were tested with a simulated service only.
-- HomePod, Apple TV and other speakers with AirPlay 2 are not supported.
-- Rustify checks this repository for updates.
+- Later changes of the original project are under a license that does not allow their use in a fork, so they are not part of this release.
 
 ## Downloads
 
 | Platform | Files |
 | --- | --- |
-| Windows x64 | `Rustify-0.3.0-windows-x86_64-Setup.exe` (installer) or `Rustify-0.3.0-windows-x86_64.exe` (portable) |
-| Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, `.tar.gz`, or the standalone binary |
+| Windows x64 | `Rustify-0.3.1-windows-x86_64-Setup.exe` (installer) or `Rustify-0.3.1-windows-x86_64.exe` (portable) |
+| Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, Flatpak, Snap, `.tar.gz`, or the standalone binary |
 | NixOS / Nix | `nix run github:Cafunw/rustify` or `nix profile install github:Cafunw/rustify` |
 
-[Full changelog](https://github.com/Cafunw/rustify/compare/v0.2.2...v0.3.0) · [License and third-party resources](https://github.com/Cafunw/rustify/tree/v0.3.0#license-and-third-party-resources)
+[Full changelog](https://github.com/Cafunw/rustify/compare/v0.3.0...v0.3.1) · [License and third-party resources](https://github.com/Cafunw/rustify/tree/v0.3.1#license-and-third-party-resources)

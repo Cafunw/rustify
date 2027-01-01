@@ -38,7 +38,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/Cafunw/rustify.git
-        tag: v0.3.0
+        tag: v0.3.1
       - cargo-sources.json
       - type: file
         path: io.github.davidonchik.Rustify.desktop

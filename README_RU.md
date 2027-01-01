@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  Форк проекта <a href="https://github.com/Davidonchik/rustify">Davidonchik/rustify</a> с 76 новыми функциями. Их список — в <a href="RELEASE_NOTES.md">описании релиза</a>.
+  Форк проекта <a href="https://github.com/Davidonchik/rustify">Davidonchik/rustify</a> с 76 новыми функциями. Их список — в <a href="https://github.com/Cafunw/rustify/releases/tag/v0.3.0">описании релиза</a>.
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <a href="https://github.com/Cafunw/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Cafunw/rustify?style=flat-square&label=release" alt="Последний релиз"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Платформы: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Davidonchik/rustify?style=flat-square" alt="Лицензия MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Cafunw/rustify?style=flat-square" alt="Лицензия MIT"></a>
   <a href="https://buymeacoffee.com/Davidonchik"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy Me a Coffee"></a>
   <a href="https://t.me/rustify_official"><img src="https://img.shields.io/badge/Telegram-@rustify__official-26A5E4?style=flat-square&amp;logo=telegram&amp;logoColor=white" alt="Telegram: @rustify_official"></a>
 </p>
@@ -140,19 +140,19 @@ chmod +x Rustify.AppImage &&
 Пользователи NixOS и Nix могут собрать или запустить Rustify напрямую из ветки `main` при включённых flakes:
 
 ```sh
-nix run github:Davidonchik/rustify
+nix run github:Cafunw/rustify
 ```
 
 Установить в свой профиль:
 
 ```sh
-nix profile install github:Davidonchik/rustify
+nix profile install github:Cafunw/rustify
 ```
 
 Или добавить как flake input:
 
 ```nix
-inputs.rustify.url = "github:Davidonchik/rustify";
+inputs.rustify.url = "github:Cafunw/rustify";
 # ...
 environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 ```
